@@ -4,6 +4,12 @@
  */
 
 import firebaseAppletConfig from '../../firebase-applet-config.json';
+import {
+  PRODUCTION_FIREBASE_DATABASE_ID,
+  PRODUCTION_FIREBASE_PROJECT_ID,
+  isUnconfiguredFirebasePlaceholder,
+  resolveAppEnvironment,
+} from '../save/stagingIsolation';
 
 export interface ServiceAccountCredentials {
   projectId: string;
@@ -59,14 +65,26 @@ function isValidPrivateKeyPem(pem: string): boolean {
 export function resolveServiceAccountCredentials(
   env?: Record<string, string | undefined>
 ): ServiceAccountCredentials | null {
-  const defaultProjectId =
-    readEnvValue('FIREBASE_PROJECT_ID', env) ||
-    firebaseAppletConfig.projectId ||
-    'intrepid-cyclist-mbvhw';
-  const defaultDatabaseId =
-    readEnvValue('FIREBASE_DATABASE_ID', env) ||
-    firebaseAppletConfig.firestoreDatabaseId ||
-    '(default)';
+  const isStaging = resolveAppEnvironment(env as Record<string, unknown> | undefined) === 'staging';
+
+  const defaultProjectId = isStaging
+    ? readEnvValue('FIREBASE_PROJECT_ID', env) || ''
+    : readEnvValue('FIREBASE_PROJECT_ID', env) ||
+      firebaseAppletConfig.projectId ||
+      PRODUCTION_FIREBASE_PROJECT_ID;
+  const defaultDatabaseId = isStaging
+    ? readEnvValue('FIREBASE_DATABASE_ID', env) || '(default)'
+    : readEnvValue('FIREBASE_DATABASE_ID', env) ||
+      firebaseAppletConfig.firestoreDatabaseId ||
+      '(default)';
+
+  if (
+    isStaging &&
+    (defaultDatabaseId === PRODUCTION_FIREBASE_DATABASE_ID ||
+      isUnconfiguredFirebasePlaceholder(defaultDatabaseId))
+  ) {
+    return null;
+  }
 
   const rawJson = readEnvValue('FIREBASE_SERVICE_ACCOUNT_JSON', env);
   if (rawJson) {
@@ -89,6 +107,13 @@ export function resolveServiceAccountCredentials(
         typeof parsed.project_id === 'string' && parsed.project_id.trim()
           ? parsed.project_id.trim()
           : defaultProjectId;
+      if (
+        isStaging &&
+        (isUnconfiguredFirebasePlaceholder(projectId) ||
+          projectId === PRODUCTION_FIREBASE_PROJECT_ID)
+      ) {
+        return null;
+      }
       const privateKeyId =
         typeof parsed.private_key_id === 'string' && parsed.private_key_id.trim()
           ? parsed.private_key_id.trim()
@@ -121,6 +146,14 @@ export function resolveServiceAccountCredentials(
   const tokenUri =
     tokenUriRaw && tokenUriRaw.startsWith('https://') ? tokenUriRaw : DEFAULT_TOKEN_URI;
   const privateKeyId = readEnvValue('FIREBASE_PRIVATE_KEY_ID', env);
+
+  if (
+    isStaging &&
+    (isUnconfiguredFirebasePlaceholder(defaultProjectId) ||
+      defaultProjectId === PRODUCTION_FIREBASE_PROJECT_ID)
+  ) {
+    return null;
+  }
 
   return {
     projectId: defaultProjectId,

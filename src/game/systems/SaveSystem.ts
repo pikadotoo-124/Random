@@ -507,7 +507,7 @@ export class SaveSystem {
       return this.authUidCheckOverride(uid);
     }
     try {
-      return auth.currentUser?.uid === uid;
+      return auth?.currentUser?.uid === uid;
     } catch {
       return false;
     }
@@ -756,11 +756,20 @@ export class SaveSystem {
             const isRevisionOrStaleConflict =
               activeErr instanceof CloudSaveRequestError &&
               (activeErr.code === 'STALE_SAVE' || activeErr.code === 'SAVE_REVISION_CONFLICT');
+            const isRetryable =
+              activeErr instanceof CloudSaveRequestError ? activeErr.retryable : true;
+            const isTransientBackendUnavailable =
+              activeErr instanceof CloudSaveRequestError &&
+              isRetryable &&
+              (activeErr.code === 'BACKEND_ROUTE_UNAVAILABLE' || activeErr.code === 'NETWORK_ERROR');
+            const canAutoRetry = !q.queued && isRetryable && q.retryAttempt < MAX_AUTO_RETRIES;
 
             if (isRateLimited) {
               console.warn('[CloudSave RateLimit] Cloud save throttled; local queue preserved and backing off:', msg);
             } else if (isRevisionOrStaleConflict) {
               console.warn('[CloudSave Conflict] Newer save detected on server; synced revision:', msg);
+            } else if (isTransientBackendUnavailable) {
+              console.warn('[CloudSave Retry] Backend save temporarily unreachable; local queue preserved:', msg);
             } else {
               console.error('[CloudSave Error] Sequential backend cloud save failed; local queue preserved:', msg, activeErr);
             }
@@ -783,21 +792,22 @@ export class SaveSystem {
 
             const isOfflineErr =
               isRateLimited ||
+              isTransientBackendUnavailable ||
               !this.isNetworkOnline() ||
-              /offline|network|unavailable|timeout/i.test(msg);
-            const isRetryable =
-              activeErr instanceof CloudSaveRequestError ? activeErr.retryable : true;
+              /offline|network|unavailable|timeout|timed out|abort|failed to fetch|load failed/i.test(msg);
 
             this.setSyncStatus({
               status: isOfflineErr ? 'pending_offline' : 'error',
               lastSyncedAt: this.currentSyncState.lastSyncedAt,
               errorMessage: isRateLimited
                 ? 'Cloud sync paused briefly — saved locally.'
+                : isTransientBackendUnavailable
+                ? 'Server temporarily unreachable — saved locally, will retry.'
                 : msg,
             });
 
             // Preserve snapshot on localStorage pending queue and retry only on transient failures
-            if (!q.queued && isRetryable) {
+            if (canAutoRetry) {
               const minDelayMs = isRateLimited
                 ? Math.max(5000, ((activeErr as CloudSaveRequestError).retryAfterSeconds ?? 5) * 1000)
                 : 0;

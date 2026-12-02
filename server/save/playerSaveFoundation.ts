@@ -19,6 +19,10 @@ import {
   normalizeOwnedClothingList,
 } from '../economy/inventoryAuthority';
 import { FarmPlotServerLedger } from '../farm/farmPlotService';
+import {
+  assertIsolatedFirestoreOperation,
+  resolveAppEnvironment,
+} from './stagingIsolation';
 
 export const PLAYER_SAVE_KEY_PREFIX = 'player_save:';
 export const FOUNDATION_SAVE_VERSION = 2; // Aligned 1:1 with CURRENT_SAVE_VERSION = 2
@@ -369,6 +373,8 @@ export async function fetchLegacyFirestorePlayerSaveReadOnly(params: {
   idToken: string;
   projectId?: string;
   databaseId?: string;
+  appEnv?: string;
+  env?: Record<string, unknown>;
   fetchImpl?: typeof fetch;
 }): Promise<LegacyFirestorePlayerSnapshot> {
   const authCheck = validateAuthenticatedUidAccess({ authenticatedUid: params.uid });
@@ -387,10 +393,38 @@ export async function fetchLegacyFirestorePlayerSaveReadOnly(params: {
   }
 
   const uid = authCheck.uid;
-  const projectId =
-    params.projectId?.trim() || firebaseAppletConfig.projectId || 'intrepid-cyclist-mbvhw';
-  const databaseId =
-    params.databaseId?.trim() || firebaseAppletConfig.firestoreDatabaseId || '(default)';
+  const effectiveAppEnv =
+    params.appEnv !== undefined
+      ? params.appEnv
+      : resolveAppEnvironment(params.env);
+  const isStaging = effectiveAppEnv === 'staging';
+
+  const projectId = isStaging
+    ? params.projectId?.trim() || ''
+    : params.projectId?.trim() || firebaseAppletConfig.projectId || 'intrepid-cyclist-mbvhw';
+  const databaseId = isStaging
+    ? params.databaseId?.trim() || '(default)'
+    : params.databaseId?.trim() || firebaseAppletConfig.firestoreDatabaseId || '(default)';
+
+  const isolation = assertIsolatedFirestoreOperation({
+    env: params.env,
+    appEnv: effectiveAppEnv,
+    projectId,
+    databaseId,
+  });
+  if (!isolation.ok) {
+    return {
+      ok: false,
+      statusCode: isolation.statusCode,
+      code: isolation.code,
+      error: isolation.error,
+      exists: false,
+      profile: null,
+      playerState: null,
+      worldState: null,
+    };
+  }
+
   const fetchFn = params.fetchImpl || fetch;
 
   const baseDocUrl =
@@ -760,6 +794,8 @@ export class PlayerSaveFoundationService {
     idToken: string | null | undefined;
     projectId?: string;
     databaseId?: string;
+    appEnv?: string;
+    env?: Record<string, unknown>;
     fallbackName?: string;
     fallbackGender?: 'male' | 'female';
     fetchImpl?: typeof fetch;
@@ -839,6 +875,8 @@ export class PlayerSaveFoundationService {
             idToken,
             projectId: params.projectId,
             databaseId: params.databaseId,
+            appEnv: params.appEnv,
+            env: params.env,
             fetchImpl: params.fetchImpl,
           }));
 
@@ -1144,6 +1182,8 @@ export class PlayerSaveFoundationService {
     mode?: SaveCutoverMode;
     projectId?: string;
     databaseId?: string;
+    appEnv?: string;
+    env?: Record<string, unknown>;
     fallbackName?: string;
     fallbackGender?: 'male' | 'female';
     fetchImpl?: typeof fetch;
@@ -1239,12 +1279,19 @@ export class PlayerSaveFoundationService {
           idToken,
           projectId: params.projectId,
           databaseId: params.databaseId,
+          appEnv: params.appEnv,
+          env: params.env,
           fetchImpl: params.fetchImpl,
         });
 
         if (!legacy.ok) {
+          const isIsolationBlock =
+            typeof legacy.code === 'string' && legacy.code.startsWith('STAGING_');
           const authRejected =
-            legacy.statusCode === 401 || legacy.statusCode === 403 || legacy.code === 'UID_MISMATCH';
+            isIsolationBlock ||
+            legacy.statusCode === 401 ||
+            legacy.statusCode === 403 ||
+            legacy.code === 'UID_MISMATCH';
           return {
             ok: false,
             statusCode: authRejected ? legacy.statusCode : 503,
@@ -1252,7 +1299,7 @@ export class PlayerSaveFoundationService {
             exists: false,
             fallbackAllowed: !authRejected,
             didMigrate: false,
-            performedFirestoreReads: true,
+            performedFirestoreReads: !isIsolationBlock,
             economyPreservedFromDO,
             code: authRejected ? legacy.code || 'FIRESTORE_UNAUTHORIZED' : 'MIGRATION_FAILED',
             error: legacy.error || 'Legacy Firestore read failed; legacy data preserved.',

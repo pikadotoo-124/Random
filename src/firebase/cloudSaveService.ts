@@ -4,7 +4,12 @@
  */
 
 import { doc, getDoc, setDoc, updateDoc } from 'firebase/firestore';
-import { auth, db } from './config';
+import { auth, db, resolvedFirebaseTarget, stagingFirebaseConfigError } from './config';
+import {
+  assertIsolatedFirestoreOperation,
+  resolveClientFirebaseConfig,
+  ClientFirebaseConfigShape,
+} from '../../server/save/stagingIsolation';
 import { handleFirestoreError, OperationType } from './errorHandler';
 import { resolveServerHttpBaseUrl } from './officialLaunchService';
 import {
@@ -173,6 +178,50 @@ export class CloudSaveService {
     return typeof raw === 'string' && raw.trim().toLowerCase() === 'staging';
   }
 
+  public static validateClientFirebaseTarget(
+    viteEnv: Record<string, any>,
+    productionAppletConfig: ClientFirebaseConfigShape
+  ) {
+    return resolveClientFirebaseConfig(viteEnv, productionAppletConfig);
+  }
+
+  private static assertClientFirestoreAllowed(): void {
+    if (stagingFirebaseConfigError || !db) {
+      throw new CloudSaveRequestError(
+        stagingFirebaseConfigError || 'Firebase client is not configured for this environment.',
+        503,
+        'STAGING_CLIENT_FIREBASE_NOT_CONFIGURED',
+        false,
+        undefined,
+        undefined,
+        undefined,
+        false
+      );
+    }
+
+    if (this.isStagingEnvironment()) {
+      const appProjectId =
+        (db as any)?.app?.options?.projectId || resolvedFirebaseTarget.projectId;
+      const guard = assertIsolatedFirestoreOperation({
+        appEnv: 'staging',
+        projectId: appProjectId,
+        databaseId: resolvedFirebaseTarget.databaseId,
+      });
+      if (!guard.ok) {
+        throw new CloudSaveRequestError(
+          guard.error,
+          guard.statusCode,
+          guard.code,
+          false,
+          undefined,
+          undefined,
+          undefined,
+          false
+        );
+      }
+    }
+  }
+
   private static async resolveAuthToken(
     uid: string,
     options?: Pick<CloudSaveOptions, 'idTokenOverride'>
@@ -238,6 +287,35 @@ export class CloudSaveService {
     return { data, isNonJsonHtmlFallback };
   }
 
+  private static isTransientHtmlWarmup(status: number, isNonJsonHtmlFallback: boolean): boolean {
+    return isNonJsonHtmlFallback && (status === 200 || status >= 500 || status === 0);
+  }
+
+  private static async waitForBackendWarmup(hasCustomFetch: boolean): Promise<void> {
+    const delayMs = hasCustomFetch ? 0 : 750;
+    if (delayMs <= 0) {
+      await Promise.resolve();
+      return;
+    }
+    await new Promise<void>((resolve) => setTimeout(resolve, delayMs));
+  }
+
+  private static formatNetworkErrorMessage(
+    networkErr: any,
+    timedOut: boolean,
+    actionLabel: string
+  ): string {
+    const raw = typeof networkErr?.message === 'string' ? networkErr.message : '';
+    const isAbort =
+      timedOut ||
+      networkErr?.name === 'AbortError' ||
+      /abort/i.test(raw);
+    if (isAbort) {
+      return `Request timed out while ${actionLabel}; saved locally and retrying.`;
+    }
+    return raw || `Network error while ${actionLabel}.`;
+  }
+
   /**
    * Staged Phase 1: Load player save from Durable Object (`GET /api/player/load`),
    * triggering Read-Only legacy Firestore migration on first login if needed.
@@ -253,10 +331,17 @@ export class CloudSaveService {
         : resolveServerHttpBaseUrl();
 
     const { idToken, currentUser } = await this.resolveAuthToken(uid, options);
+    let idTokenForRetry = idToken;
 
-    const getLoad = async (token: string): Promise<Response> => {
+    const getLoad = async (token: string, allowNetworkRetry = true): Promise<Response> => {
       const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-      const timer = controller ? setTimeout(() => controller.abort(), 8000) : null;
+      let timedOut = false;
+      const timer = controller
+        ? setTimeout(() => {
+            timedOut = true;
+            controller.abort();
+          }, 8000)
+        : null;
       try {
         return await fetchFn(`${base}/api/player/load`, {
           method: 'GET',
@@ -267,8 +352,12 @@ export class CloudSaveService {
           ...(controller ? { signal: controller.signal } : {}),
         });
       } catch (networkErr: any) {
+        if (allowNetworkRetry && !timedOut) {
+          await this.waitForBackendWarmup(Boolean(options?.fetchImpl));
+          return getLoad(token, false);
+        }
         throw new CloudSaveRequestError(
-          networkErr?.message || 'Network error while loading player save from DO.',
+          this.formatNetworkErrorMessage(networkErr, timedOut, 'loading player save from server'),
           0,
           'NETWORK_ERROR',
           true,
@@ -286,11 +375,18 @@ export class CloudSaveService {
     if (res.status === 401 && !options?.idTokenOverride && currentUser && currentUser.uid === uid) {
       const refreshed = await currentUser.getIdToken(true).catch(() => '');
       if (refreshed) {
+        idTokenForRetry = refreshed;
         res = await getLoad(refreshed);
       }
     }
 
-    const { data, isNonJsonHtmlFallback } = await this.parseJsonResponse(res);
+    let parsedLoad = await this.parseJsonResponse(res);
+    if (this.isTransientHtmlWarmup(res.status, parsedLoad.isNonJsonHtmlFallback)) {
+      await this.waitForBackendWarmup(Boolean(options?.fetchImpl));
+      res = await getLoad(idTokenForRetry);
+      parsedLoad = await this.parseJsonResponse(res);
+    }
+    const { data, isNonJsonHtmlFallback } = parsedLoad;
 
     if (isNonJsonHtmlFallback) {
       return {
@@ -398,10 +494,17 @@ export class CloudSaveService {
         : resolveServerHttpBaseUrl();
 
     const { idToken, currentUser } = await this.resolveAuthToken(uid, options);
+    let idTokenForRetry = idToken;
 
-    const postInit = async (token: string): Promise<Response> => {
+    const postInit = async (token: string, allowNetworkRetry = true): Promise<Response> => {
       const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-      const timer = controller ? setTimeout(() => controller.abort(), 8000) : null;
+      let timedOut = false;
+      const timer = controller
+        ? setTimeout(() => {
+            timedOut = true;
+            controller.abort();
+          }, 10000)
+        : null;
       try {
         return await fetchFn(`${base}/api/player/init`, {
           method: 'POST',
@@ -418,8 +521,12 @@ export class CloudSaveService {
           ...(controller ? { signal: controller.signal } : {}),
         });
       } catch (networkErr: any) {
+        if (allowNetworkRetry && !timedOut) {
+          await this.waitForBackendWarmup(Boolean(options?.fetchImpl));
+          return postInit(token, false);
+        }
         throw new CloudSaveRequestError(
-          networkErr?.message || 'Network error while initializing DO player save.',
+          this.formatNetworkErrorMessage(networkErr, timedOut, 'initializing player save'),
           0,
           'NETWORK_ERROR',
           true
@@ -433,11 +540,18 @@ export class CloudSaveService {
     if (res.status === 401 && !options?.idTokenOverride && currentUser && currentUser.uid === uid) {
       const refreshed = await currentUser.getIdToken(true).catch(() => '');
       if (refreshed) {
+        idTokenForRetry = refreshed;
         res = await postInit(refreshed);
       }
     }
 
-    const { data, isNonJsonHtmlFallback } = await this.parseJsonResponse(res);
+    let parsedInit = await this.parseJsonResponse(res);
+    if (this.isTransientHtmlWarmup(res.status, parsedInit.isNonJsonHtmlFallback)) {
+      await this.waitForBackendWarmup(Boolean(options?.fetchImpl));
+      res = await postInit(idTokenForRetry);
+      parsedInit = await this.parseJsonResponse(res);
+    }
+    const { data, isNonJsonHtmlFallback } = parsedInit;
     if (!res.ok || !data?.ok || !data?.profile || !data?.gameState) {
       const code = isNonJsonHtmlFallback
         ? 'BACKEND_ROUTE_UNAVAILABLE'
@@ -445,8 +559,9 @@ export class CloudSaveService {
       const message = isNonJsonHtmlFallback
         ? `DO init API returned HTML instead of JSON (${res.status}).`
         : data?.error || `Failed to initialize player save in DO (${res.status}).`;
+      const isTransientWarmupHtml = this.isTransientHtmlWarmup(res.status, isNonJsonHtmlFallback);
       const nonRetryable =
-        isNonJsonHtmlFallback ||
+        (isNonJsonHtmlFallback && !isTransientWarmupHtml) ||
         res.status === 400 ||
         res.status === 401 ||
         res.status === 403 ||
@@ -482,6 +597,7 @@ export class CloudSaveService {
    * Load existing player profile document from users/{uid}
    */
   public static async loadUserProfile(uid: string): Promise<UserProfileDoc | null> {
+    this.assertClientFirestoreAllowed();
     const path = `users/${uid}`;
     try {
       const snap = await getDoc(doc(db, 'users', uid));
@@ -502,6 +618,7 @@ export class CloudSaveService {
     playerName: string,
     gender: 'male' | 'female'
   ): Promise<UserProfileDoc> {
+    this.assertClientFirestoreAllowed();
     const path = `users/${uid}`;
     const now = new Date().toISOString();
     const profile: UserProfileDoc = {
@@ -525,6 +642,7 @@ export class CloudSaveService {
    * Update login timestamp on users/{uid}
    */
   public static async updateLastLogin(uid: string): Promise<void> {
+    this.assertClientFirestoreAllowed();
     try {
       await updateDoc(doc(db, 'users', uid), {
         lastLoginAt: new Date().toISOString(),
@@ -538,6 +656,7 @@ export class CloudSaveService {
    * Update player name in profile
    */
   public static async updatePlayerName(uid: string, newName: string): Promise<void> {
+    this.assertClientFirestoreAllowed();
     const path = `users/${uid}`;
     try {
       await updateDoc(doc(db, 'users', uid), {
@@ -552,6 +671,7 @@ export class CloudSaveService {
    * Load entire game state: playerState and worldState, migrating v1 docs cleanly to v2
    */
   public static async loadGameState(uid: string, profile: UserProfileDoc): Promise<SavedGameState | null> {
+    this.assertClientFirestoreAllowed();
     const playerStatePath = `users/${uid}/gameData/playerState`;
     const worldStatePath = `users/${uid}/gameData/worldState`;
 
@@ -788,6 +908,7 @@ export class CloudSaveService {
         : resolveServerHttpBaseUrl();
 
     const { idToken, currentUser } = await this.resolveAuthToken(uid, options);
+    let idTokenForRetry = idToken;
 
     const payload = {
       ...this.buildClientSavePayload(uid, state, currentZone, options?.saveId),
@@ -798,9 +919,15 @@ export class CloudSaveService {
         : {}),
     };
 
-    const postSave = async (token: string): Promise<Response> => {
+    const postSave = async (token: string, allowNetworkRetry = true): Promise<Response> => {
       const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-      const timer = controller ? setTimeout(() => controller.abort(), 9000) : null;
+      let timedOut = false;
+      const timer = controller
+        ? setTimeout(() => {
+            timedOut = true;
+            controller.abort();
+          }, 12000)
+        : null;
       try {
         return await fetchFn(`${base}/api/player/save`, {
           method: 'POST',
@@ -813,8 +940,12 @@ export class CloudSaveService {
           ...(controller ? { signal: controller.signal } : {}),
         });
       } catch (networkErr: any) {
+        if (allowNetworkRetry && !timedOut) {
+          await this.waitForBackendWarmup(Boolean(options?.fetchImpl));
+          return postSave(token, false);
+        }
         throw new CloudSaveRequestError(
-          networkErr?.message || 'Network error while saving to server.',
+          this.formatNetworkErrorMessage(networkErr, timedOut, 'saving to server'),
           0,
           'NETWORK_ERROR',
           true
@@ -828,11 +959,18 @@ export class CloudSaveService {
     if (res.status === 401 && !options?.idTokenOverride && currentUser && currentUser.uid === uid) {
       const refreshed = await currentUser.getIdToken(true).catch(() => '');
       if (refreshed) {
+        idTokenForRetry = refreshed;
         res = await postSave(refreshed);
       }
     }
 
-    const { data, isNonJsonHtmlFallback } = await this.parseJsonResponse(res);
+    let parsedSave = await this.parseJsonResponse(res);
+    if (this.isTransientHtmlWarmup(res.status, parsedSave.isNonJsonHtmlFallback)) {
+      await this.waitForBackendWarmup(Boolean(options?.fetchImpl));
+      res = await postSave(idTokenForRetry);
+      parsedSave = await this.parseJsonResponse(res);
+    }
+    const { data, isNonJsonHtmlFallback } = parsedSave;
 
     if (!res.ok || !data?.ok) {
       const code = isNonJsonHtmlFallback
@@ -841,8 +979,9 @@ export class CloudSaveService {
       const message = isNonJsonHtmlFallback
         ? `Cloud save API returned HTML instead of JSON (${res.status}). Ensure the backend /api/player/save endpoint is active.`
         : data?.error || `Server cloud save failed (${res.status}).`;
+      const isTransientWarmupHtml = this.isTransientHtmlWarmup(res.status, isNonJsonHtmlFallback);
       const nonRetryable =
-        isNonJsonHtmlFallback ||
+        (isNonJsonHtmlFallback && !isTransientWarmupHtml) ||
         res.status === 400 ||
         res.status === 401 ||
         res.status === 403 ||

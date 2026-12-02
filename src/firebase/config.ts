@@ -3,25 +3,68 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { initializeApp, getApps, getApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
-import firebaseConfig from '../../firebase-applet-config.json';
+import { initializeApp, getApps, getApp, FirebaseApp } from 'firebase/app';
+import { Auth, getAuth, GoogleAuthProvider } from 'firebase/auth';
+import { doc, Firestore, getDocFromServer, getFirestore } from 'firebase/firestore';
+import productionAppletConfig from '../../firebase-applet-config.json';
+import { resolveClientFirebaseConfig } from '../../server/save/stagingIsolation';
 
-const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
+const resolvedClientConfig = resolveClientFirebaseConfig(
+  (import.meta as any)?.env,
+  productionAppletConfig
+);
 
-// CRITICAL: The app will break without specifying the firestoreDatabaseId
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
-export const auth = getAuth(app);
-export const googleProvider = new GoogleAuthProvider();
+export const stagingFirebaseConfigError: string | null = resolvedClientConfig.ok
+  ? null
+  : resolvedClientConfig.error;
 
-// Configure Google provider prompt
-googleProvider.setCustomParameters({
-  prompt: 'select_account',
-});
+export const stagingFirebaseConfigCode: string | null = resolvedClientConfig.ok
+  ? null
+  : resolvedClientConfig.code;
+
+export const resolvedFirebaseTarget: {
+  isStaging: boolean;
+  projectId: string | null;
+  databaseId: string | null;
+} = resolvedClientConfig.ok
+  ? {
+      isStaging: resolvedClientConfig.isStaging,
+      projectId: resolvedClientConfig.config.projectId,
+      databaseId: resolvedClientConfig.databaseId,
+    }
+  : {
+      isStaging: true,
+      projectId: null,
+      databaseId: null,
+    };
+
+let app: FirebaseApp | null = null;
+let dbInstance: Firestore = null as unknown as Firestore;
+let authInstance: Auth = null as unknown as Auth;
+let googleProviderInstance: GoogleAuthProvider = null as unknown as GoogleAuthProvider;
+
+if (resolvedClientConfig.ok) {
+  app = getApps().length > 0 ? getApp() : initializeApp(resolvedClientConfig.config);
+  // CRITICAL: Keep explicit databaseId (Production named DB or Staging '(default)')
+  dbInstance = getFirestore(app, resolvedClientConfig.databaseId);
+  authInstance = getAuth(app);
+  googleProviderInstance = new GoogleAuthProvider();
+
+  // Configure Google provider prompt
+  googleProviderInstance.setCustomParameters({
+    prompt: 'select_account',
+  });
+}
+
+export const db: Firestore = dbInstance;
+export const auth: Auth = authInstance;
+export const googleProvider: GoogleAuthProvider = googleProviderInstance;
 
 // Test connection on startup as requested by skill
 export async function testConnection(): Promise<boolean> {
+  if (!db || stagingFirebaseConfigError) {
+    return false;
+  }
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
     return true;

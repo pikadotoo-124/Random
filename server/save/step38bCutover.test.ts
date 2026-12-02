@@ -1281,7 +1281,205 @@ async function runTests(): Promise<void> {
     assertEqual(checkDO.gameState?.currentZone, 'River Valley', 'recovered zone persisted cleanly');
   });
 
-  console.log(`\nALL ${passed}/21 STEP 38B TESTS PASSED (Mock / Local Harness).`);
+  // 22. Transient 200 HTML Warmup Response Recovers Transparently & Preserves Retryability
+  await runTest('22. Transient 200 HTML warmup response retries transparently and stays retryable', async () => {
+    const h = createWorkerHarness();
+    const init = await CloudSaveService.initPlayerSaveInDO('uid_a', 'AungAung', 'male', {
+      baseUrlOverride: 'https://game.example.com',
+      idTokenOverride: 'tok_a',
+      fetchImpl: h.workerFetch,
+    });
+
+    // Case A: First POST returns 200 HTML warmup page, inline retry hits healthy Worker JSON
+    let saveCalls = 0;
+    const flakyWarmupFetch: typeof fetch = async (input, initReq) => {
+      saveCalls += 1;
+      if (saveCalls === 1) {
+        return new Response('<!doctype html><html><title>Starting Server...</title></html>', {
+          status: 200,
+          headers: { 'Content-Type': 'text/html; charset=utf-8' },
+        });
+      }
+      return h.workerFetch(input, initReq);
+    };
+
+    const recovered = await CloudSaveService.saveGameState(
+      'uid_a',
+      { ...init.gameState, position: { tileX: 52, tileY: 54, facingDirection: 'down' } },
+      'River Valley',
+      {
+        baseUrlOverride: 'https://game.example.com',
+        idTokenOverride: 'tok_a',
+        fetchImpl: flakyWarmupFetch,
+        expectedRevision: init.saveRevision,
+      }
+    );
+    assertEqual(recovered.ok, true, 'inline warmup retry succeeds transparently');
+    assertEqual(saveCalls, 2, 'performed exactly 1 inline warmup retry');
+
+    // Case B: Persistent 200 HTML (prolonged restart) marks error retryable & keeps pending_offline in SaveSystem
+    const htmlOnlyFetch: typeof fetch = async () =>
+      new Response('<!doctype html><html><title>Starting Server...</title></html>', {
+        status: 200,
+        headers: { 'Content-Type': 'text/html; charset=utf-8' },
+      });
+
+    let capturedErr: any = null;
+    try {
+      await CloudSaveService.saveGameState('uid_a', init.gameState, 'Central Plaza (Main City)', {
+        baseUrlOverride: 'https://game.example.com',
+        idTokenOverride: 'tok_a',
+        fetchImpl: htmlOnlyFetch,
+      });
+    } catch (err) {
+      capturedErr = err;
+    }
+    assert(capturedErr instanceof CloudSaveRequestError, 'throws CloudSaveRequestError on persistent HTML');
+    assertEqual(capturedErr.code, 'BACKEND_ROUTE_UNAVAILABLE', 'code is BACKEND_ROUTE_UNAVAILABLE');
+    assertEqual(capturedErr.retryable, true, '200 HTML warmup remains retryable for SaveSystem');
+
+    SaveSystem.setCloudAdaptersForTest({
+      isAuthorized: (uid) => uid === 'uid_a',
+      isOnline: () => true,
+      writer: (uid, state, zone, opts) =>
+        CloudSaveService.saveGameState(uid, state, zone, {
+          ...opts,
+          baseUrlOverride: 'https://game.example.com',
+          idTokenOverride: 'tok_a',
+          fetchImpl: htmlOnlyFetch,
+        }),
+    });
+
+    const syncStatuses: string[] = [];
+    const unsubscribe = SaveSystem.subscribeSyncStatus((s) => syncStatuses.push(s.status));
+    const saveOk = await SaveSystem.saveGameWithCloud(
+      'uid_a',
+      { ...init.gameState, position: { tileX: 58, tileY: 59, facingDirection: 'up' } },
+      'Central Plaza (Main City)',
+      true
+    );
+    unsubscribe();
+    SaveSystem.cleanupUidSession('uid_a');
+
+    assertEqual(saveOk, false, 'prolonged HTML warmup reports deferred save');
+    assertEqual(SaveSystem.hasPendingSync('uid_a'), true, 'local pending sync preserved for retry');
+    assert(
+      syncStatuses.includes('pending_offline'),
+      'SaveSystem transitions to pending_offline instead of fatal error while retrying'
+    );
+  });
+
+  // 23. Transient Failed to fetch & AbortError Normalization + Queued pending_offline Handling
+  await runTest('23. Transient Failed to fetch recovers inline and AbortError normalizes to pending_offline', async () => {
+    const h = createWorkerHarness();
+    const init = await CloudSaveService.initPlayerSaveInDO('uid_a', 'AungAung', 'male', {
+      baseUrlOverride: 'https://game.example.com',
+      idTokenOverride: 'tok_a',
+      fetchImpl: h.workerFetch,
+    });
+
+    // Case A: First POST throws TypeError('Failed to fetch'), inline retry succeeds
+    let netCalls = 0;
+    const flakyNetworkFetch: typeof fetch = async (input, initReq) => {
+      netCalls += 1;
+      if (netCalls === 1) {
+        throw new TypeError('Failed to fetch');
+      }
+      return h.workerFetch(input, initReq);
+    };
+
+    const recovered = await CloudSaveService.saveGameState(
+      'uid_a',
+      { ...init.gameState, position: { tileX: 60, tileY: 61, facingDirection: 'down' } },
+      'Central Plaza (Main City)',
+      {
+        baseUrlOverride: 'https://game.example.com',
+        idTokenOverride: 'tok_a',
+        fetchImpl: flakyNetworkFetch,
+        expectedRevision: init.saveRevision,
+      }
+    );
+    assertEqual(recovered.ok, true, 'transient Failed to fetch recovers on inline retry');
+    assertEqual(netCalls, 2, 'performed 1 inline network retry');
+
+    // Case B: Persistent AbortError ('signal is aborted without reason') normalizes cleanly
+    const abortErr = Object.assign(new Error('signal is aborted without reason'), {
+      name: 'AbortError',
+    });
+    const abortOnlyFetch: typeof fetch = async () => {
+      throw abortErr;
+    };
+
+    let caughtAbort: any = null;
+    try {
+      await CloudSaveService.saveGameState('uid_a', init.gameState, 'Central Plaza (Main City)', {
+        baseUrlOverride: 'https://game.example.com',
+        idTokenOverride: 'tok_a',
+        fetchImpl: abortOnlyFetch,
+      });
+    } catch (e) {
+      caughtAbort = e;
+    }
+    assert(caughtAbort instanceof CloudSaveRequestError, 'throws CloudSaveRequestError on AbortError');
+    assertEqual(caughtAbort.code, 'NETWORK_ERROR', 'AbortError mapped to retryable NETWORK_ERROR');
+    assertEqual(caughtAbort.retryable, true, 'AbortError stays retryable');
+    assert(
+      !String(caughtAbort.message).includes('without reason'),
+      'cryptic abort reason replaced with clear timeout message'
+    );
+
+    // Case C: Concurrent queued save during persistent Failed to fetch still transitions to pending_offline (not error)
+    let releaseFirstCall: (() => void) = () => {};
+    let callIdx = 0;
+    const slowThenFailFetch: typeof fetch = async () => {
+      callIdx += 1;
+      if (callIdx === 1) {
+        await new Promise<void>((r) => {
+          releaseFirstCall = r;
+        });
+      }
+      throw new TypeError('Failed to fetch');
+    };
+
+    SaveSystem.setCloudAdaptersForTest({
+      isAuthorized: (uid) => uid === 'uid_a',
+      isOnline: () => true,
+      writer: (uid, state, zone, opts) =>
+        CloudSaveService.saveGameState(uid, state, zone, {
+          ...opts,
+          baseUrlOverride: 'https://game.example.com',
+          idTokenOverride: 'tok_a',
+          fetchImpl: slowThenFailFetch,
+        }),
+    });
+
+    const statuses: string[] = [];
+    const unsub = SaveSystem.subscribeSyncStatus((s) => statuses.push(s.status));
+    const p1 = SaveSystem.saveGameWithCloud(
+      'uid_a',
+      { ...init.gameState, lastSaved: Date.now() + 100, position: { tileX: 62, tileY: 62, facingDirection: 'left' } },
+      'Central Plaza (Main City)',
+      true
+    );
+    await new Promise((r) => setTimeout(r, 10));
+    const p2 = SaveSystem.saveGameWithCloud(
+      'uid_a',
+      { ...init.gameState, lastSaved: Date.now() + 200, position: { tileX: 63, tileY: 63, facingDirection: 'right' } },
+      'Central Plaza (Main City)',
+      true
+    );
+    releaseFirstCall();
+    const [ok1, ok2] = await Promise.all([p1, p2]);
+    unsub();
+    SaveSystem.cleanupUidSession('uid_a');
+
+    assertEqual(ok1, false, 'first deferred save returns false');
+    assertEqual(ok2, false, 'queued deferred save returns false');
+    assert(statuses.includes('pending_offline'), 'transitions to pending_offline even when queued');
+    assert(!statuses.includes('error'), 'never transitions to fatal error status on NETWORK_ERROR');
+  });
+
+  console.log(`\nALL ${passed}/23 STEP 38B TESTS PASSED (Mock / Local Harness).`);
   console.log('NOTE: Real Firebase & Cloudflare Workers Production Integration was NOT executed in local sandbox.');
 }
 

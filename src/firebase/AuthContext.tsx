@@ -5,7 +5,7 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { User, onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
-import { auth, googleProvider, testConnection } from './config';
+import { auth, googleProvider, stagingFirebaseConfigError, testConnection } from './config';
 import { CloudSaveRequestError, CloudSaveService, DOLoadResult, UserProfileDoc } from './cloudSaveService';
 import { fetchLaunchStatus } from './officialLaunchService';
 import { fetchSessionCheck } from './adminService';
@@ -89,7 +89,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     const unsubStatus = SaveSystem.subscribeSyncStatus(setCloudSyncStatus);
     const unsubEconomy = SaveSystem.subscribeEconomyReconciled((targetUid, economy) => {
-      if (!mountedRef.current || auth.currentUser?.uid !== targetUid) return;
+      if (!mountedRef.current || !auth || auth.currentUser?.uid !== targetUid) return;
       setGameState((prev) => {
         if (!prev) return prev;
         return SaveSystem.migrateGameState(
@@ -120,7 +120,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     const handleOnline = () => {
       setIsOffline(false);
-      if (auth.currentUser?.uid) {
+      if (auth?.currentUser?.uid) {
         SaveSystem.syncPendingCloudChanges(auth.currentUser.uid);
       }
     };
@@ -211,7 +211,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           if (doLoad.exists && doLoad.profile && doLoad.gameState) {
             SaveSystem.setKnownSaveRevision(firebaseUser.uid, doLoad.saveRevision ?? 1);
             setProfile(doLoad.profile);
-            if (!CloudSaveService.isStagingEnvironment()) {
+            // Safe across both Production (prod DB) and isolated Staging (verified separate Staging Firebase DB)
+            if (!stagingFirebaseConfigError) {
               void CloudSaveService.updateLastLogin(firebaseUser.uid);
             }
 
@@ -451,6 +452,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Initial connection test & auth listener
   useEffect(() => {
+    if (stagingFirebaseConfigError || !auth) {
+      if (mountedRef.current) {
+        setAuthError(stagingFirebaseConfigError || 'Firebase is not configured for Staging.');
+        setCloudLoadError(stagingFirebaseConfigError || 'Firebase is not configured for Staging.');
+        setIsOffline(true);
+        setLoading(false);
+      }
+      return;
+    }
+
     testConnection().then((ok) => {
       if (mountedRef.current) setIsOffline(!ok);
     });
@@ -489,12 +500,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [hydrateUserSession]);
 
   const retryInitialLoad = useCallback(async () => {
-    if (!auth.currentUser) return;
+    if (!auth?.currentUser) return;
     await hydrateUserSession(auth.currentUser);
   }, [hydrateUserSession]);
 
   // Sign In with Google Popup
   const signInWithGoogle = async () => {
+    if (stagingFirebaseConfigError || !auth || !googleProvider) {
+      setAuthError(stagingFirebaseConfigError || 'Staging Firebase Auth is not configured.');
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setAuthError(null);
     setCloudLoadError(null);
@@ -515,7 +531,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Sign Out: MUST flush & drain sequential Cloud Save Queue BEFORE revoking auth token!
   const signOutUser = async () => {
-    const activeUid = auth.currentUser?.uid;
+    const activeUid = auth?.currentUser?.uid;
     signingOutRef.current = true;
     setLoading(true);
     try {
@@ -533,7 +549,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         await SaveSystem.flushQueue(activeUid);
         SaveSystem.cleanupUidSession(activeUid);
       }
-      await signOut(auth);
+      if (auth) {
+        await signOut(auth);
+      }
       setProfile(null);
       setGameState(null);
       setCloudLoadError(null);
@@ -571,7 +589,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setProfile(initRes.profile);
         setGameState(initRes.gameState);
         SaveSystem.saveGame(initRes.gameState, user.uid);
-        if (!CloudSaveService.isStagingEnvironment()) {
+        if (!stagingFirebaseConfigError) {
           void CloudSaveService.createUserProfile(user.uid, trimmed, gender).catch(() => undefined);
         }
       } else {
@@ -620,7 +638,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     try {
       if (CloudSaveService.isDOPrimaryEnabled()) {
-        if (!CloudSaveService.isStagingEnvironment()) {
+        if (!stagingFirebaseConfigError) {
           await CloudSaveService.updatePlayerName(user.uid, trimmed).catch(() => undefined);
         }
       } else {
@@ -665,7 +683,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Apply Official Launch Reset cleanly while online without leaving stale pending saves
   const applyOfficialReset = useCallback(
     async (epoch: string) => {
-      const activeUid = auth.currentUser?.uid || user?.uid;
+      const activeUid = auth?.currentUser?.uid || user?.uid;
       if (!activeUid) return;
       const pName = profile?.playerName || gameState?.player?.name || 'Settler';
       const pGender = profile?.gender || gameState?.player?.gender || 'male';

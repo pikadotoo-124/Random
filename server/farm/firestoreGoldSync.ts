@@ -6,6 +6,10 @@
 import firebaseAppletConfig from '../../firebase-applet-config.json';
 import { InventorySlot } from '../../src/game/types';
 import {
+  assertIsolatedFirestoreOperation,
+  resolveAppEnvironment,
+} from '../save/stagingIsolation';
+import {
   createStarterInventorySlots,
   createStarterToolsOnlySlots,
   normalizeInventorySlots,
@@ -102,6 +106,8 @@ export async function fetchVerifiedFirestorePlayerEconomy(params: {
   idToken: string;
   projectId?: string;
   databaseId?: string;
+  appEnv?: string;
+  env?: Record<string, unknown>;
   fetchImpl?: typeof fetch;
 }): Promise<VerifiedPlayerEconomySeedResult> {
   const uid = params.uid?.trim();
@@ -117,12 +123,38 @@ export async function fetchVerifiedFirestorePlayerEconomy(params: {
     };
   }
 
-  const projectId =
-    params.projectId?.trim() || firebaseAppletConfig.projectId || 'intrepid-cyclist-mbvhw';
-  const databaseId =
-    params.databaseId?.trim() ||
-    firebaseAppletConfig.firestoreDatabaseId ||
-    '(default)';
+  const effectiveAppEnv =
+    params.appEnv !== undefined
+      ? params.appEnv
+      : resolveAppEnvironment(params.env);
+  const isStaging = effectiveAppEnv === 'staging';
+
+  const projectId = isStaging
+    ? params.projectId?.trim() || ''
+    : params.projectId?.trim() || firebaseAppletConfig.projectId || 'intrepid-cyclist-mbvhw';
+  const databaseId = isStaging
+    ? params.databaseId?.trim() || '(default)'
+    : params.databaseId?.trim() ||
+      firebaseAppletConfig.firestoreDatabaseId ||
+      '(default)';
+
+  const isolation = assertIsolatedFirestoreOperation({
+    env: params.env,
+    appEnv: effectiveAppEnv,
+    projectId,
+    databaseId,
+  });
+  if (!isolation.ok) {
+    return {
+      ok: false,
+      gold: STARTER_GOLD,
+      inventorySlots: createStarterToolsOnlySlots(),
+      ownedClothing: [],
+      source: 'unverified_error',
+      error: isolation.error,
+    };
+  }
+
   const fetchFn = params.fetchImpl || fetch;
 
   const url =
@@ -204,6 +236,8 @@ export async function fetchVerifiedFirestoreGold(params: {
   idToken: string;
   projectId?: string;
   databaseId?: string;
+  appEnv?: string;
+  env?: Record<string, unknown>;
   fetchImpl?: typeof fetch;
 }): Promise<VerifiedGoldSeedResult> {
   const res = await fetchVerifiedFirestorePlayerEconomy(params);

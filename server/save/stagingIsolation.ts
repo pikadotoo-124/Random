@@ -145,3 +145,348 @@ export function checkStagingAccess(params: {
       'Access denied in Staging: only approved Test Accounts are permitted so live player data stays isolated.',
   };
 }
+
+export const PRODUCTION_FIREBASE_PROJECT_ID = 'intrepid-cyclist-mbvhw';
+export const PRODUCTION_FIREBASE_DATABASE_ID =
+  'ai-studio-randomcity-5937d77e-b2d8-41e1-a0e0-e3c9da9af426';
+export const PRODUCTION_FIREBASE_AUTH_DOMAIN = 'intrepid-cyclist-mbvhw.firebaseapp.com';
+
+export type FirebaseIsolationErrorCode =
+  | 'STAGING_FIREBASE_NOT_CONFIGURED'
+  | 'STAGING_CLIENT_FIREBASE_NOT_CONFIGURED'
+  | 'STAGING_PROD_FIREBASE_PROJECT_FORBIDDEN'
+  | 'STAGING_PROD_FIREBASE_DATABASE_FORBIDDEN'
+  | 'STAGING_PROD_AUTH_DOMAIN_FORBIDDEN'
+  | 'STAGING_PROD_CLIENT_CONFIG_FORBIDDEN';
+
+export function isUnconfiguredFirebasePlaceholder(value: unknown): boolean {
+  if (typeof value !== 'string') return true;
+  const trimmed = value.trim();
+  if (!trimmed) return true;
+  const upper = trimmed.toUpperCase();
+  return (
+    upper.startsWith('REPLACE_WITH_') ||
+    upper.startsWith('YOUR_') ||
+    upper.startsWith('MY_') ||
+    upper.includes('PLACEHOLDER') ||
+    upper === 'UNCONFIGURED' ||
+    upper === 'CHANGEME'
+  );
+}
+
+export type ServerFirebaseTargetResult =
+  | {
+      ok: true;
+      isStaging: boolean;
+      projectId: string;
+      databaseId: string;
+    }
+  | {
+      ok: false;
+      isStaging: true;
+      statusCode: 503;
+      code: FirebaseIsolationErrorCode;
+      error: string;
+    };
+
+/**
+ * Resolves the authoritative Firebase Project ID and Firestore Database ID for backend code.
+ * - In `production`: preserves existing Production config/fallbacks untouched.
+ * - In `staging`: NEVER falls back to Production IDs or `firebase-applet-config.json`.
+ *   Fails closed if unconfigured, placeholder, or pointing to Production Project/Database.
+ *   Defaults `FIREBASE_DATABASE_ID` to `(default)` (Firebase Spark Free Plan default DB).
+ */
+export function resolveIsolatedServerFirebaseTarget(
+  env?: Record<string, unknown> | null,
+  prodFallback?: { projectId?: string; databaseId?: string }
+): ServerFirebaseTargetResult {
+  const appEnv = resolveAppEnvironment(env);
+  const readKey = (key: string): string => {
+    const direct = env?.[key];
+    if (typeof direct === 'string' && direct.trim()) return direct.trim();
+    if (typeof process !== 'undefined' && typeof process.env?.[key] === 'string') {
+      const pVal = process.env[key]!.trim();
+      if (pVal) return pVal;
+    }
+    return '';
+  };
+
+  if (appEnv !== 'staging') {
+    const projectId =
+      readKey('FIREBASE_PROJECT_ID') ||
+      prodFallback?.projectId?.trim() ||
+      PRODUCTION_FIREBASE_PROJECT_ID;
+    const databaseId =
+      readKey('FIREBASE_DATABASE_ID') ||
+      prodFallback?.databaseId?.trim() ||
+      '(default)';
+    return {
+      ok: true,
+      isStaging: false,
+      projectId,
+      databaseId,
+    };
+  }
+
+  const projectId = readKey('FIREBASE_PROJECT_ID');
+  const rawDatabaseId = readKey('FIREBASE_DATABASE_ID');
+  const databaseId = rawDatabaseId || '(default)';
+
+  if (isUnconfiguredFirebasePlaceholder(projectId)) {
+    return {
+      ok: false,
+      isStaging: true,
+      statusCode: 503,
+      code: 'STAGING_FIREBASE_NOT_CONFIGURED',
+      error:
+        'Staging FIREBASE_PROJECT_ID is not configured. Create a separate Spark Free Firebase project and set FIREBASE_PROJECT_ID for staging.',
+    };
+  }
+
+  if (projectId === PRODUCTION_FIREBASE_PROJECT_ID) {
+    return {
+      ok: false,
+      isStaging: true,
+      statusCode: 503,
+      code: 'STAGING_PROD_FIREBASE_PROJECT_FORBIDDEN',
+      error:
+        'Staging cannot use Production Firebase Project ID (intrepid-cyclist-mbvhw). Configure a separate Staging Firebase project.',
+    };
+  }
+
+  if (databaseId === PRODUCTION_FIREBASE_DATABASE_ID || isUnconfiguredFirebasePlaceholder(databaseId)) {
+    return {
+      ok: false,
+      isStaging: true,
+      statusCode: 503,
+      code:
+        databaseId === PRODUCTION_FIREBASE_DATABASE_ID
+          ? 'STAGING_PROD_FIREBASE_DATABASE_FORBIDDEN'
+          : 'STAGING_FIREBASE_NOT_CONFIGURED',
+      error:
+        databaseId === PRODUCTION_FIREBASE_DATABASE_ID
+          ? 'Staging cannot use Production Firestore Database ID. Use "(default)" in your separate Staging Firebase project.'
+          : 'Staging FIREBASE_DATABASE_ID placeholder is invalid.',
+    };
+  }
+
+  return {
+    ok: true,
+    isStaging: true,
+    projectId,
+    databaseId,
+  };
+}
+
+export interface ClientFirebaseConfigShape {
+  apiKey: string;
+  authDomain: string;
+  projectId: string;
+  appId: string;
+  firestoreDatabaseId?: string;
+  storageBucket?: string;
+  messagingSenderId?: string;
+}
+
+export type ClientFirebaseConfigResult =
+  | {
+      ok: true;
+      isStaging: boolean;
+      config: ClientFirebaseConfigShape;
+      databaseId: string;
+    }
+  | {
+      ok: false;
+      isStaging: true;
+      code: FirebaseIsolationErrorCode;
+      error: string;
+    };
+
+/**
+ * Resolves the client-side Firebase Web App configuration.
+ * - In Production (`VITE_APP_ENV !== 'staging'`): returns `productionAppletConfig` unchanged.
+ * - In Staging (`VITE_APP_ENV === 'staging'`): reads ONLY `VITE_FIREBASE_*` env vars and NEVER
+ *   falls back to `firebase-applet-config.json`. Fails closed if missing or pointing to Production.
+ */
+export function resolveClientFirebaseConfig(
+  viteEnv: Record<string, unknown> | undefined | null,
+  productionAppletConfig: ClientFirebaseConfigShape
+): ClientFirebaseConfigResult {
+  const rawAppEnv = typeof viteEnv?.VITE_APP_ENV === 'string' ? viteEnv.VITE_APP_ENV.trim().toLowerCase() : '';
+  const rawMode = typeof viteEnv?.MODE === 'string' ? viteEnv.MODE.trim().toLowerCase() : '';
+  const isStaging = rawAppEnv === 'staging' || rawMode === 'staging';
+
+  if (!isStaging) {
+    return {
+      ok: true,
+      isStaging: false,
+      config: productionAppletConfig,
+      databaseId: productionAppletConfig.firestoreDatabaseId || '(default)',
+    };
+  }
+
+  if (rawAppEnv !== 'staging') {
+    return {
+      ok: false,
+      isStaging: true,
+      code: 'STAGING_CLIENT_FIREBASE_NOT_CONFIGURED',
+      error:
+        'Staging build requires VITE_APP_ENV="staging". Refusing to fall back to Production firebase-applet-config.json.',
+    };
+  }
+
+  const readVite = (key: string): string => {
+    const val = viteEnv?.[key];
+    return typeof val === 'string' ? val.trim() : '';
+  };
+
+  const apiKey = readVite('VITE_FIREBASE_API_KEY');
+  const authDomain = readVite('VITE_FIREBASE_AUTH_DOMAIN');
+  const projectId = readVite('VITE_FIREBASE_PROJECT_ID');
+  const appId = readVite('VITE_FIREBASE_APP_ID');
+  const databaseId = readVite('VITE_FIREBASE_DATABASE_ID') || '(default)';
+  const storageBucket = readVite('VITE_FIREBASE_STORAGE_BUCKET') || (projectId ? `${projectId}.firebasestorage.app` : '');
+  const messagingSenderId = readVite('VITE_FIREBASE_MESSAGING_SENDER_ID');
+
+  if (
+    isUnconfiguredFirebasePlaceholder(apiKey) ||
+    isUnconfiguredFirebasePlaceholder(authDomain) ||
+    isUnconfiguredFirebasePlaceholder(projectId) ||
+    isUnconfiguredFirebasePlaceholder(appId)
+  ) {
+    return {
+      ok: false,
+      isStaging: true,
+      code: 'STAGING_CLIENT_FIREBASE_NOT_CONFIGURED',
+      error:
+        'Staging Firebase Web config is missing. Set VITE_FIREBASE_API_KEY, VITE_FIREBASE_AUTH_DOMAIN, VITE_FIREBASE_PROJECT_ID, and VITE_FIREBASE_APP_ID for your separate Staging Firebase project.',
+    };
+  }
+
+  if (projectId === PRODUCTION_FIREBASE_PROJECT_ID) {
+    return {
+      ok: false,
+      isStaging: true,
+      code: 'STAGING_PROD_FIREBASE_PROJECT_FORBIDDEN',
+      error:
+        'Staging client config cannot use Production VITE_FIREBASE_PROJECT_ID (intrepid-cyclist-mbvhw).',
+    };
+  }
+
+  if (
+    authDomain.toLowerCase() === PRODUCTION_FIREBASE_AUTH_DOMAIN ||
+    authDomain.toLowerCase().startsWith(`${PRODUCTION_FIREBASE_PROJECT_ID}.`)
+  ) {
+    return {
+      ok: false,
+      isStaging: true,
+      code: 'STAGING_PROD_AUTH_DOMAIN_FORBIDDEN',
+      error:
+        'Staging client config cannot use Production VITE_FIREBASE_AUTH_DOMAIN (intrepid-cyclist-mbvhw.firebaseapp.com).',
+    };
+  }
+
+  if (databaseId === PRODUCTION_FIREBASE_DATABASE_ID || isUnconfiguredFirebasePlaceholder(databaseId)) {
+    return {
+      ok: false,
+      isStaging: true,
+      code:
+        databaseId === PRODUCTION_FIREBASE_DATABASE_ID
+          ? 'STAGING_PROD_FIREBASE_DATABASE_FORBIDDEN'
+          : 'STAGING_CLIENT_FIREBASE_NOT_CONFIGURED',
+      error:
+        databaseId === PRODUCTION_FIREBASE_DATABASE_ID
+          ? 'Staging client config cannot target Production Firestore Database ID.'
+          : 'Staging VITE_FIREBASE_DATABASE_ID placeholder is invalid.',
+    };
+  }
+
+  if (apiKey === productionAppletConfig.apiKey || appId === productionAppletConfig.appId) {
+    return {
+      ok: false,
+      isStaging: true,
+      code: 'STAGING_PROD_CLIENT_CONFIG_FORBIDDEN',
+      error:
+        'Staging client config cannot reuse Production Firebase apiKey or appId.',
+    };
+  }
+
+  return {
+    ok: true,
+    isStaging: true,
+    databaseId,
+    config: {
+      apiKey,
+      authDomain,
+      projectId,
+      appId,
+      firestoreDatabaseId: databaseId,
+      ...(storageBucket ? { storageBucket } : {}),
+      ...(messagingSenderId ? { messagingSenderId } : {}),
+    },
+  };
+}
+
+/**
+ * Low-level Firestore REST/SDK isolation guard invoked immediately before any Firestore Read or Write.
+ * Ensures Staging can never read or write Production Firebase even via direct helper calls.
+ */
+export function assertIsolatedFirestoreOperation(params: {
+  env?: Record<string, unknown> | null;
+  appEnv?: string;
+  projectId?: string | null;
+  databaseId?: string | null;
+  serviceAccountProjectId?: string | null;
+}): { ok: true } | { ok: false; statusCode: 403 | 503; code: FirebaseIsolationErrorCode; error: string } {
+  const effectiveEnv =
+    params.appEnv !== undefined
+      ? { ...(params.env || {}), APP_ENV: params.appEnv }
+      : params.env;
+  if (resolveAppEnvironment(effectiveEnv) !== 'staging') {
+    return { ok: true };
+  }
+
+  const projectId = typeof params.projectId === 'string' ? params.projectId.trim() : '';
+  const databaseId = typeof params.databaseId === 'string' ? params.databaseId.trim() : '(default)';
+  const saProjectId =
+    typeof params.serviceAccountProjectId === 'string' ? params.serviceAccountProjectId.trim() : '';
+
+  if (isUnconfiguredFirebasePlaceholder(projectId)) {
+    return {
+      ok: false,
+      statusCode: 503,
+      code: 'STAGING_FIREBASE_NOT_CONFIGURED',
+      error: 'Staging Firestore operation blocked: separate Staging Firebase Project ID is missing.',
+    };
+  }
+
+  if (
+    projectId === PRODUCTION_FIREBASE_PROJECT_ID ||
+    saProjectId === PRODUCTION_FIREBASE_PROJECT_ID
+  ) {
+    return {
+      ok: false,
+      statusCode: 403,
+      code: 'STAGING_PROD_FIREBASE_PROJECT_FORBIDDEN',
+      error: 'Staging Firestore operation blocked: targeting Production Firebase Project ID is forbidden.',
+    };
+  }
+
+  if (databaseId === PRODUCTION_FIREBASE_DATABASE_ID || isUnconfiguredFirebasePlaceholder(databaseId)) {
+    return {
+      ok: false,
+      statusCode: 403,
+      code:
+        databaseId === PRODUCTION_FIREBASE_DATABASE_ID
+          ? 'STAGING_PROD_FIREBASE_DATABASE_FORBIDDEN'
+          : 'STAGING_FIREBASE_NOT_CONFIGURED',
+      error:
+        databaseId === PRODUCTION_FIREBASE_DATABASE_ID
+          ? 'Staging Firestore operation blocked: targeting Production Firestore Database ID is forbidden.'
+          : 'Staging Firestore operation blocked: invalid database placeholder.',
+    };
+  }
+
+  return { ok: true };
+}
+

@@ -4,6 +4,10 @@
  */
 
 import firebaseAppletConfig from '../../firebase-applet-config.json';
+import {
+  assertIsolatedFirestoreOperation,
+  resolveAppEnvironment,
+} from '../save/stagingIsolation';
 import { ClothingSystem } from '../../src/game/systems/ClothingSystem';
 import { normalizeFenceRotation } from '../../src/game/systems/FenceTopology';
 import { getAuthoritativeFootprint } from '../../src/game/systems/LandOwnershipSystem';
@@ -567,15 +571,56 @@ export async function commitPlayerAndWorldStateToFirestore(params: {
   uid: string;
   docs: FirestorePlayerSaveDocs;
   env?: Record<string, string | undefined>;
+  appEnv?: string;
   credentials?: ServiceAccountCredentials | null;
   userIdToken?: string;
   fetchImpl?: typeof fetch;
 }): Promise<FirestoreSaveWriterResult> {
+  const effectiveAppEnv =
+    params.appEnv !== undefined
+      ? params.appEnv
+      : resolveAppEnvironment(params.env as Record<string, unknown> | undefined);
+  const isStaging = effectiveAppEnv === 'staging';
+
   const creds =
     params.credentials !== undefined
       ? params.credentials
       : resolveServiceAccountCredentials(params.env);
   const fallbackIdToken = typeof params.userIdToken === 'string' ? params.userIdToken.trim() : '';
+
+  const envProjectId =
+    params.env?.FIREBASE_PROJECT_ID ||
+    (typeof process !== 'undefined' ? process.env?.FIREBASE_PROJECT_ID : undefined);
+  const envDatabaseId =
+    params.env?.FIREBASE_DATABASE_ID ||
+    (typeof process !== 'undefined' ? process.env?.FIREBASE_DATABASE_ID : undefined);
+
+  const projectId = isStaging
+    ? creds?.projectId || envProjectId?.trim() || ''
+    : creds?.projectId || envProjectId || firebaseAppletConfig.projectId || 'intrepid-cyclist-mbvhw';
+  const databaseId = isStaging
+    ? creds?.databaseId || envDatabaseId?.trim() || '(default)'
+    : creds?.databaseId ||
+      envDatabaseId ||
+      firebaseAppletConfig.firestoreDatabaseId ||
+      '(default)';
+
+  const isolation = assertIsolatedFirestoreOperation({
+    env: params.env as Record<string, unknown> | undefined,
+    appEnv: effectiveAppEnv,
+    projectId,
+    databaseId,
+    serviceAccountProjectId: creds?.projectId,
+  });
+  if (!isolation.ok) {
+    return {
+      ok: false,
+      lastSavedAt: params.docs.playerState.lastSavedAt,
+      statusCode: isolation.statusCode,
+      code: isolation.code,
+      error: isolation.error,
+    };
+  }
 
   if (!creds && !fallbackIdToken) {
     return {
@@ -588,20 +633,6 @@ export async function commitPlayerAndWorldStateToFirestore(params: {
     };
   }
 
-  const envProjectId =
-    params.env?.FIREBASE_PROJECT_ID ||
-    (typeof process !== 'undefined' ? process.env?.FIREBASE_PROJECT_ID : undefined);
-  const envDatabaseId =
-    params.env?.FIREBASE_DATABASE_ID ||
-    (typeof process !== 'undefined' ? process.env?.FIREBASE_DATABASE_ID : undefined);
-
-  const projectId =
-    creds?.projectId || envProjectId || firebaseAppletConfig.projectId || 'intrepid-cyclist-mbvhw';
-  const databaseId =
-    creds?.databaseId ||
-    envDatabaseId ||
-    firebaseAppletConfig.firestoreDatabaseId ||
-    '(default)';
   const fetchFn = params.fetchImpl || fetch;
 
   let accessToken: string;

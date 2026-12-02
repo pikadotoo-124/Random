@@ -63,9 +63,17 @@ async function fetchGoogleJWKS(forceRefresh = false): Promise<JWKSCache> {
     return jwksCache;
   }
 
-  const response = await fetch(GOOGLE_JWKS_URL, {
-    headers: { 'Accept': 'application/json' },
-  });
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 5000) : null;
+  let response: Response;
+  try {
+    response = await fetch(GOOGLE_JWKS_URL, {
+      headers: { 'Accept': 'application/json' },
+      ...(controller ? { signal: controller.signal } : {}),
+    });
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 
   if (!response.ok) {
     throw new Error(`Failed to fetch Google JWKS: ${response.status} ${response.statusText}`);

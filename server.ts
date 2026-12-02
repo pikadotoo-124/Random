@@ -47,6 +47,13 @@ import {
   resolveSaveCutoverMode,
   validateAuthenticatedUidAccess,
 } from './server/save/playerSaveFoundation';
+import {
+  PRODUCTION_FIREBASE_DATABASE_ID,
+  PRODUCTION_FIREBASE_PROJECT_ID,
+  checkStagingAccess,
+  resolveAppEnvironment,
+  resolveIsolatedServerFirebaseTarget,
+} from './server/save/stagingIsolation';
 import { FishingSessionTracker } from './server/fishing/fishingService';
 import { ResourceSystem } from './src/game/systems/ResourceSystem';
 import { createStarterInventorySlots, normalizeStorageSlots } from './server/economy/inventoryAuthority';
@@ -316,8 +323,28 @@ export async function createServer(options?: {
           case 'c:auth_join': {
             const { idToken, profile } = msg.payload;
 
+            const fbTarget = resolveIsolatedServerFirebaseTarget(
+              process.env as Record<string, unknown>,
+              {
+                projectId: PRODUCTION_FIREBASE_PROJECT_ID,
+                databaseId: PRODUCTION_FIREBASE_DATABASE_ID,
+              }
+            );
+            if (!fbTarget.ok) {
+              ws.send(JSON.stringify({
+                type: 's:auth_error',
+                payload: { message: fbTarget.error },
+              }));
+              ws.send(JSON.stringify({
+                type: 's:error',
+                payload: { code: fbTarget.code, message: fbTarget.error },
+              }));
+              ws.close(4003, fbTarget.code);
+              return;
+            }
+
             // Cryptographically verify Firebase ID Token using Google JWKS
-            const projectId = process.env.FIREBASE_PROJECT_ID || 'intrepid-cyclist-mbvhw';
+            const projectId = fbTarget.projectId;
             const authResult = await verifyToken(idToken, projectId);
 
             if (!authResult.valid || !authResult.claims) {
@@ -337,6 +364,28 @@ export async function createServer(options?: {
 
             // CRITICAL: NEVER trust client-supplied UID/playerId! Strictly use Google-verified UID
             const verifiedUid = authResult.claims.uid;
+            const stagingGate = checkStagingAccess({
+              env: process.env as Record<string, unknown>,
+              uid: verifiedUid,
+              email: authResult.claims.email,
+              emailVerified: authResult.claims.email_verified,
+            });
+            if (!stagingGate.allowed) {
+              ws.send(JSON.stringify({
+                type: 's:auth_error',
+                payload: { message: stagingGate.error || 'Staging access denied.' },
+              }));
+              ws.send(JSON.stringify({
+                type: 's:error',
+                payload: {
+                  code: stagingGate.code || 'STAGING_ACCOUNT_NOT_ALLOWED',
+                  message: stagingGate.error || 'Staging access denied.',
+                },
+              }));
+              ws.close(4003, stagingGate.code || 'Staging access denied');
+              return;
+            }
+
             const isOwnerUser = isVerifiedOwnerClaims(authResult.claims);
             const playerName = (profile?.name || authResult.claims.name || 'Settler').slice(0, 16);
 
@@ -385,7 +434,14 @@ export async function createServer(options?: {
                     source: g.source,
                     error: g.error,
                   }))
-                : await fetchVerifiedFirestorePlayerEconomy({ uid: verifiedUid, idToken, projectId });
+                : await fetchVerifiedFirestorePlayerEconomy({
+                    uid: verifiedUid,
+                    idToken,
+                    projectId,
+                    databaseId: fbTarget.databaseId,
+                    appEnv: fbTarget.isStaging ? 'staging' : 'production',
+                    env: process.env as Record<string, unknown>,
+                  });
 
               const seeded = farmLedger.seedAuthoritativeEconomy(
                 verifiedUid,
@@ -1222,14 +1278,46 @@ export async function createServer(options?: {
       res.status(401).json({ ok: false, code: 'AUTH_REQUIRED', error: 'Missing Authorization Bearer token.' });
       return null;
     }
+    const fbTarget = resolveIsolatedServerFirebaseTarget(
+      process.env as Record<string, unknown>,
+      {
+        projectId: PRODUCTION_FIREBASE_PROJECT_ID,
+        databaseId: PRODUCTION_FIREBASE_DATABASE_ID,
+      }
+    );
+    if (!fbTarget.ok) {
+      res.status(fbTarget.statusCode).json({
+        ok: false,
+        code: fbTarget.code,
+        error: fbTarget.error,
+        fallbackAllowed: false,
+      });
+      return null;
+    }
+
     const idToken = match[1].trim();
-    const projectId = process.env.FIREBASE_PROJECT_ID || 'intrepid-cyclist-mbvhw';
+    const projectId = fbTarget.projectId;
     const result = await verifyToken(idToken, projectId);
     if (!result.valid || !result.claims) {
       res.status(401).json({
         ok: false,
         code: 'AUTH_FAILED',
         error: result.error || 'Invalid Firebase ID token.',
+      });
+      return null;
+    }
+    const stagingGate = checkStagingAccess({
+      env: process.env as Record<string, unknown>,
+      uid: result.claims.uid,
+      email: result.claims.email,
+      emailVerified: result.claims.email_verified,
+    });
+    if (!stagingGate.allowed) {
+      res.status(stagingGate.statusCode).json({
+        ok: false,
+        code: stagingGate.code,
+        error: stagingGate.error,
+        fallbackAllowed: false,
       });
       return null;
     }
@@ -1253,10 +1341,40 @@ export async function createServer(options?: {
       res.status(401).json({ ok: false, error: 'Missing Authorization Bearer token.' });
       return null;
     }
-    const projectId = process.env.FIREBASE_PROJECT_ID || 'intrepid-cyclist-mbvhw';
+    const fbTarget = resolveIsolatedServerFirebaseTarget(
+      process.env as Record<string, unknown>,
+      {
+        projectId: PRODUCTION_FIREBASE_PROJECT_ID,
+        databaseId: PRODUCTION_FIREBASE_DATABASE_ID,
+      }
+    );
+    if (!fbTarget.ok) {
+      res.status(fbTarget.statusCode).json({
+        ok: false,
+        code: fbTarget.code,
+        error: fbTarget.error,
+      });
+      return null;
+    }
+
+    const projectId = fbTarget.projectId;
     const result = await verifyToken(match[1].trim(), projectId);
     if (!result.valid || !result.claims) {
       res.status(401).json({ ok: false, error: result.error || 'Invalid Firebase ID token.' });
+      return null;
+    }
+    const stagingGate = checkStagingAccess({
+      env: process.env as Record<string, unknown>,
+      uid: result.claims.uid,
+      email: result.claims.email,
+      emailVerified: result.claims.email_verified,
+    });
+    if (!stagingGate.allowed) {
+      res.status(stagingGate.statusCode).json({
+        ok: false,
+        code: stagingGate.code,
+        error: stagingGate.error,
+      });
       return null;
     }
     if (!isVerifiedOwnerClaims(result.claims)) {
@@ -1334,9 +1452,10 @@ export async function createServer(options?: {
   });
 
   app.get('/api/player/load', async (req, res) => {
-    applyPlayerCors(req, res, 'GET, OPTIONS');
-    const sessionUser = await verifyLocalSessionUser(req, res);
-    if (!sessionUser) return;
+    try {
+      applyPlayerCors(req, res, 'GET, OPTIONS');
+      const sessionUser = await verifyLocalSessionUser(req, res);
+      if (!sessionUser) return;
 
     const requestedUid = typeof req.query?.uid === 'string' ? req.query.uid : undefined;
     const uidAccess = validateAuthenticatedUidAccess({
@@ -1365,8 +1484,26 @@ export async function createServer(options?: {
       return;
     }
 
+    const fbTarget = resolveIsolatedServerFirebaseTarget(
+      process.env as Record<string, unknown>,
+      {
+        projectId: PRODUCTION_FIREBASE_PROJECT_ID,
+        databaseId: PRODUCTION_FIREBASE_DATABASE_ID,
+      }
+    );
+    if (!fbTarget.ok) {
+      res.status(fbTarget.statusCode).json({
+        ok: false,
+        mode: getActiveCutoverMode(),
+        code: fbTarget.code,
+        error: fbTarget.error,
+        fallbackAllowed: false,
+      });
+      return;
+    }
+
     const cutoverMode = getActiveCutoverMode();
-    const projectId = process.env.FIREBASE_PROJECT_ID || 'intrepid-cyclist-mbvhw';
+    const projectId = fbTarget.projectId;
     const loadRes = await saveFoundation.loadOrMigratePlayerSave({
       storage: localSaveStorage,
       farmLedger,
@@ -1375,6 +1512,9 @@ export async function createServer(options?: {
       idToken: sessionUser.idToken,
       mode: cutoverMode,
       projectId,
+      databaseId: fbTarget.databaseId,
+      appEnv: fbTarget.isStaging ? 'staging' : 'production',
+      env: process.env as Record<string, unknown>,
       fallbackName: players.get(sessionUser.uid)?.playerName || sessionUser.name,
       fetchImpl: options?.firestoreFetchImpl,
       persistEconomy: options?.persistEconomy
@@ -1456,6 +1596,18 @@ export async function createServer(options?: {
       gameState: bundle.gameState,
       authoritativeEconomy: bundle.authoritativeEconomy,
     });
+    } catch (err: any) {
+      console.error('Error in GET /api/player/load:', err);
+      recordServerError(recentErrors, 'player_load', err?.message || String(err));
+      if (!res.headersSent) {
+        res.status(500).json({
+          ok: false,
+          code: 'INTERNAL_LOAD_ERROR',
+          error: 'Temporary server error while loading player save.',
+          fallbackAllowed: true,
+        });
+      }
+    }
   });
 
   app.options('/api/player/init', (req, res) => {
@@ -1464,9 +1616,10 @@ export async function createServer(options?: {
   });
 
   app.post('/api/player/init', async (req, res) => {
-    applyPlayerCors(req, res, 'POST, OPTIONS');
-    const sessionUser = await verifyLocalSessionUser(req, res);
-    if (!sessionUser) return;
+    try {
+      applyPlayerCors(req, res, 'POST, OPTIONS');
+      const sessionUser = await verifyLocalSessionUser(req, res);
+      if (!sessionUser) return;
 
     const claimedUid =
       typeof req.body?.uid === 'string' && req.body.uid.trim() ? req.body.uid.trim() : undefined;
@@ -1526,6 +1679,17 @@ export async function createServer(options?: {
       gameState: bundle.gameState,
       authoritativeEconomy: bundle.authoritativeEconomy,
     });
+    } catch (err: any) {
+      console.error('Error in POST /api/player/init:', err);
+      recordServerError(recentErrors, 'player_init', err?.message || String(err));
+      if (!res.headersSent) {
+        res.status(500).json({
+          ok: false,
+          code: 'INTERNAL_INIT_ERROR',
+          error: 'Temporary server error while initializing player save.',
+        });
+      }
+    }
   });
 
   app.get('/api/player/save-foundation/status', async (req, res) => {
@@ -1559,10 +1723,11 @@ export async function createServer(options?: {
   });
 
   app.post('/api/player/save', async (req, res) => {
-    applyPlayerCors(req, res, 'POST, OPTIONS');
+    try {
+      applyPlayerCors(req, res, 'POST, OPTIONS');
 
-    const sessionUser = await verifyLocalSessionUser(req, res);
-    if (!sessionUser) return;
+      const sessionUser = await verifyLocalSessionUser(req, res);
+      if (!sessionUser) return;
 
     const rate = rateLimiter.check(`player_save:${sessionUser.uid}`, 90, 60000);
     if (!rate.allowed) {
@@ -1575,7 +1740,24 @@ export async function createServer(options?: {
       return;
     }
 
-    const projectId = process.env.FIREBASE_PROJECT_ID || 'intrepid-cyclist-mbvhw';
+    const fbTarget = resolveIsolatedServerFirebaseTarget(
+      process.env as Record<string, unknown>,
+      {
+        projectId: PRODUCTION_FIREBASE_PROJECT_ID,
+        databaseId: PRODUCTION_FIREBASE_DATABASE_ID,
+      }
+    );
+    if (!fbTarget.ok) {
+      res.status(fbTarget.statusCode).json({
+        ok: false,
+        code: fbTarget.code,
+        error: fbTarget.error,
+        fallbackAllowed: false,
+      });
+      return;
+    }
+
+    const projectId = fbTarget.projectId;
     const cutoverMode = getActiveCutoverMode();
     if (cutoverMode === 'legacy_firestore') {
       const saveResult = await farmLedger.executeAuthoritativePlayerSave({
@@ -1609,6 +1791,9 @@ export async function createServer(options?: {
                 uid: sessionUser.uid,
                 idToken: sessionUser.idToken,
                 projectId,
+                databaseId: fbTarget.databaseId,
+                appEnv: fbTarget.isStaging ? 'staging' : 'production',
+                env: process.env as Record<string, unknown>,
                 fetchImpl: options?.firestoreFetchImpl,
               });
 
@@ -1636,6 +1821,12 @@ export async function createServer(options?: {
             : commitPlayerAndWorldStateToFirestore({
                 uid: sessionUser.uid,
                 docs,
+                appEnv: fbTarget.isStaging ? 'staging' : 'production',
+                env: {
+                  ...(process.env as Record<string, string | undefined>),
+                  FIREBASE_PROJECT_ID: projectId,
+                  FIREBASE_DATABASE_ID: fbTarget.databaseId,
+                },
                 userIdToken: sessionUser.idToken,
                 fetchImpl: options?.firestoreFetchImpl,
               }),
@@ -1690,6 +1881,9 @@ export async function createServer(options?: {
         idToken: sessionUser.idToken,
         mode: 'do_primary',
         projectId,
+        databaseId: fbTarget.databaseId,
+        appEnv: fbTarget.isStaging ? 'staging' : 'production',
+        env: process.env as Record<string, unknown>,
         fallbackName:
           typeof body.playerName === 'string'
             ? body.playerName
@@ -1813,6 +2007,17 @@ export async function createServer(options?: {
       ...(doSaveRes.error ? { error: doSaveRes.error } : {}),
       authoritativeEconomy,
     });
+    } catch (err: any) {
+      console.error('Error in POST /api/player/save:', err);
+      recordServerError(recentErrors, 'player_save', err?.message || String(err));
+      if (!res.headersSent) {
+        res.status(500).json({
+          ok: false,
+          code: 'INTERNAL_SAVE_ERROR',
+          error: 'Temporary server error while saving player state.',
+        });
+      }
+    }
   });
 
   app.get('/api/launch-status', (_req, res) => {
@@ -2020,10 +2225,17 @@ export async function createServer(options?: {
       if (existing) existing.count += 1;
       else ownerCounts.set(oid, { ownerId: oid, ownerName: b.placedBy || oid, count: 1 });
     }
+    const fbTarget = resolveIsolatedServerFirebaseTarget(
+      process.env as Record<string, unknown>,
+      {
+        projectId: PRODUCTION_FIREBASE_PROJECT_ID,
+        databaseId: PRODUCTION_FIREBASE_DATABASE_ID,
+      }
+    );
     res.json({
       backupVersion: 1,
       exportedAt: new Date().toISOString(),
-      projectId: process.env.FIREBASE_PROJECT_ID || 'intrepid-cyclist-mbvhw',
+      projectId: fbTarget.ok ? fbTarget.projectId : 'unconfigured',
       roomName,
       officialResetEpoch,
       officialResetExecutedAt,
@@ -2110,6 +2322,21 @@ export async function createServer(options?: {
       code: 'API_NOT_FOUND',
       error: 'API endpoint not found.',
     });
+  });
+
+  app.use('/api', (err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    const statusCode =
+      typeof err?.status === 'number' && err.status >= 400 && err.status < 600
+        ? err.status
+        : 500;
+    console.error('Unhandled /api middleware error:', err);
+    if (!res.headersSent) {
+      res.status(statusCode).json({
+        ok: false,
+        code: typeof err?.code === 'string' ? err.code : 'API_INTERNAL_ERROR',
+        error: typeof err?.message === 'string' && err.message ? err.message : 'Internal API error.',
+      });
+    }
   });
 
   if (!options?.skipVite) {

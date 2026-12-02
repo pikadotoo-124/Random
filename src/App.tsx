@@ -492,7 +492,7 @@ function GamePlay() {
       if (
         !isSignOutInProgress() &&
         !officialResetInProgressRef.current &&
-        auth.currentUser?.uid === user.uid
+        auth?.currentUser?.uid === user.uid
       ) {
         gm.flushPendingLocalOnly();
         gm.saveCurrentState(true);

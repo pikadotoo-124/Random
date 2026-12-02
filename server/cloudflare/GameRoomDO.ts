@@ -41,8 +41,11 @@ import {
   validateAuthenticatedUidAccess,
 } from '../save/playerSaveFoundation';
 import {
+  PRODUCTION_FIREBASE_DATABASE_ID,
+  PRODUCTION_FIREBASE_PROJECT_ID,
   checkStagingAccess,
   resolveAppEnvironment,
+  resolveIsolatedServerFirebaseTarget,
 } from '../save/stagingIsolation';
 import { FishingSessionTracker } from '../fishing/fishingService';
 import { ResourceSystem } from '../../src/game/systems/ResourceSystem';
@@ -264,6 +267,16 @@ export class GameRoomDO {
     });
   }
 
+  private resolveFirebaseTarget() {
+    return resolveIsolatedServerFirebaseTarget(
+      this.env as unknown as Record<string, unknown>,
+      {
+        projectId: PRODUCTION_FIREBASE_PROJECT_ID,
+        databaseId: PRODUCTION_FIREBASE_DATABASE_ID,
+      }
+    );
+  }
+
   public async prepareZeroLossPlayerSaveFoundation(params: {
     authenticatedUid: string | null | undefined;
     targetUid?: string | null;
@@ -272,14 +285,32 @@ export class GameRoomDO {
     fallbackGender?: 'male' | 'female';
     fetchImpl?: typeof fetch;
   }): Promise<PlayerMigrationResult> {
+    const fbTarget = this.resolveFirebaseTarget();
+    if (!fbTarget.ok) {
+      return {
+        ok: false,
+        statusCode: fbTarget.statusCode,
+        code: fbTarget.code,
+        error: fbTarget.error,
+        uid: typeof params.targetUid === 'string' ? params.targetUid : '',
+        storageKey: '',
+        didMigrate: false,
+        alreadyMigrated: false,
+        performedFirestoreReads: false,
+        economyPreservedFromDO: false,
+      };
+    }
+
     return this.saveFoundation.migratePlayerFromFirestoreReadOnly({
       storage: this.state.storage,
       farmLedger: this.farmLedger,
       authenticatedUid: params.authenticatedUid,
       targetUid: params.targetUid,
       idToken: params.idToken,
-      projectId: this.env.FIREBASE_PROJECT_ID || 'intrepid-cyclist-mbvhw',
-      databaseId: this.env.FIREBASE_DATABASE_ID,
+      projectId: fbTarget.projectId,
+      databaseId: fbTarget.databaseId,
+      appEnv: fbTarget.isStaging ? 'staging' : 'production',
+      env: this.env as unknown as Record<string, unknown>,
       fallbackName: params.fallbackName,
       fallbackGender: params.fallbackGender,
       fetchImpl: params.fetchImpl || this.testHooks?.fetchImpl,
@@ -341,8 +372,19 @@ export class GameRoomDO {
       };
     }
 
+    const fbTarget = this.resolveFirebaseTarget();
+    if (!fbTarget.ok) {
+      return {
+        ok: false,
+        response: this.jsonResponse(
+          { ok: false, code: fbTarget.code, error: fbTarget.error, fallbackAllowed: false },
+          fbTarget.statusCode
+        ),
+      };
+    }
+
     const idToken = match[1].trim();
-    const projectId = this.env.FIREBASE_PROJECT_ID || 'intrepid-cyclist-mbvhw';
+    const projectId = fbTarget.projectId;
     const verifyFn = this.testHooks?.tokenVerifier || verifyFirebaseIdToken;
     const result = await verifyFn(idToken, projectId);
     if (!result.valid || !result.claims) {
@@ -395,7 +437,18 @@ export class GameRoomDO {
       };
     }
 
-    const projectId = this.env.FIREBASE_PROJECT_ID || 'intrepid-cyclist-mbvhw';
+    const fbTarget = this.resolveFirebaseTarget();
+    if (!fbTarget.ok) {
+      return {
+        ok: false,
+        response: this.jsonResponse(
+          { ok: false, code: fbTarget.code, error: fbTarget.error },
+          fbTarget.statusCode
+        ),
+      };
+    }
+
+    const projectId = fbTarget.projectId;
     const verifyFn = this.testHooks?.tokenVerifier || verifyFirebaseIdToken;
     const result = await verifyFn(match[1].trim(), projectId);
     if (!result.valid || !result.claims) {
@@ -493,8 +546,22 @@ export class GameRoomDO {
         );
       }
 
+      const fbTarget = this.resolveFirebaseTarget();
+      if (!fbTarget.ok) {
+        return respondLoad(
+          {
+            ok: false,
+            mode: this.resolveCutoverMode(),
+            code: fbTarget.code,
+            error: fbTarget.error,
+            fallbackAllowed: false,
+          },
+          fbTarget.statusCode
+        );
+      }
+
       const idToken = tokenMatch[1].trim();
-      const projectId = this.env.FIREBASE_PROJECT_ID || 'intrepid-cyclist-mbvhw';
+      const projectId = fbTarget.projectId;
       const verifyFn = this.testHooks?.tokenVerifier || verifyFirebaseIdToken;
       const tokenResult = await verifyFn(idToken, projectId);
       if (!tokenResult.valid || !tokenResult.claims) {
@@ -564,7 +631,9 @@ export class GameRoomDO {
         idToken,
         mode: cutoverMode,
         projectId,
-        databaseId: this.env.FIREBASE_DATABASE_ID,
+        databaseId: fbTarget.databaseId,
+        appEnv: fbTarget.isStaging ? 'staging' : 'production',
+        env: this.env as unknown as Record<string, unknown>,
         fallbackName: this.players.get(verifiedUid)?.playerName || tokenResult.claims.name,
         fetchImpl: this.testHooks?.fetchImpl,
         persistEconomy: () => this.persistEconomyStorage(),
@@ -678,7 +747,15 @@ export class GameRoomDO {
         return respondInit({ ok: false, code: 'AUTH_REQUIRED', error: 'Unauthorized.' }, 401);
       }
 
-      const projectId = this.env.FIREBASE_PROJECT_ID || 'intrepid-cyclist-mbvhw';
+      const fbTarget = this.resolveFirebaseTarget();
+      if (!fbTarget.ok) {
+        return respondInit(
+          { ok: false, code: fbTarget.code, error: fbTarget.error, fallbackAllowed: false },
+          fbTarget.statusCode
+        );
+      }
+
+      const projectId = fbTarget.projectId;
       const verifyFn = this.testHooks?.tokenVerifier || verifyFirebaseIdToken;
       const tokenResult = await verifyFn(tokenMatch[1].trim(), projectId);
       if (!tokenResult.valid || !tokenResult.claims) {
@@ -798,8 +875,21 @@ export class GameRoomDO {
         );
       }
 
+      const fbTarget = this.resolveFirebaseTarget();
+      if (!fbTarget.ok) {
+        return saveJson(
+          {
+            ok: false,
+            code: fbTarget.code,
+            error: fbTarget.error,
+            fallbackAllowed: false,
+          },
+          fbTarget.statusCode
+        );
+      }
+
       const idToken = tokenMatch[1].trim();
-      const projectId = this.env.FIREBASE_PROJECT_ID || 'intrepid-cyclist-mbvhw';
+      const projectId = fbTarget.projectId;
       const verifyFn = this.testHooks?.tokenVerifier || verifyFirebaseIdToken;
       const tokenResult = await verifyFn(idToken, projectId);
       if (!tokenResult.valid || !tokenResult.claims) {
@@ -882,20 +972,6 @@ export class GameRoomDO {
 
       const cutoverMode = this.resolveCutoverMode();
       if (cutoverMode === 'legacy_firestore') {
-        if (resolveAppEnvironment(this.env as unknown as Record<string, unknown>) === 'staging') {
-          return saveJson(
-            {
-              ok: false,
-              mode: 'legacy_firestore',
-              code: 'STAGING_FIRESTORE_WRITE_BLOCKED',
-              error:
-                'Staging never writes to Production Firestore even during legacy_firestore rollback verification.',
-              fallbackAllowed: false,
-            },
-            403
-          );
-        }
-
         const saveResult = await this.farmLedger.executeAuthoritativePlayerSave({
           uid: verifiedUid,
           rawBody,
@@ -907,7 +983,9 @@ export class GameRoomDO {
               uid: verifiedUid,
               idToken,
               projectId,
-              databaseId: this.env.FIREBASE_DATABASE_ID,
+              databaseId: fbTarget.databaseId,
+              appEnv: fbTarget.isStaging ? 'staging' : 'production',
+              env: this.env as unknown as Record<string, unknown>,
               fetchImpl: this.testHooks?.fetchImpl,
             });
             const seeded = this.farmLedger.seedAuthoritativeEconomy(
@@ -927,7 +1005,12 @@ export class GameRoomDO {
             commitPlayerAndWorldStateToFirestore({
               uid: verifiedUid,
               docs,
-              env: this.env as unknown as Record<string, string | undefined>,
+              appEnv: fbTarget.isStaging ? 'staging' : 'production',
+              env: {
+                ...(this.env as unknown as Record<string, string | undefined>),
+                FIREBASE_PROJECT_ID: projectId,
+                FIREBASE_DATABASE_ID: fbTarget.databaseId,
+              },
               userIdToken: idToken,
               fetchImpl: this.testHooks?.fetchImpl,
             }),
@@ -981,7 +1064,9 @@ export class GameRoomDO {
           idToken,
           mode: 'do_primary',
           projectId,
-          databaseId: this.env.FIREBASE_DATABASE_ID,
+          databaseId: fbTarget.databaseId,
+          appEnv: fbTarget.isStaging ? 'staging' : 'production',
+          env: this.env as unknown as Record<string, unknown>,
           fallbackName:
             typeof body.playerName === 'string'
               ? body.playerName
@@ -1424,10 +1509,11 @@ export class GameRoomDO {
           }
         }
 
+        const fbTarget = this.resolveFirebaseTarget();
         return this.jsonResponse({
           backupVersion: 1,
           exportedAt: new Date().toISOString(),
-          projectId: this.env.FIREBASE_PROJECT_ID || 'intrepid-cyclist-mbvhw',
+          projectId: fbTarget.ok ? fbTarget.projectId : 'unconfigured',
           roomName: this.roomName,
           officialResetEpoch: this.officialResetEpoch,
           officialResetExecutedAt: this.officialResetExecutedAt,
@@ -1613,8 +1699,22 @@ export class GameRoomDO {
       case 'c:auth_join': {
         const { idToken, profile } = msg.payload;
 
+        const fbTarget = this.resolveFirebaseTarget();
+        if (!fbTarget.ok) {
+          ws.send(JSON.stringify({
+            type: 's:auth_error',
+            payload: { message: fbTarget.error },
+          }));
+          ws.send(JSON.stringify({
+            type: 's:error',
+            payload: { code: fbTarget.code, message: fbTarget.error },
+          }));
+          ws.close(4003, fbTarget.code);
+          return;
+        }
+
         // Cryptographically verify Firebase ID token using Google JWKS
-        const projectId = this.env.FIREBASE_PROJECT_ID || 'intrepid-cyclist-mbvhw';
+        const projectId = fbTarget.projectId;
         const verifyFn = this.testHooks?.tokenVerifier || verifyFirebaseIdToken;
         const authResult = await verifyFn(idToken, projectId);
 
@@ -1706,7 +1806,9 @@ export class GameRoomDO {
             uid: verifiedUid,
             idToken,
             projectId,
-            databaseId: this.env.FIREBASE_DATABASE_ID,
+            databaseId: fbTarget.databaseId,
+            appEnv: fbTarget.isStaging ? 'staging' : 'production',
+            env: this.env as unknown as Record<string, unknown>,
             fetchImpl: this.testHooks?.fetchImpl,
           });
           const seeded = this.farmLedger.seedAuthoritativeEconomy(

@@ -12,7 +12,7 @@
     "lint": "tsc --noEmit",
     "cf:dev": "npx wrangler dev",
     "cf:deploy": "npm run build && npx wrangler deploy",
-    "build:staging": "vite build --mode staging --outDir dist-staging",
+    "build:staging": "tsx server/save/stagingBuildGuard.ts && vite build --mode staging --outDir dist-staging",
     "cf:dev:staging": "npx wrangler dev --config wrangler.staging.jsonc",
     "cf:deploy:staging": "npm run build:staging && npx wrangler deploy --config wrangler.staging.jsonc"
   },
