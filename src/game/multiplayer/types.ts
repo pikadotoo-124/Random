@@ -160,8 +160,17 @@ export type ClientMessage =
       payload: Record<string, never>;
     }
   | {
+      type: 'c:discard_item';
+      payload: {
+        txId?: string;
+        itemId: ItemId | string;
+        quantity?: number;
+      };
+    }
+  | {
       type: 'c:buy_farm_plot';
       payload: {
+        txId?: string;
         plotId: string;
       };
     }
@@ -309,11 +318,13 @@ export type ServerMessage =
       type: 's:farm_plot_purchase_result';
       payload: {
         ok: boolean;
+        txId?: string;
         plotId: string;
         code?: string;
         message: string;
         owner?: FarmPlotOwnerRecord;
         remainingGold?: number;
+        deduplicated?: boolean;
       };
     }
   | {
@@ -389,6 +400,19 @@ export type ServerMessage =
         quantity: number;
         inventorySlots: InventorySlot[];
         storage?: InventorySlot[];
+        reason?: string;
+        code?: string;
+        deduplicated?: boolean;
+      };
+    }
+  | {
+      type: 's:discard_result';
+      payload: {
+        ok: boolean;
+        txId?: string;
+        itemId: string;
+        quantity: number;
+        inventorySlots: InventorySlot[];
         reason?: string;
         code?: string;
         deduplicated?: boolean;

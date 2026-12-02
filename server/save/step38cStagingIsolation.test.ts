@@ -38,6 +38,7 @@ import {
   validateStagingBuildEnv,
   validateStagingWranglerAndScripts,
 } from './stagingBuildGuard';
+import { isVerifiedOwnerClaims } from '../admin/adminService';
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) {
@@ -1326,6 +1327,113 @@ async function runTests(): Promise<void> {
       cliOkOutput.includes('[Staging Build Fail-Safe] OK'),
       'CLI stagingBuildGuard passes cleanly with valid .env.staging'
     );
+
+    passed++;
+  }
+
+  // 15. Step 53 Official Account Separation & Production/Staging Isolation Check
+  {
+    const prodWranglerRaw = fs.readFileSync(path.resolve(process.cwd(), 'wrangler.jsonc'), 'utf8');
+    const stagingWranglerRaw = fs.readFileSync(
+      path.resolve(process.cwd(), 'wrangler.staging.jsonc'),
+      'utf8'
+    );
+    const prodWrangler = JSON.parse(prodWranglerRaw);
+    const stagingWrangler = JSON.parse(stagingWranglerRaw);
+
+    assertEqual(prodWrangler.name, 'random-city-multiplayer', 'Production wrangler targets prod worker');
+    assertEqual(
+      stagingWrangler.name,
+      'random-city-multiplayer-staging',
+      'Staging wrangler targets staging worker'
+    );
+    assert(
+      !prodWranglerRaw.includes('nyanlinnhtet124@gmail.com'),
+      'Staging test email must NEVER appear in Production wrangler.jsonc'
+    );
+    assert(
+      !prodWranglerRaw.includes('STAGING_ALLOWED_TEST_'),
+      'Staging allowlist vars must NEVER appear in Production wrangler.jsonc'
+    );
+    assertEqual(
+      prodWrangler.vars?.FIREBASE_PROJECT_ID,
+      PRODUCTION_FIREBASE_PROJECT_ID,
+      'Production wrangler stays on Production Firebase Project'
+    );
+    assertEqual(
+      stagingWrangler.vars?.FIREBASE_PROJECT_ID,
+      'random-city-staging',
+      'Staging wrangler stays isolated on random-city-staging'
+    );
+    assert(
+      stagingWrangler.vars?.FIREBASE_PROJECT_ID !== PRODUCTION_FIREBASE_PROJECT_ID,
+      'Staging Firebase Project ID must differ from Production'
+    );
+
+    // Production env ignores Staging allowlist and allows normal verified Google accounts
+    const prodEnv = {
+      APP_ENV: 'production',
+      FIREBASE_PROJECT_ID: PRODUCTION_FIREBASE_PROJECT_ID,
+    };
+    const officialUserAccess = checkStagingAccess({
+      env: prodEnv,
+      uid: 'uid_official_1',
+      email: 'official.friend@gmail.com',
+      emailVerified: true,
+    });
+    assertEqual(officialUserAccess.allowed, true, 'Normal verified user allowed in Production');
+    assertEqual(officialUserAccess.isStaging, false, 'Production env is not staging');
+
+    // Staging test account has ZERO owner/admin privileges in Production
+    const nowSec = Math.floor(Date.now() / 1000);
+    assertEqual(
+      isVerifiedOwnerClaims({
+        uid: 'uid_staging_tester',
+        email: 'nyanlinnhtet124@gmail.com',
+        email_verified: true,
+        iss: `https://securetoken.google.com/${PRODUCTION_FIREBASE_PROJECT_ID}`,
+        aud: PRODUCTION_FIREBASE_PROJECT_ID,
+        sub: 'uid_staging_tester',
+        auth_time: nowSec - 60,
+        iat: nowSec - 60,
+        exp: nowSec + 3600,
+      }),
+      false,
+      'Staging test email has zero admin/owner privileges in Production'
+    );
+    assertEqual(
+      isVerifiedOwnerClaims({
+        uid: 'uid_owner',
+        email: 'pikadotoo124@gmail.com',
+        email_verified: true,
+        iss: `https://securetoken.google.com/${PRODUCTION_FIREBASE_PROJECT_ID}`,
+        aud: PRODUCTION_FIREBASE_PROJECT_ID,
+        sub: 'uid_owner',
+        auth_time: nowSec - 60,
+        iat: nowSec - 60,
+        exp: nowSec + 3600,
+      }),
+      true,
+      'Official owner verified strictly by pikadotoo124@gmail.com + email_verified'
+    );
+
+    // Staging env blocks Production Owner and restricts to Staging allowlist
+    const ownerInStaging = checkStagingAccess({
+      env: stagingWrangler.vars,
+      uid: 'uid_owner',
+      email: 'pikadotoo124@gmail.com',
+      emailVerified: true,
+    });
+    assertEqual(ownerInStaging.allowed, false, 'Production Owner blocked in Staging');
+    assertEqual(ownerInStaging.code, 'STAGING_OWNER_BLOCKED', 'Returns STAGING_OWNER_BLOCKED');
+
+    const testerInStaging = checkStagingAccess({
+      env: stagingWrangler.vars,
+      uid: 'uid_staging_tester',
+      email: 'nyanlinnhtet124@gmail.com',
+      emailVerified: true,
+    });
+    assertEqual(testerInStaging.allowed, true, 'Staging tester allowed in Staging');
 
     passed++;
   }

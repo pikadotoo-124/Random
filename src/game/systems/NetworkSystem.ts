@@ -59,6 +59,7 @@ export type NetworkEventType =
   | 'inventory_sync'
   | 'craft_result'
   | 'storage_transfer_result'
+  | 'discard_result'
   | 'bench_state'
   | 'resource_harvested'
   | 'resource_respawned'
@@ -517,6 +518,11 @@ export class NetworkSystem {
         break;
       }
 
+      case 's:discard_result': {
+        this.emit('discard_result', msg.payload);
+        break;
+      }
+
       case 's:announcement': {
         this.activeAnnouncement = msg.payload?.announcement ?? null;
         this.emit('announcement', { announcement: this.activeAnnouncement });
@@ -733,13 +739,15 @@ export class NetworkSystem {
   /**
    * Purchase an unowned Farming Plot via authoritative server Gold check
    */
-  public buyFarmPlot(plotId: string): boolean {
+  public buyFarmPlot(plotId: string, txId?: string): boolean {
     if (!this.socket || this.socket.readyState !== WebSocket.OPEN) {
       return false;
     }
+    this.txSeq += 1;
+    const resolvedTxId = txId || `farm_${Date.now()}_${this.txSeq}`;
     this.send({
       type: 'c:buy_farm_plot',
-      payload: { plotId },
+      payload: { txId: resolvedTxId, plotId },
     });
     return true;
   }
@@ -997,6 +1005,88 @@ export class NetworkSystem {
       this.send({
         type: 'c:storage_transfer',
         payload: { txId, buildingId, direction, itemId, quantity: cleanQty },
+      });
+    });
+  }
+
+  /**
+   * Request authoritative inventory item discard via WebSocket server.
+   */
+  public requestDiscardItem(
+    itemId: ItemId,
+    quantity = 1
+  ): Promise<{
+    ok: boolean;
+    txId?: string;
+    itemId: string;
+    quantity: number;
+    inventorySlots?: InventorySlot[];
+    reason?: string;
+    code?: string;
+  }> {
+    if (!this.socket || this.socket.readyState !== WebSocket.OPEN || this.status !== 'connected') {
+      return Promise.resolve({
+        ok: false,
+        itemId,
+        quantity,
+        code: 'OFFLINE',
+        reason: 'အွန်လိုင်းဆာဗာနှင့် ချိတ်ဆက်ထားမှသာ ပစ္စည်းစွန့်ပစ်နိုင်ပါသည်',
+      });
+    }
+
+    const cleanQty = Math.max(1, Math.min(99, Math.floor(Number.isFinite(quantity) ? quantity : 1)));
+    this.txSeq += 1;
+    const txId = `disc_${Date.now()}_${this.txSeq}`;
+
+    return new Promise((resolve) => {
+      let settled = false;
+      let unsubResult: (() => void) | null = null;
+      let unsubStatus: (() => void) | null = null;
+
+      const finish = (res: any) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        unsubResult?.();
+        unsubStatus?.();
+        resolve(res);
+      };
+
+      const timer = setTimeout(() => {
+        finish({
+          ok: false,
+          txId,
+          itemId,
+          quantity: cleanQty,
+          code: 'TIMEOUT',
+          reason: 'ဆာဗာမှ တုံ့ပြန်မှု ကြာမြင့်နေပါသည် — ထပ်မံကြိုးစားပါ',
+        });
+      }, 8000);
+
+      unsubResult = this.on('discard_result', (evt) => {
+        const p = evt.payload;
+        if (!p) return;
+        if (p.txId && p.txId !== txId) return;
+        finish(p);
+      });
+
+      unsubStatus = this.on('status_changed', (evt) => {
+        const st = evt.payload?.status || evt.payload;
+        if (st !== 'connected') {
+          finish({
+            ok: false,
+            txId,
+            itemId,
+            quantity: cleanQty,
+            code: 'OFFLINE',
+            reason: 'ချိတ်ဆက်မှု ပြတ်တောက်သွားပါသည်',
+          });
+        }
+      });
+
+      this.send({
+        type: 'c:discard_item',
+        payload: { txId, itemId, quantity: cleanQty },
       });
     });
   }

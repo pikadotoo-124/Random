@@ -11,7 +11,10 @@
     "run_worker_first": ["/ws", "/ws/*", "/health", "/api/*"]
   },
   "vars": {
-    "FIREBASE_PROJECT_ID": "intrepid-cyclist-mbvhw"
+    "APP_ENV": "production",
+    "DO_SAVE_CUTOVER_MODE": "do_primary",
+    "FIREBASE_PROJECT_ID": "intrepid-cyclist-mbvhw",
+    "FIREBASE_DATABASE_ID": "ai-studio-randomcity-5937d77e-b2d8-41e1-a0e0-e3c9da9af426"
   },
   "durable_objects": {
     "bindings": [

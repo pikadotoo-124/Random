@@ -55,6 +55,7 @@ import {
 
 export interface FarmPlotPurchaseAttemptResult {
   ok: boolean;
+  txId?: string;
   plotId: string;
   code?:
     | 'INVALID_PLAYER'
@@ -68,6 +69,7 @@ export interface FarmPlotPurchaseAttemptResult {
   message: string;
   owner?: FarmPlotOwnerRecord;
   remainingGold?: number;
+  deduplicated?: boolean;
 }
 
 export type ShopTradeAction = 'sell_item' | 'buy_item' | 'buy_clothing';
@@ -107,6 +109,17 @@ export interface StorageTransferServerResult {
   quantity: number;
   inventorySlots: InventorySlot[];
   storage?: InventorySlot[];
+  reason?: string;
+  code?: string;
+  deduplicated?: boolean;
+}
+
+export interface DiscardServerResult {
+  ok: boolean;
+  txId?: string;
+  itemId: string;
+  quantity: number;
+  inventorySlots: InventorySlot[];
   reason?: string;
   code?: string;
   deduplicated?: boolean;
@@ -181,6 +194,8 @@ export class FarmPlotServerLedger {
   private processedShopTx = new Map<string, ShopTradeResult>();
   private processedCraftTx = new Map<string, CraftServerResult>();
   private processedStorageTx = new Map<string, StorageTransferServerResult>();
+  private processedDiscardTx = new Map<string, DiscardServerResult>();
+  private processedPlotTx = new Map<string, FarmPlotPurchaseAttemptResult>();
   private processedSaveIds = new Map<string, PlayerSaveCommitResult>();
 
   public hydrateFromStorage(
@@ -1794,32 +1809,202 @@ export class FarmPlotServerLedger {
   }
 
   /**
+   * Atomically discards non-starter items from the player's authoritative DO inventory ledger.
+   * Rejects starter tools, unverified ledgers, insufficient quantities, and rolls back cleanly
+   * if durable persistence fails.
+   */
+  public async discardItemAtomic(params: {
+    uid: string;
+    txId?: unknown;
+    itemId: unknown;
+    quantity?: unknown;
+    persist?: (economy: EconomyPersistPayload) => Promise<void>;
+  }): Promise<DiscardServerResult> {
+    const uid = typeof params.uid === 'string' ? params.uid.trim() : '';
+    const rawTxId =
+      typeof params.txId === 'string' && params.txId.trim().length > 0
+        ? params.txId.trim().slice(0, 80)
+        : undefined;
+    const itemId = typeof params.itemId === 'string' ? params.itemId.trim() : '';
+
+    if (!uid) {
+      return {
+        ok: false,
+        txId: rawTxId,
+        itemId,
+        quantity: 0,
+        inventorySlots: createStarterToolsOnlySlots(),
+        code: 'INVALID_PLAYER',
+        reason: 'Invalid player',
+      };
+    }
+
+    if (rawTxId) {
+      const cached = this.processedDiscardTx.get(`${uid}:${rawTxId}`);
+      if (cached) {
+        return {
+          ...cached,
+          inventorySlots: this.getPlayerInventory(uid),
+          deduplicated: true,
+        };
+      }
+    }
+
+    let qty = 1;
+    if (params.quantity !== undefined) {
+      if (
+        typeof params.quantity !== 'number' ||
+        !Number.isFinite(params.quantity) ||
+        !Number.isInteger(params.quantity) ||
+        params.quantity < 1 ||
+        params.quantity > 99
+      ) {
+        return {
+          ok: false,
+          txId: rawTxId,
+          itemId,
+          quantity: 0,
+          inventorySlots: this.getPlayerInventory(uid),
+          code: 'INVALID_QUANTITY',
+          reason: 'ပမာဏ (Quantity) သည် ၁ မှ ၉၉ အတွင်း ကိန်းပြည့် ဖြစ်ရပါမည်',
+        };
+      }
+      qty = params.quantity;
+    }
+
+    if (!itemId || isStarterTool(itemId) || !(ITEMS as Record<string, unknown>)[itemId]) {
+      return {
+        ok: false,
+        txId: rawTxId,
+        itemId,
+        quantity: qty,
+        inventorySlots: this.getPlayerInventory(uid),
+        code: isStarterTool(itemId) ? 'STARTER_TOOL_LOCKED' : 'INVALID_ITEM',
+        reason: isStarterTool(itemId)
+          ? '🛡️ အခြေခံကိရိယာများကို စွန့်ပစ်၍မရပါ'
+          : 'Invalid itemId',
+      };
+    }
+
+    if (!this.verifiedInventoryUids.has(uid) || !this.playerInventories.has(uid)) {
+      return {
+        ok: false,
+        txId: rawTxId,
+        itemId,
+        quantity: qty,
+        inventorySlots: this.getPlayerInventory(uid),
+        code: 'LEDGER_UNVERIFIED',
+        reason: 'Inventory စာရင်း အတည်ပြုနေဆဲ ဖြစ်ပါသည်',
+      };
+    }
+
+    if (this.inFlightEconomyPlayers.has(uid)) {
+      return {
+        ok: false,
+        txId: rawTxId,
+        itemId,
+        quantity: qty,
+        inventorySlots: this.getPlayerInventory(uid),
+        code: 'TRADE_IN_PROGRESS',
+        reason: 'လုပ်ဆောင်နေဆဲ ဖြစ်ပါသည် (ခဏစောင့်ပါ)',
+      };
+    }
+
+    this.inFlightEconomyPlayers.add(uid);
+    const inv = this.playerInventories.get(uid)!;
+    const prevInv = cloneSlots(inv);
+
+    try {
+      if (!hasItemInSlots(inv, itemId, qty)) {
+        return {
+          ok: false,
+          txId: rawTxId,
+          itemId,
+          quantity: qty,
+          inventorySlots: cloneSlots(prevInv),
+          code: 'INSUFFICIENT_ITEMS',
+          reason: 'အိတ်ထဲတွင် စွန့်ပစ်ရန် ပစ္စည်းမလုံလောက်ပါ',
+        };
+      }
+
+      removeItemFromSlots(inv, itemId, qty);
+
+      if (params.persist) {
+        try {
+          await params.persist(this.getEconomyPersistPayload());
+        } catch {
+          this.playerInventories.set(uid, prevInv);
+          return {
+            ok: false,
+            txId: rawTxId,
+            itemId,
+            quantity: qty,
+            inventorySlots: cloneSlots(prevInv),
+            code: 'PERSIST_FAILED',
+            reason: 'ပစ္စည်းစွန့်ပစ်မှု သိမ်းဆည်း၍မရပါ (မူလအတိုင်း ပြန်လည်ပြင်ဆင်ပြီး)',
+          };
+        }
+      }
+
+      const res: DiscardServerResult = {
+        ok: true,
+        txId: rawTxId,
+        itemId,
+        quantity: qty,
+        inventorySlots: cloneSlots(inv),
+      };
+      if (rawTxId) this.rememberBoundedTx(this.processedDiscardTx, `${uid}:${rawTxId}`, res);
+      return res;
+    } finally {
+      this.inFlightEconomyPlayers.delete(uid);
+    }
+  }
+
+  /**
    * Atomically purchases an unowned Farm Plot with Gold.
-   * Respects the Step 35 Production Safety Gate (`FARM_PLOT_PURCHASES_LOCKED`)
+   * Respects the Step 35/53 gate (`FARM_PLOT_PURCHASES_LOCKED`)
    * unless `allowLockedForTest` is explicitly passed in isolated automated tests.
    */
   public async purchasePlotAtomic(params: {
+    txId?: unknown;
     plotId: unknown;
     buyerUid: string;
     buyerName: unknown;
     allowLockedForTest?: boolean;
     persist?: (owners: FarmPlotOwnersMap, goldBalances: Record<string, number>) => Promise<void>;
   }): Promise<FarmPlotPurchaseAttemptResult> {
+    const rawTxId =
+      typeof params.txId === 'string' && params.txId.trim().length > 0
+        ? params.txId.trim().slice(0, 80)
+        : undefined;
     const plotId = typeof params.plotId === 'string' ? params.plotId.trim() : '';
     const buyerUid = typeof params.buyerUid === 'string' ? params.buyerUid.trim() : '';
 
     if (!buyerUid) {
       return {
         ok: false,
+        txId: rawTxId,
         plotId,
         code: 'INVALID_PLAYER',
         message: 'ကစားသမားအတည်ပြုချက် မမှန်ကန်ပါ',
       };
     }
 
+    if (rawTxId) {
+      const cached = this.processedPlotTx.get(`${buyerUid}:${rawTxId}`);
+      if (cached) {
+        return {
+          ...cached,
+          remainingGold: this.getPlayerGold(buyerUid),
+          deduplicated: true,
+        };
+      }
+    }
+
     if (FARM_PLOT_PURCHASES_LOCKED && !params.allowLockedForTest) {
       return {
         ok: false,
+        txId: rawTxId,
         plotId,
         code: 'PURCHASES_LOCKED',
         message: FARM_PLOT_PURCHASE_LOCK_REASON,
@@ -1831,6 +2016,7 @@ export class FarmPlotServerLedger {
     if (!plot) {
       return {
         ok: false,
+        txId: rawTxId,
         plotId,
         code: 'PLOT_NOT_FOUND',
         message: 'စိုက်ပျိုးမြေကွက်ကို ရှာမတွေ့ပါ',
@@ -1840,6 +2026,7 @@ export class FarmPlotServerLedger {
     if (!this.verifiedGoldUids.has(buyerUid)) {
       return {
         ok: false,
+        txId: rawTxId,
         plotId,
         code: 'LEDGER_UNVERIFIED',
         message: 'Gold စာရင်း အတည်ပြုနေဆဲ ဖြစ်ပါသည် (ခဏအကြာ ထပ်မံကြိုးစားပါ)',
@@ -1855,6 +2042,7 @@ export class FarmPlotServerLedger {
     ) {
       return {
         ok: false,
+        txId: rawTxId,
         plotId,
         code: 'PURCHASE_IN_PROGRESS',
         message: 'ဝယ်ယူမှု လုပ်ဆောင်နေဆဲ ဖြစ်ပါသည် (ခဏစောင့်ပါ)',
@@ -1870,6 +2058,7 @@ export class FarmPlotServerLedger {
       if (existingOwner) {
         return {
           ok: false,
+          txId: rawTxId,
           plotId,
           code: 'PLOT_ALREADY_OWNED',
           message:
@@ -1886,6 +2075,7 @@ export class FarmPlotServerLedger {
         const missing = plot.purchasePrice - currentGold;
         return {
           ok: false,
+          txId: rawTxId,
           plotId,
           code: 'INSUFFICIENT_GOLD',
           message: `ရွှေဒင်္ဂါး မလုံလောက်ပါ (နောက်ထပ် ${missing.toLocaleString()} ရွှေ လိုအပ်သည်)`,
@@ -1915,6 +2105,7 @@ export class FarmPlotServerLedger {
           this.owners.delete(plot.id);
           return {
             ok: false,
+            txId: rawTxId,
             plotId,
             code: 'PERSIST_FAILED',
             message: 'မြေကွက်ဝယ်ယူမှု သိမ်းဆည်းရာတွင် အမှားဖြစ်ပေါ်ခဲ့ပါသည် (ရွှေမနှုတ်ပါ)',
@@ -1923,13 +2114,18 @@ export class FarmPlotServerLedger {
         }
       }
 
-      return {
+      const successRes: FarmPlotPurchaseAttemptResult = {
         ok: true,
+        txId: rawTxId,
         plotId: plot.id,
         message: `${plot.label} ကို 🪙 ${plot.purchasePrice.toLocaleString()} ရွှေဖြင့် အောင်မြင်စွာ ဝယ်ယူပြီးပါပြီ!`,
         owner: newOwnerRecord,
         remainingGold: newGold,
       };
+      if (rawTxId) {
+        this.rememberBoundedTx(this.processedPlotTx, `${buyerUid}:${rawTxId}`, successRes);
+      }
+      return successRes;
     } finally {
       this.inFlightPlots.delete(plotId);
       this.inFlightBuyers.delete(buyerUid);

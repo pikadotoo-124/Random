@@ -2483,6 +2483,45 @@ export class GameRoomDO {
         break;
       }
 
+      case 'c:discard_item': {
+        const playerId = this.sockets.get(ws);
+        if (!playerId) return;
+        const rate = this.rateLimiter.check(`discard:${playerId}`, 45, 60000);
+        if (!rate.allowed) {
+          ws.send(
+            JSON.stringify({
+              type: 's:discard_result',
+              payload: {
+                ok: false,
+                txId: typeof msg.payload?.txId === 'string' ? msg.payload.txId : undefined,
+                itemId: typeof msg.payload?.itemId === 'string' ? msg.payload.itemId : '',
+                quantity: typeof msg.payload?.quantity === 'number' ? msg.payload.quantity : 0,
+                inventorySlots: this.farmLedger.getPlayerInventory(playerId),
+                code: 'RATE_LIMITED',
+                reason: 'ပစ္စည်းစွန့်ပစ်မှု တောင်းဆိုမှု မြန်ဆန်လွန်းနေပါသည် (ခဏစောင့်ပါ)',
+              },
+            })
+          );
+          return;
+        }
+        const discardRes = await this.farmLedger.discardItemAtomic({
+          uid: playerId,
+          txId: msg.payload?.txId,
+          itemId: msg.payload?.itemId,
+          quantity: msg.payload?.quantity,
+          persist: async (economy) => {
+            await this.state.storage.put('playerInventories', economy.inventories);
+          },
+        });
+        ws.send(
+          JSON.stringify({
+            type: 's:discard_result',
+            payload: discardRes,
+          })
+        );
+        break;
+      }
+
       case 'c:shop_trade': {
         const playerId = this.sockets.get(ws);
         if (!playerId) return;
@@ -2556,6 +2595,7 @@ export class GameRoomDO {
         }
         const player = this.players.get(playerId);
         const result = await this.farmLedger.purchasePlotAtomic({
+          txId: msg.payload?.txId,
           plotId: msg.payload?.plotId,
           buyerUid: playerId,
           buyerName: player?.playerName || 'Settler',

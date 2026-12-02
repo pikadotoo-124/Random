@@ -8,9 +8,13 @@ import workerDefault from '../cloudflare/worker';
 import { GameRoomDO } from '../cloudflare/GameRoomDO';
 import { createServer } from '../../server';
 import { FarmPlotServerLedger } from '../farm/farmPlotService';
-import { createStarterInventorySlots } from '../economy/inventoryAuthority';
+import {
+  createStarterInventorySlots,
+  createStarterToolsOnlySlots,
+} from '../economy/inventoryAuthority';
 import { CloudSaveService, CloudSaveRequestError } from '../../src/firebase/cloudSaveService';
 import { SaveSystem } from '../../src/game/systems/SaveSystem';
+import { FARM_PLOT_PURCHASES_LOCKED } from '../../src/game/constants';
 import { PlacedBuilding } from '../../src/game/types';
 import {
   DOStorageAdapter,
@@ -260,6 +264,30 @@ function createWorkerHarness(params?: {
   };
 
   return { storage, state, room, env, fsMock, workerFetch: workerFetch as typeof fetch };
+}
+
+function createMockWebSocketPair() {
+  const sentMessages: any[] = [];
+  let closed: { code?: number; reason?: string } | null = null;
+  const socket = {
+    accept: () => {},
+    send: (raw: string) => {
+      try {
+        sentMessages.push(JSON.parse(raw));
+      } catch {
+        sentMessages.push(raw);
+      }
+    },
+    close: (code?: number, reason?: string) => {
+      closed = { code, reason };
+    },
+    addEventListener: () => {},
+  };
+  return {
+    socket: socket as any,
+    sentMessages,
+    getClosed: () => closed,
+  };
 }
 
 async function runTests(): Promise<void> {
@@ -1479,7 +1507,392 @@ async function runTests(): Promise<void> {
     assert(!statuses.includes('error'), 'never transitions to fatal error status on NETWORK_ERROR');
   });
 
-  console.log(`\nALL ${passed}/23 STEP 38B TESTS PASSED (Mock / Local Harness).`);
+  // 24. Farming Plot Purchase Unlock: Sufficient Gold Purchase, Insufficient Gold Rejection & Reload Persistence
+  await runTest('24. Farm Plot Purchase unlocked: sufficient Gold succeeds & persists, insufficient Gold rejects', async () => {
+    assertEqual(FARM_PLOT_PURCHASES_LOCKED, false, 'FARM_PLOT_PURCHASES_LOCKED must be false');
+
+    const h = createWorkerHarness({
+      initialStorage: {
+        playerGoldBalances: { uid_a: 6000, uid_b: 4999 },
+        playerInventories: {
+          uid_a: [...createStarterInventorySlots(), { item: 'wood', quantity: 10 }],
+          uid_b: createStarterInventorySlots(),
+        },
+        playerOwnedClothing: { uid_a: [], uid_b: [] },
+      },
+    });
+
+    await CloudSaveService.initPlayerSaveInDO('uid_a', 'AungAung', 'male', {
+      baseUrlOverride: 'https://game.example.com',
+      idTokenOverride: 'tok_a',
+      fetchImpl: h.workerFetch,
+    });
+    await CloudSaveService.initPlayerSaveInDO('uid_b', 'MyaMya', 'female', {
+      baseUrlOverride: 'https://game.example.com',
+      idTokenOverride: 'tok_b',
+      fetchImpl: h.workerFetch,
+    });
+
+    const wsA = createMockWebSocketPair();
+    const wsB = createMockWebSocketPair();
+    await (h.room as any).handleClientMessage(wsA.socket, {
+      type: 'c:auth_join',
+      payload: { idToken: 'tok_a', profile: { name: 'AungAung', gender: 'male', positionX: 58, positionY: 80 } },
+    });
+    await (h.room as any).handleClientMessage(wsB.socket, {
+      type: 'c:auth_join',
+      payload: { idToken: 'tok_b', profile: { name: 'MyaMya', gender: 'female', positionX: 58, positionY: 81 } },
+    });
+
+    // Insufficient Gold (uid_b has 4,999 Gold vs farm_plot_4 price 5,000)
+    await (h.room as any).handleClientMessage(wsB.socket, {
+      type: 'c:buy_farm_plot',
+      payload: { txId: 'farm_insuff_1', plotId: 'farm_plot_4' },
+    });
+    const insuffMsg = wsB.sentMessages.find((m) => m.type === 's:farm_plot_purchase_result');
+    assertEqual(insuffMsg?.payload?.ok, false, 'insufficient Gold rejected');
+    assertEqual(insuffMsg?.payload?.code, 'INSUFFICIENT_GOLD', 'returns INSUFFICIENT_GOLD');
+    assertEqual(insuffMsg?.payload?.remainingGold, 4999, 'Gold unchanged on insufficient rejection');
+
+    // Sufficient Gold (uid_a has 6,000 Gold vs farm_plot_4 price 5,000)
+    await (h.room as any).handleClientMessage(wsA.socket, {
+      type: 'c:buy_farm_plot',
+      payload: { txId: 'farm_ok_1', plotId: 'farm_plot_4' },
+    });
+    const okMsg = wsA.sentMessages.find((m) => m.type === 's:farm_plot_purchase_result');
+    assertEqual(okMsg?.payload?.ok, true, 'sufficient Gold purchase succeeds');
+    assertEqual(okMsg?.payload?.remainingGold, 1000, 'deducts exact 5,000 Gold (6000 -> 1000)');
+    assertEqual(okMsg?.payload?.owner?.ownerId, 'uid_a', 'assigns ownership to buyer UID');
+
+    const broadcastUpdate = wsB.sentMessages.find((m) => m.type === 's:farm_plot_updated');
+    assertEqual(broadcastUpdate?.payload?.plotId, 'farm_plot_4', 'broadcasts s:farm_plot_updated to peers');
+
+    // Restart DO from persisted storage & verify reconnect/reload persistence
+    const restartedState = createMockDurableObjectState(h.storage);
+    const restartedRoom = new GameRoomDO(restartedState, h.env, {
+      fetchImpl: h.fsMock.fetchImpl,
+      tokenVerifier: makeMockTokenVerifier({
+        tok_a: { uid: 'uid_a', name: 'AungAung' },
+      }),
+    });
+    await restartedState.waitForReady();
+    const restartedEnv = {
+      ...h.env,
+      GAME_ROOM: {
+        idFromName: (name: string) => ({ name }),
+        get: () => ({
+          fetch: async (req: Request) => {
+            await restartedState.waitForReady();
+            return restartedRoom.fetch(req);
+          },
+        }),
+      },
+    };
+    const reloaded = await CloudSaveService.loadGameStateFromDO('uid_a', {
+      baseUrlOverride: 'https://game.example.com',
+      idTokenOverride: 'tok_a',
+      fetchImpl: ((urlOrReq: RequestInfo | URL, initReq?: RequestInit) => {
+        const req = urlOrReq instanceof Request ? urlOrReq : new Request(String(urlOrReq), initReq);
+        return workerDefault.fetch(req, restartedEnv);
+      }) as typeof fetch,
+    });
+    assertEqual(reloaded.gameState?.inventory.coins, 1000, 'remaining Gold (1000) persists across DO restart');
+    assert(
+      reloaded.gameState?.playerWorldChanges?.ownedFarmPlots?.includes('farm_plot_4'),
+      'farm_plot_4 ownership persists in /api/player/load after DO restart'
+    );
+  });
+
+  // 25. Farm Plot Duplicate Purchase, Concurrent Race & DO Persist Failure Rollback
+  await runTest('25. Farm Plot duplicate buy, concurrency race & DO persist failure rollback', async () => {
+    const h = createWorkerHarness({
+      initialStorage: {
+        playerGoldBalances: { uid_a: 15000, uid_b: 15000 },
+        playerInventories: {
+          uid_a: createStarterInventorySlots(),
+          uid_b: createStarterInventorySlots(),
+        },
+        playerOwnedClothing: { uid_a: [], uid_b: [] },
+      },
+    });
+    await (h.state as any).waitForReady();
+    const wsA = createMockWebSocketPair();
+    const wsB = createMockWebSocketPair();
+    await (h.room as any).handleClientMessage(wsA.socket, {
+      type: 'c:auth_join',
+      payload: { idToken: 'tok_a', profile: { name: 'AungAung', gender: 'male', positionX: 58, positionY: 80 } },
+    });
+    await (h.room as any).handleClientMessage(wsB.socket, {
+      type: 'c:auth_join',
+      payload: { idToken: 'tok_b', profile: { name: 'MyaMya', gender: 'female', positionX: 58, positionY: 80 } },
+    });
+
+    // Simulate DO storage failure on farmPlotOwners -> strict rollback
+    h.storage.failNextPutKey = 'farmPlotOwners';
+    await (h.room as any).handleClientMessage(wsA.socket, {
+      type: 'c:buy_farm_plot',
+      payload: { txId: 'farm_fail_1', plotId: 'farm_plot_4' },
+    });
+    const failMsg = wsA.sentMessages.find(
+      (m) => m.type === 's:farm_plot_purchase_result' && m.payload?.txId === 'farm_fail_1'
+    );
+    assertEqual(failMsg?.payload?.ok, false, 'DO persist failure rejects purchase');
+    assertEqual(failMsg?.payload?.code, 'PERSIST_FAILED', 'reports PERSIST_FAILED');
+    assertEqual(failMsg?.payload?.remainingGold, 15000, 'rolls back Gold to 15,000 cleanly');
+    assertEqual(
+      (h.room as any).farmLedger.getPlotOwner('farm_plot_4'),
+      undefined,
+      'rolls back farm plot ownership cleanly'
+    );
+
+    // Real purchase succeeds cleanly now (15,000 -> 10,000)
+    await (h.room as any).handleClientMessage(wsA.socket, {
+      type: 'c:buy_farm_plot',
+      payload: { txId: 'farm_real_1', plotId: 'farm_plot_4' },
+    });
+    const okMsg = wsA.sentMessages.find(
+      (m) => m.type === 's:farm_plot_purchase_result' && m.payload?.txId === 'farm_real_1'
+    );
+    assertEqual(okMsg?.payload?.ok, true, 'purchase succeeds cleanly after retry');
+    assertEqual(okMsg?.payload?.remainingGold, 10000, 'Gold is 10,000');
+
+    // Same player clicks buy again (new txId) -> rejected PLOT_ALREADY_OWNED without deducting Gold
+    await (h.room as any).handleClientMessage(wsA.socket, {
+      type: 'c:buy_farm_plot',
+      payload: { txId: 'farm_real_2', plotId: 'farm_plot_4' },
+    });
+    const dupBuyerMsg = wsA.sentMessages.find(
+      (m) => m.type === 's:farm_plot_purchase_result' && m.payload?.txId === 'farm_real_2'
+    );
+    assertEqual(dupBuyerMsg?.payload?.ok, false, 'second buy by same player rejected');
+    assertEqual(dupBuyerMsg?.payload?.code, 'PLOT_ALREADY_OWNED', 'returns PLOT_ALREADY_OWNED');
+    assertEqual((h.room as any).farmLedger.getPlayerGold('uid_a'), 10000, 'Gold NOT deducted twice');
+
+    // Replay same txId -> deduplicated without deducting Gold
+    await (h.room as any).handleClientMessage(wsA.socket, {
+      type: 'c:buy_farm_plot',
+      payload: { txId: 'farm_real_1', plotId: 'farm_plot_4' },
+    });
+    const replayMsg = [...wsA.sentMessages]
+      .reverse()
+      .find((m) => m.type === 's:farm_plot_purchase_result' && m.payload?.txId === 'farm_real_1');
+    assertEqual(replayMsg?.payload?.deduplicated, true, 'txId replay deduplicated cleanly');
+    assertEqual((h.room as any).farmLedger.getPlayerGold('uid_a'), 10000, 'Gold still 10,000');
+
+    // Another player (uid_b) tries buying same plot -> rejected PLOT_ALREADY_OWNED, uid_b Gold untouched
+    await (h.room as any).handleClientMessage(wsB.socket, {
+      type: 'c:buy_farm_plot',
+      payload: { txId: 'farm_other_1', plotId: 'farm_plot_4' },
+    });
+    const otherMsg = wsB.sentMessages.find(
+      (m) => m.type === 's:farm_plot_purchase_result' && m.payload?.txId === 'farm_other_1'
+    );
+    assertEqual(otherMsg?.payload?.ok, false, 'second player cannot buy owned plot');
+    assertEqual(otherMsg?.payload?.code, 'PLOT_ALREADY_OWNED', 'returns PLOT_ALREADY_OWNED');
+    assertEqual((h.room as any).farmLedger.getPlayerGold('uid_b'), 15000, 'uid_b Gold untouched');
+
+    // Concurrent race on unowned farm_plot_5 via FarmPlotServerLedger mutex
+    const ledger = new FarmPlotServerLedger();
+    ledger.seedPlayerGoldIfUnset('uid_x', 20000, true);
+    ledger.seedPlayerGoldIfUnset('uid_y', 20000, true);
+    let releasePersist: () => void = () => {};
+    const slowPersist = async () => {
+      await new Promise<void>((r) => {
+        releasePersist = r;
+      });
+    };
+    const raceA = ledger.purchasePlotAtomic({
+      plotId: 'farm_plot_5',
+      buyerUid: 'uid_x',
+      buyerName: 'X',
+      persist: slowPersist,
+    });
+    const raceB = ledger.purchasePlotAtomic({
+      plotId: 'farm_plot_5',
+      buyerUid: 'uid_y',
+      buyerName: 'Y',
+      persist: slowPersist,
+    });
+    await new Promise((r) => setTimeout(r, 10));
+    releasePersist();
+    const [rA, rB] = await Promise.all([raceA, raceB]);
+    assertEqual(rA.ok, true, 'first concurrent buyer succeeds');
+    assertEqual(rB.ok, false, 'concurrent second buyer blocked atomically');
+    assertEqual(ledger.getPlayerGold('uid_x'), 12000, 'uid_x deducted 8,000 once');
+    assertEqual(ledger.getPlayerGold('uid_y'), 20000, 'uid_y Gold untouched');
+  });
+
+  // 26. Inventory Discard Server-Authoritative Sync, Rollback & Reload Persistence
+  await runTest('26. Inventory Discard syncs authoritatively with DO and never returns on reload', async () => {
+    const h = createWorkerHarness({
+      initialStorage: {
+        playerGoldBalances: { uid_a: 250 },
+        playerInventories: {
+          uid_a: [
+            ...createStarterToolsOnlySlots(),
+            { item: 'wood', quantity: 5 },
+            { item: 'fish', quantity: 1 },
+          ],
+        },
+        playerOwnedClothing: { uid_a: [] },
+      },
+    });
+
+    await CloudSaveService.initPlayerSaveInDO('uid_a', 'AungAung', 'male', {
+      baseUrlOverride: 'https://game.example.com',
+      idTokenOverride: 'tok_a',
+      fetchImpl: h.workerFetch,
+    });
+
+    const wsA = createMockWebSocketPair();
+    await (h.room as any).handleClientMessage(wsA.socket, {
+      type: 'c:auth_join',
+      payload: { idToken: 'tok_a', profile: { name: 'AungAung', gender: 'male', positionX: 30, positionY: 30 } },
+    });
+
+    // 1. Discard 1 wood (5 -> 4)
+    await (h.room as any).handleClientMessage(wsA.socket, {
+      type: 'c:discard_item',
+      payload: { txId: 'disc_wood_1', itemId: 'wood', quantity: 1 },
+    });
+    const woodRes = wsA.sentMessages.find(
+      (m) => m.type === 's:discard_result' && m.payload?.txId === 'disc_wood_1'
+    );
+    assertEqual(woodRes?.payload?.ok, true, 'discard wood succeeds');
+    assertEqual(
+      woodRes?.payload?.inventorySlots?.find((s: any) => s.item === 'wood')?.quantity,
+      4,
+      'server inventory returns wood quantity 4'
+    );
+
+    // 2. Duplicate txId replay -> deduplicated without discarding another wood
+    await (h.room as any).handleClientMessage(wsA.socket, {
+      type: 'c:discard_item',
+      payload: { txId: 'disc_wood_1', itemId: 'wood', quantity: 1 },
+    });
+    const woodReplay = [...wsA.sentMessages]
+      .reverse()
+      .find((m) => m.type === 's:discard_result' && m.payload?.txId === 'disc_wood_1');
+    assertEqual(woodReplay?.payload?.deduplicated, true, 'duplicate txId deduplicated');
+    assertEqual(
+      woodReplay?.payload?.inventorySlots?.find((s: any) => s.item === 'wood')?.quantity,
+      4,
+      'wood quantity remains 4 on retry'
+    );
+
+    // 3. Discard last fish (1 -> removed)
+    await (h.room as any).handleClientMessage(wsA.socket, {
+      type: 'c:discard_item',
+      payload: { txId: 'disc_fish_1', itemId: 'fish', quantity: 1 },
+    });
+    const fishRes = wsA.sentMessages.find(
+      (m) => m.type === 's:discard_result' && m.payload?.txId === 'disc_fish_1'
+    );
+    assertEqual(fishRes?.payload?.ok, true, 'discard last fish succeeds');
+    assertEqual(
+      fishRes?.payload?.inventorySlots?.some((s: any) => s.item === 'fish'),
+      false,
+      'fish slot removed completely'
+    );
+
+    // 4. Reject discarding already-empty fish
+    await (h.room as any).handleClientMessage(wsA.socket, {
+      type: 'c:discard_item',
+      payload: { txId: 'disc_fish_2', itemId: 'fish', quantity: 1 },
+    });
+    const fishAgain = wsA.sentMessages.find(
+      (m) => m.type === 's:discard_result' && m.payload?.txId === 'disc_fish_2'
+    );
+    assertEqual(fishAgain?.payload?.ok, false, 'discard missing fish rejected');
+    assertEqual(fishAgain?.payload?.code, 'INSUFFICIENT_ITEMS', 'returns INSUFFICIENT_ITEMS');
+
+    // 5. Reject discarding starter tool
+    await (h.room as any).handleClientMessage(wsA.socket, {
+      type: 'c:discard_item',
+      payload: { txId: 'disc_axe_1', itemId: 'axe_basic', quantity: 1 },
+    });
+    const axeRes = wsA.sentMessages.find(
+      (m) => m.type === 's:discard_result' && m.payload?.txId === 'disc_axe_1'
+    );
+    assertEqual(axeRes?.payload?.ok, false, 'starter tool discard rejected');
+    assertEqual(axeRes?.payload?.code, 'STARTER_TOOL_LOCKED', 'returns STARTER_TOOL_LOCKED');
+
+    // 6. DO persistence failure rolls back cleanly
+    h.storage.failNextPutKey = 'playerInventories';
+    await (h.room as any).handleClientMessage(wsA.socket, {
+      type: 'c:discard_item',
+      payload: { txId: 'disc_fail_1', itemId: 'wood', quantity: 1 },
+    });
+    const failRes = wsA.sentMessages.find(
+      (m) => m.type === 's:discard_result' && m.payload?.txId === 'disc_fail_1'
+    );
+    assertEqual(failRes?.payload?.ok, false, 'DO persist failure rejects discard');
+    assertEqual(failRes?.payload?.code, 'PERSIST_FAILED', 'returns PERSIST_FAILED');
+    assertEqual(
+      failRes?.payload?.inventorySlots?.find((s: any) => s.item === 'wood')?.quantity,
+      4,
+      'wood rolled back to 4 cleanly'
+    );
+
+    // 7. Restart DO and reconnect WS + /api/player/load -> discarded fish NEVER reappears
+    const restartedState = createMockDurableObjectState(h.storage);
+    const restartedRoom = new GameRoomDO(restartedState, h.env, {
+      fetchImpl: h.fsMock.fetchImpl,
+      tokenVerifier: makeMockTokenVerifier({
+        tok_a: { uid: 'uid_a', name: 'AungAung' },
+      }),
+    });
+    await restartedState.waitForReady();
+    const restartedEnv = {
+      ...h.env,
+      GAME_ROOM: {
+        idFromName: (name: string) => ({ name }),
+        get: () => ({
+          fetch: async (req: Request) => {
+            await restartedState.waitForReady();
+            return restartedRoom.fetch(req);
+          },
+        }),
+      },
+    };
+    const reloaded = await CloudSaveService.loadGameStateFromDO('uid_a', {
+      baseUrlOverride: 'https://game.example.com',
+      idTokenOverride: 'tok_a',
+      fetchImpl: ((urlOrReq: RequestInfo | URL, initReq?: RequestInit) => {
+        const req = urlOrReq instanceof Request ? urlOrReq : new Request(String(urlOrReq), initReq);
+        return workerDefault.fetch(req, restartedEnv);
+      }) as typeof fetch,
+    });
+    assertEqual(
+      reloaded.gameState?.inventory.slots.some((s) => s.item === 'fish'),
+      false,
+      'discarded fish does not reappear in /api/player/load after DO restart'
+    );
+    assertEqual(
+      reloaded.gameState?.inventory.slots.find((s) => s.item === 'wood')?.quantity,
+      4,
+      'remaining wood qty (4) persists after DO restart'
+    );
+
+    const wsA2 = createMockWebSocketPair();
+    await (restartedRoom as any).handleClientMessage(wsA2.socket, {
+      type: 'c:auth_join',
+      payload: { idToken: 'tok_a', profile: { name: 'AungAung', gender: 'male', positionX: 30, positionY: 30 } },
+    });
+    const roomState2 = wsA2.sentMessages.find((m) => m.type === 's:room_state');
+    assertEqual(
+      roomState2?.payload?.inventorySlots?.some((s: any) => s.item === 'fish'),
+      false,
+      'discarded fish does not reappear in s:room_state on reconnect'
+    );
+    assertEqual(
+      roomState2?.payload?.inventorySlots?.find((s: any) => s.item === 'wood')?.quantity,
+      4,
+      'wood quantity stays 4 in s:room_state on reconnect'
+    );
+  });
+
+  console.log(`\nALL ${passed}/26 STEP 38B TESTS PASSED (Mock / Local Harness).`);
   console.log('NOTE: Real Firebase & Cloudflare Workers Production Integration was NOT executed in local sandbox.');
 }
 

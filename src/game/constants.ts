@@ -333,12 +333,12 @@ export const ANIMAL_SPECIES: Record<AnimalKind, AnimalSpeciesConfig> = {
 };
 
 /**
- * Step 35 Phase 3 Production Safety Gate:
- * While Firestore playerState client-write rules and unverified sell_item inventory authority remain open
- * (see Step 35 Audit), high-value Farm Plot purchases (5,000 - 12,000 Gold) MUST remain locked in Production.
- * Existing farmPlotOwners and fence-building privileges remain 100% preserved.
+ * Step 53 Unlock (Server-Authoritative Ready):
+ * Now that Durable Object authoritative Gold & Inventory Ledgers (`verifiedGoldUids`,
+ * `verifiedInventoryUids`) and Firestore client-write rules lockdown are in place,
+ * Farm Plot purchases (5,000 - 12,000 Gold) are unlocked and enforced strictly on the server DO.
  */
-export const FARM_PLOT_PURCHASES_LOCKED = true;
+export const FARM_PLOT_PURCHASES_LOCKED = false;
 export const FARM_PLOT_PURCHASE_LOCK_REASON =
   'Gold Ledger လုံခြုံရေး (Firestore Client Write Lock နှင့် Server Inventory Verification) အပြီးသတ် မပြင်ဆင်ရသေးမီ မြေကွက်အသစ် ဝယ်ယူမှုကို ယာယီပိတ်ထားပါသည်';
 

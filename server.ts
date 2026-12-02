@@ -1040,6 +1040,39 @@ export async function createServer(options?: {
             break;
           }
 
+          case 'c:discard_item': {
+            const playerId = sockets.get(ws);
+            if (!playerId) return;
+            const rate = rateLimiter.check(`discard:${playerId}`, 45, 60000);
+            if (!rate.allowed) {
+              ws.send(JSON.stringify({
+                type: 's:discard_result',
+                payload: {
+                  ok: false,
+                  txId: typeof msg.payload?.txId === 'string' ? msg.payload.txId : undefined,
+                  itemId: typeof msg.payload?.itemId === 'string' ? msg.payload.itemId : '',
+                  quantity: typeof msg.payload?.quantity === 'number' ? msg.payload.quantity : 0,
+                  inventorySlots: farmLedger.getPlayerInventory(playerId),
+                  code: 'RATE_LIMITED',
+                  reason: 'ပစ္စည်းစွန့်ပစ်မှု တောင်းဆိုမှု မြန်ဆန်လွန်းနေပါသည် (ခဏစောင့်ပါ)',
+                },
+              }));
+              return;
+            }
+            const discardRes = await farmLedger.discardItemAtomic({
+              uid: playerId,
+              txId: msg.payload?.txId,
+              itemId: msg.payload?.itemId,
+              quantity: msg.payload?.quantity,
+              persist: options?.persistEconomy,
+            });
+            ws.send(JSON.stringify({
+              type: 's:discard_result',
+              payload: discardRes,
+            }));
+            break;
+          }
+
           case 'c:shop_trade': {
             const playerId = sockets.get(ws);
             if (!playerId) return;
@@ -1105,6 +1138,7 @@ export async function createServer(options?: {
             }
             const player = players.get(playerId);
             const result = await farmLedger.purchasePlotAtomic({
+              txId: msg.payload?.txId,
               plotId: msg.payload?.plotId,
               buyerUid: playerId,
               buyerName: player?.playerName || 'Settler',

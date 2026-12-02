@@ -4,6 +4,7 @@
  */
 
 import * as Phaser from 'phaser';
+import { isStarterTool } from './constants';
 import { WorldScene } from './scenes/WorldScene';
 import { BuildingSystem } from './systems/BuildingSystem';
 import {
@@ -276,6 +277,16 @@ export class GameManager {
       }
       if (payload.ok) {
         void this.saveCurrentState(false);
+      }
+    });
+
+    this.networkSystem.on('discard_result', (evt) => {
+      const payload = evt.payload as { ok?: boolean; inventorySlots?: InventorySlot[] };
+      if (Array.isArray(payload?.inventorySlots)) {
+        this.applyAuthoritativeSnapshot({ inventorySlots: payload.inventorySlots });
+        if (payload.ok) {
+          void this.saveCurrentState(false);
+        }
       }
     });
   }
@@ -656,6 +667,39 @@ export class GameManager {
       await this.saveCurrentState(false);
       return { ok: true, storage: building.storage };
     }
+  }
+
+  public async discardItem(
+    itemId: ItemId,
+    quantity = 1
+  ): Promise<{ ok: boolean; inventorySlots?: InventorySlot[]; reason?: string }> {
+    if (isStarterTool(itemId)) {
+      return { ok: false, reason: '🛡️ အခြေခံကိရိယာ ဖြစ်၍ စွန့်ပစ်၍မရပါ' };
+    }
+
+    const cleanQty = Math.max(1, Math.min(99, Math.floor(Number.isFinite(quantity) ? quantity : 1)));
+    if (!this.inventorySystem.hasItem(itemId, cleanQty)) {
+      return { ok: false, reason: 'အိတ်ထဲတွင် စွန့်ပစ်ရန် ပစ္စည်းမလုံလောက်ပါ' };
+    }
+
+    if (this.userId) {
+      if (!this.isOnlineEconomyVerified()) {
+        return {
+          ok: false,
+          reason: 'အွန်လိုင်းဆာဗာနှင့် ချိတ်ဆက်အတည်ပြုပြီးမှသာ ပစ္စည်းစွန့်ပစ်နိုင်ပါသည်',
+        };
+      }
+      const res = await this.networkSystem.requestDiscardItem(itemId, cleanQty);
+      return {
+        ok: res.ok,
+        inventorySlots: res.inventorySlots,
+        reason: res.reason,
+      };
+    }
+
+    this.inventorySystem.removeItem(itemId, cleanQty);
+    await this.saveCurrentState(false);
+    return { ok: true, inventorySlots: this.inventorySystem.serialize().slots };
   }
 
   public recordOwnedFarmPlot(plotId: string): void {

@@ -304,6 +304,11 @@ function GamePlay() {
           setFarmPlotOwners({ ...gm.networkSystem.farmPlotOwners });
         }
       }),
+      gm.networkSystem.on('farm_plot_purchase_result', (evt) => {
+        if (evt.payload?.ok && evt.payload?.owner && evt.payload?.plotId) {
+          setFarmPlotOwners({ ...gm.networkSystem.farmPlotOwners });
+        }
+      }),
       gm.networkSystem.on('official_reset', (evt) => {
         const epoch = evt.payload?.epoch;
         if (typeof epoch === 'string' && epoch) {
@@ -852,6 +857,10 @@ function GamePlay() {
           inventory={gameManagerRef.current.inventorySystem}
           onClose={() => setActiveModal(null)}
           onSelectBuilding={handleSelectBuildingPiece}
+          isOnlineInventoryAvailable={connectionStatus === 'connected' && economyLedgersVerified}
+          onDiscardItem={(itemId, quantity) =>
+            gameManagerRef.current!.discardItem(itemId, quantity)
+          }
           playerGender={playerProfile.gender}
           ownedClothing={playerProfile.ownedClothing || []}
           equippedClothing={(playerProfile.equippedClothing || {}) as EquippedClothingState}

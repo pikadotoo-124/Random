@@ -3,8 +3,18 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useMemo, useState } from 'react';
-import { ArrowRight, Check, ChevronLeft, ChevronRight, RotateCcw, Shirt, Trash2, X } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  ArrowRight,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Loader2,
+  RotateCcw,
+  Shirt,
+  Trash2,
+  X,
+} from 'lucide-react';
 import {
   CLOTHING_SLOT_INFO,
   ITEMS,
@@ -13,7 +23,12 @@ import {
 } from '../game/constants';
 import { ClothingEquipResult, ClothingSystem } from '../game/systems/ClothingSystem';
 import { InventorySystem } from '../game/systems/InventorySystem';
-import { ClothingEquipmentSlot, EquippedClothingState } from '../game/types';
+import {
+  ClothingEquipmentSlot,
+  EquippedClothingState,
+  InventorySlot,
+  ItemId,
+} from '../game/types';
 import { SoundSynth } from '../game/utils/SoundSynth';
 import {
   CharacterOutfitPreviewCanvas,
@@ -25,6 +40,11 @@ interface InventoryModalProps {
   inventory: InventorySystem;
   onClose: () => void;
   onSelectBuilding?: (type: any) => void;
+  isOnlineInventoryAvailable?: boolean;
+  onDiscardItem?: (
+    itemId: ItemId,
+    quantity?: number
+  ) => Promise<{ ok: boolean; inventorySlots?: InventorySlot[]; reason?: string }>;
   playerGender?: 'male' | 'female';
   ownedClothing?: string[];
   equippedClothing?: EquippedClothingState;
@@ -53,6 +73,8 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
   inventory,
   onClose,
   onSelectBuilding,
+  isOnlineInventoryAvailable = true,
+  onDiscardItem,
   playerGender = 'male',
   ownedClothing = [],
   equippedClothing = {},
@@ -63,6 +85,10 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
   const [activeTab, setActiveTab] = useState<'backpack' | 'wardrobe'>('backpack');
   const [selectedSlotIndex, setSelectedSlotIndex] = useState<number | null>(
     inventory.slots.length > 0 ? 0 : null
+  );
+  const [isDiscarding, setIsDiscarding] = useState(false);
+  const [backpackFeedback, setBackpackFeedback] = useState<{ ok: boolean; text: string } | null>(
+    null
   );
   const [selectedClothingId, setSelectedClothingId] = useState<string | null>(
     ownedClothing[0] ?? null
@@ -80,6 +106,14 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
 
   const slots = inventory.slots;
   const totalSlots = inventory.maxSlots;
+
+  useEffect(() => {
+    if (slots.length === 0) {
+      if (selectedSlotIndex !== null) setSelectedSlotIndex(null);
+    } else if (selectedSlotIndex !== null && selectedSlotIndex >= slots.length) {
+      setSelectedSlotIndex(slots.length - 1);
+    }
+  }, [slots.length, selectedSlotIndex]);
 
   const selectedSlot = selectedSlotIndex !== null ? slots[selectedSlotIndex] : null;
   const selectedDef = selectedSlot ? ITEMS[selectedSlot.item] : null;
@@ -101,8 +135,55 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
     return ownedItems[0] || null;
   }, [selectedClothingId, ownedItems]);
 
-  const handleDiscard = () => {
-    if (selectedSlotIndex === null || !selectedSlot || isStarterTool(selectedSlot.item)) return;
+  const handleDiscard = async () => {
+    if (
+      isDiscarding ||
+      selectedSlotIndex === null ||
+      !selectedSlot ||
+      isStarterTool(selectedSlot.item)
+    ) {
+      return;
+    }
+
+    if (onDiscardItem) {
+      if (!isOnlineInventoryAvailable) {
+        SoundSynth.playRustle();
+        setBackpackFeedback({
+          ok: false,
+          text: 'အွန်လိုင်းဆာဗာနှင့် ချိတ်ဆက်အတည်ပြုပြီးမှသာ ပစ္စည်းစွန့်ပစ်နိုင်ပါသည်',
+        });
+        return;
+      }
+
+      setIsDiscarding(true);
+      setBackpackFeedback(null);
+      try {
+        const res = await onDiscardItem(selectedSlot.item, 1);
+        if (res.ok) {
+          SoundSynth.playRustle();
+          setBackpackFeedback({
+            ok: true,
+            text: `${ITEMS[selectedSlot.item]?.name || selectedSlot.item} ၁ ခု စွန့်ပစ်ပြီးပါပြီ`,
+          });
+        } else {
+          SoundSynth.playRustle();
+          setBackpackFeedback({
+            ok: false,
+            text: res.reason || 'ပစ္စည်းစွန့်ပစ်၍မရပါ',
+          });
+        }
+      } catch {
+        SoundSynth.playRustle();
+        setBackpackFeedback({
+          ok: false,
+          text: 'ဆာဗာချိတ်ဆက်မှု အမှားဖြစ်ပေါ်ခဲ့ပါသည်',
+        });
+      } finally {
+        setIsDiscarding(false);
+      }
+      return;
+    }
+
     inventory.removeItem(selectedSlot.item, 1);
     if (inventory.slots.length === 0) {
       setSelectedSlotIndex(null);
@@ -194,7 +275,10 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                     <button
                       key={index}
                       type="button"
-                      onClick={() => setSelectedSlotIndex(slot ? index : null)}
+                      onClick={() => {
+                        setSelectedSlotIndex(slot ? index : null);
+                        setBackpackFeedback(null);
+                      }}
                       aria-label={def ? `${def.name} (${slot.quantity})` : `အကွက် ${index + 1}`}
                       className={`relative aspect-square min-h-[48px] rounded-xl border flex flex-col items-center justify-center p-1.5 transition cursor-pointer select-none ${
                         isSelected
@@ -289,6 +373,18 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                       </button>
                     )}
 
+                    {backpackFeedback && (
+                      <div
+                        className={`px-2.5 py-1.5 rounded-lg text-[11px] border leading-snug ${
+                          backpackFeedback.ok
+                            ? 'bg-emerald-950/45 border-emerald-500/35 text-emerald-200'
+                            : 'bg-rose-950/45 border-rose-500/35 text-rose-200'
+                        }`}
+                      >
+                        {backpackFeedback.text}
+                      </div>
+                    )}
+
                     {isSelectedStarter ? (
                       <div className="w-full py-2 px-3 rounded-xl border border-emerald-700/40 bg-emerald-950/30 text-emerald-200 text-[11px] font-medium text-center leading-snug">
                         🛡️ အခြေခံကိရိယာ ဖြစ်၍ စွန့်ပစ် / ရောင်းချ၍ မရပါ
@@ -297,10 +393,24 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                       <button
                         type="button"
                         onClick={handleDiscard}
-                        className="w-full py-2 px-3 rounded-xl border border-rose-500/35 bg-rose-950/20 text-rose-300 hover:bg-rose-500/15 text-xs font-semibold transition flex items-center justify-center gap-1.5 cursor-pointer"
+                        disabled={isDiscarding || (Boolean(onDiscardItem) && !isOnlineInventoryAvailable)}
+                        className={`w-full py-2 px-3 rounded-xl border text-xs font-semibold transition flex items-center justify-center gap-1.5 ${
+                          isDiscarding || (Boolean(onDiscardItem) && !isOnlineInventoryAvailable)
+                            ? 'border-[#3a3228] bg-[#1b1713] text-[#7a6f5f] cursor-not-allowed'
+                            : 'border-rose-500/35 bg-rose-950/20 text-rose-300 hover:bg-rose-500/15 cursor-pointer'
+                        }`}
                       >
-                        <Trash2 size={13} />
-                        <span>၁ ခု စွန့်ပစ်မည်</span>
+                        {isDiscarding ? (
+                          <>
+                            <Loader2 size={13} className="animate-spin" />
+                            <span>စွန့်ပစ်နေသည်...</span>
+                          </>
+                        ) : (
+                          <>
+                            <Trash2 size={13} />
+                            <span>၁ ခု စွန့်ပစ်မည်</span>
+                          </>
+                        )}
                       </button>
                     )}
                   </div>
