@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+// Production Worker entry (`random-city-multiplayer`) routing gameplay & saves to `GameRoomDO` (`random-city-main`).
+
 import { GameRoomDO, Env } from './GameRoomDO';
 
 export { GameRoomDO };
