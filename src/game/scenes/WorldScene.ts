@@ -89,10 +89,13 @@ import {
   ItemId,
   MerchantGuideInfo,
   MovementMode,
+  NightMushroomNodeSnapshot,
   PlacedBuilding,
   PlayerProfile,
   ResourceNode,
   TileType,
+  WildlifeStateSnapshot,
+  WorldClockSnapshot,
   ZoneDefinition,
 } from '../types';
 import { SoundSynth } from '../utils/SoundSynth';
@@ -173,9 +176,43 @@ export class WorldScene extends Phaser.Scene {
   private farmPlotOverlayGfx: Phaser.GameObjects.Graphics | null = null;
   private farmPlotLabels: Map<string, Phaser.GameObjects.Text> = new Map();
   private farmPlotSignSprites: Map<string, Phaser.GameObjects.Sprite> = new Map();
+  private lastRenderedWaterDayKey = '';
   private localSeatedBenchId: string | null = null;
   private localSeatedSeatIndex: 0 | 1 | null = null;
   private preSitTile: { x: number; y: number } | null = null;
+
+  // Step 60: Server-authoritative Wildlife, Night Mushrooms, Spear combat swing & Rain audio cadence
+  private serverWildlifeVisuals: Map<
+    string,
+    {
+      state: WildlifeStateSnapshot;
+      renderX: number;
+      renderY: number;
+      sprite: Phaser.GameObjects.Sprite;
+      shadow: Phaser.GameObjects.Image;
+      hpBg: Phaser.GameObjects.Graphics;
+      hpFill: Phaser.GameObjects.Graphics;
+      cueText?: Phaser.GameObjects.Text;
+    }
+  > = new Map();
+  private nightMushroomVisuals: Map<
+    string,
+    {
+      node: NightMushroomNodeSnapshot;
+      sprite: Phaser.GameObjects.Sprite;
+      shadow: Phaser.GameObjects.Image;
+      glow: Phaser.GameObjects.Image;
+    }
+  > = new Map();
+  private nearbyServerWildlife: WildlifeStateSnapshot | null = null;
+  private nearbyNightMushroom: NightMushroomNodeSnapshot | null = null;
+  private localCombatSwingUntil = 0;
+  private localCombatSwingStartedAt = 0;
+  private localCombatSwingActive = false;
+  private localCombatTool: ActionToolKind = 'hunt';
+  private lastWildlifeAttackSentAt = 0;
+  private lastMushroomGatherSentAt = 0;
+  private lastRainAudioBurstAt = 0;
 
   // Tracking last saved tile / interaction target
   private lastReportedTileX = -999;
@@ -390,7 +427,15 @@ export class WorldScene extends Phaser.Scene {
     hitBeatIndex: number;
   } {
     const period =
-      tool === 'axe' ? 440 : tool === 'pickaxe' ? 460 : tool === 'scythe' ? 420 : 380;
+      tool === 'axe'
+        ? 440
+        : tool === 'pickaxe'
+        ? 460
+        : tool === 'scythe'
+        ? 420
+        : tool === 'spear'
+        ? 360
+        : 380;
     const safeElapsed = Math.max(0, elapsedMs);
     const phase = (safeElapsed % period) / period;
     const hitBeatIndex = Math.floor((safeElapsed + period * 0.44) / period);
@@ -402,6 +447,8 @@ export class WorldScene extends Phaser.Scene {
         ? 'tool_pickaxe'
         : tool === 'scythe'
         ? 'tool_scythe'
+        : tool === 'spear'
+        ? 'tool_hunting_spear'
         : 'tool_hunt';
 
     const flipX = direction === 'left';
@@ -490,6 +537,31 @@ export class WorldScene extends Phaser.Scene {
         swingAngle = 74 - 92 * t;
         extraX = 7 * (1 - t) * dirSign;
         leanDeg = 5 * (1 - t) * dirSign;
+      }
+    } else if (tool === 'spear') {
+      // Step 60 Hunting Spear: crisp windup + extended forward spear lunge
+      const lungeX = direction === 'left' ? -11.5 : direction === 'right' ? 11.5 : 0;
+      const lungeY = direction === 'down' ? 7.0 : direction === 'up' ? -7.0 : 1.5;
+      if (phase < 0.28) {
+        const t = phase / 0.28;
+        swingAngle = -14 * t;
+        extraX = -3.5 * t * dirSign;
+        leanDeg = -3.0 * t * dirSign;
+      } else if (phase < 0.62) {
+        const t = (phase - 0.28) / 0.34;
+        const thrust = 1 - Math.pow(1 - t, 3);
+        swingAngle = -14 + 36 * thrust;
+        extraX = lungeX * thrust;
+        extraY = lungeY * thrust;
+        leanDeg = 7.2 * thrust * dirSign;
+        squashX = 1 + 0.06 * Math.sin(t * Math.PI);
+        squashY = 1 - 0.05 * Math.sin(t * Math.PI);
+      } else {
+        const t = (phase - 0.62) / 0.38;
+        swingAngle = 22 * (1 - t);
+        extraX = lungeX * (1 - t);
+        extraY = lungeY * (1 - t);
+        leanDeg = 7.2 * (1 - t) * dirSign;
       }
     } else {
       // Hunt: rapid lunging spear-knife thrust/slash
@@ -871,6 +943,18 @@ export class WorldScene extends Phaser.Scene {
     this.farmPlotLabels.clear();
     this.farmPlotSignSprites.clear();
     this.farmPlotOverlayGfx = null;
+    this.lastRenderedWaterDayKey = '';
+    this.serverWildlifeVisuals.clear();
+    this.nightMushroomVisuals.clear();
+    this.nearbyServerWildlife = null;
+    this.nearbyNightMushroom = null;
+    this.localCombatSwingUntil = 0;
+    this.localCombatSwingStartedAt = 0;
+    this.localCombatSwingActive = false;
+    this.localCombatTool = 'hunt';
+    this.lastWildlifeAttackSentAt = 0;
+    this.lastMushroomGatherSentAt = 0;
+    this.lastRainAudioBurstAt = 0;
     this.playerClothingLayerSlots = {};
     this.guidanceCooldowns.clear();
 
@@ -1592,6 +1676,12 @@ export class WorldScene extends Phaser.Scene {
     this.farmPlotOverlayGfx.clear();
     const effectiveUid = this.networkSystem?.localPlayerId || this.playerProfile?.name;
     const ownersMap = this.buildingSystem?.farmPlotOwners || {};
+    const waterMap = this.networkSystem?.farmPlotWaterState || {};
+    const activeDayKey =
+      this.atmosphereSystem?.getCurrentClockSnapshot().rainDayKey ||
+      this.networkSystem?.worldClock?.rainDayKey ||
+      '';
+    this.lastRenderedWaterDayKey = activeDayKey;
 
     for (const plot of FARM_PLOTS) {
       const { minX, minY, maxX, maxY } = plot.bounds;
@@ -1607,6 +1697,8 @@ export class WorldScene extends Phaser.Scene {
 
       const owner = ownersMap[plot.id];
       const isMine = Boolean(owner && effectiveUid && owner.ownerId === effectiveUid);
+      const waterRec = waterMap[plot.id];
+      const isWateredToday = Boolean(owner && activeDayKey && waterRec && waterRec.wateredDayKey === activeDayKey);
 
       const borderCol = isMine ? 0x22c55e : owner ? 0x38bdf8 : 0xf59e0b;
       const borderAlpha = isMine ? 0.94 : owner ? 0.90 : 0.80;
@@ -1621,6 +1713,18 @@ export class WorldScene extends Phaser.Scene {
       this.farmPlotOverlayGfx.lineTo(w.x, w.y);
       this.farmPlotOverlayGfx.closePath();
       this.farmPlotOverlayGfx.fillPath();
+
+      // Step 60: Subtle moist soil sheen when today's rain or manual watering is active
+      if (isWateredToday) {
+        this.farmPlotOverlayGfx.fillStyle(0x0284c7, 0.16);
+        this.farmPlotOverlayGfx.beginPath();
+        this.farmPlotOverlayGfx.moveTo(n.x, n.y);
+        this.farmPlotOverlayGfx.lineTo(e.x, e.y);
+        this.farmPlotOverlayGfx.lineTo(s.x, s.y);
+        this.farmPlotOverlayGfx.lineTo(w.x, w.y);
+        this.farmPlotOverlayGfx.closePath();
+        this.farmPlotOverlayGfx.fillPath();
+      }
 
       this.farmPlotOverlayGfx.lineStyle(isMine || owner ? 2.4 : 2, borderCol, borderAlpha);
       this.farmPlotOverlayGfx.beginPath();
@@ -1680,12 +1784,15 @@ export class WorldScene extends Phaser.Scene {
       const signAnchorY = plot.signTile ? plot.signTile.y : minY - 0.55;
       const badgePos = MapSystem.tileToWorld(signAnchorX, signAnchorY);
       const badgeOffsetY = plot.signTile ? -26 : 4;
-      const labelText = formatFarmSignboardText(
+      const baseLabelText = formatFarmSignboardText(
         plot,
         owner,
         effectiveUid,
         FARM_PLOT_PURCHASES_LOCKED
       );
+      const labelText = isWateredToday
+        ? `${baseLabelText}\n${waterRec?.source === 'rain' ? '💧 မိုးရေဖြင့် ရေလောင်းပြီး' : '💧 ရေလောင်းပြီး'}`
+        : baseLabelText;
       const textColor = isMine ? '#bbf7d0' : owner ? '#bae6fd' : '#fde68a';
       const bgColor = isMine
         ? 'rgba(6, 78, 59, 0.92)'
@@ -3519,9 +3626,20 @@ export class WorldScene extends Phaser.Scene {
 
     const applyRoomState = (state: any) => {
       if (!state) return;
+      if (state.worldClock) {
+        this.atmosphereSystem?.syncServerClock(state.worldClock as WorldClockSnapshot);
+      }
       if (state.farmPlotOwners) {
         this.buildingSystem.setFarmPlotOwners(state.farmPlotOwners);
         this.renderFarmPlotOwnershipOverlays();
+      } else if (state.farmPlotWaterState) {
+        this.renderFarmPlotOwnershipOverlays();
+      }
+      if (Array.isArray(state.wildlife)) {
+        this.syncServerWildlifeStates(state.wildlife as WildlifeStateSnapshot[]);
+      }
+      if (Array.isArray(state.nightMushrooms)) {
+        this.syncNightMushroomStates(state.nightMushrooms as NightMushroomNodeSnapshot[]);
       }
       if (state.benchSeats) {
         syncLocalBenchSeat(state.benchSeats);
@@ -3605,12 +3723,129 @@ export class WorldScene extends Phaser.Scene {
       }
     };
 
+    // 6D. Step 60 Authoritative World Clock, Wildlife, Night Mushrooms & Farm Moisture Sync
+    this.networkSystem.on('world_clock', (evt) => {
+      if (evt.payload) {
+        this.atmosphereSystem?.syncServerClock(evt.payload as WorldClockSnapshot);
+      }
+    });
+
+    this.networkSystem.on('wildlife_sync', (evt) => {
+      const list = evt.payload?.wildlife;
+      if (Array.isArray(list)) {
+        this.syncServerWildlifeStates(list as WildlifeStateSnapshot[]);
+      }
+    });
+
+    this.networkSystem.on('wildlife_attack_result', (evt) => {
+      const res = evt.payload;
+      if (!res) return;
+      if (res.updated) {
+        this.syncServerWildlifeStates([res.updated as WildlifeStateSnapshot], true);
+      }
+      if (!res.ok) {
+        if (res.code !== 'ATTACK_COOLDOWN' && res.reason) {
+          SoundSynth.playRustle();
+          this.spawnFloatingText(this.playerTileX, this.playerTileY, res.reason, '#fbbf24');
+        }
+        return;
+      }
+
+      const targetVis = this.serverWildlifeVisuals.get(res.wildlifeId);
+      const fxTileX = res.updated?.tileX ?? targetVis?.state.tileX ?? this.playerTileX;
+      const fxTileY = res.updated?.tileY ?? targetVis?.state.tileY ?? this.playerTileY;
+
+      SoundSynth.playWildlifeHit(Boolean(res.resisted));
+      this.spawnToolImpactEffects(fxTileX, fxTileY, this.localCombatTool);
+
+      if (res.resisted && res.warning) {
+        this.spawnFloatingText(fxTileX, fxTileY, res.warning, '#fbbf24');
+        this.onPlacementNotice?.(res.warning, 'warning');
+      } else if (res.killed) {
+        SoundSynth.playSuccess();
+        const dropDef = res.dropItem ? ITEMS[res.dropItem as ItemId] : undefined;
+        const dropLabel = dropDef ? dropDef.name : res.dropItem || 'ပစ္စည်း';
+        this.spawnFloatingText(
+          fxTileX,
+          fxTileY,
+          `✨ +${res.dropQty ?? 1} ${dropLabel}`,
+          '#4ade80'
+        );
+        this.onResourceGathered?.();
+        this.onStateChanged?.();
+      } else if (res.damage > 0) {
+        this.spawnFloatingText(fxTileX, fxTileY, `-${res.damage} HP`, '#fde047');
+      }
+    });
+
+    this.networkSystem.on('mushroom_sync', (evt) => {
+      const list = evt.payload?.nightMushrooms;
+      if (Array.isArray(list)) {
+        this.syncNightMushroomStates(list as NightMushroomNodeSnapshot[]);
+      }
+    });
+
+    this.networkSystem.on('mushroom_gather_result', (evt) => {
+      const res = evt.payload;
+      if (!res) return;
+      if (res.node) {
+        this.syncNightMushroomStates([res.node as NightMushroomNodeSnapshot], true);
+      }
+      if (res.ok) {
+        SoundSynth.playSuccess();
+        const itemDef = res.itemId ? ITEMS[res.itemId as ItemId] : undefined;
+        const name = itemDef ? itemDef.name : 'ညမှိုထူး';
+        this.spawnFloatingText(
+          res.node?.tileX ?? this.playerTileX,
+          res.node?.tileY ?? this.playerTileY,
+          `🍄 +${res.quantity ?? 1} ${name}`,
+          '#c084fc'
+        );
+        this.onResourceGathered?.();
+        this.onStateChanged?.();
+      } else if (res.reason) {
+        SoundSynth.playRustle();
+        this.spawnFloatingText(this.playerTileX, this.playerTileY, res.reason, '#fbbf24');
+      }
+    });
+
+    this.networkSystem.on('farm_water_sync', () => {
+      this.renderFarmPlotOwnershipOverlays();
+    });
+
+    this.networkSystem.on('farm_water_result', (evt) => {
+      this.renderFarmPlotOwnershipOverlays();
+      const res = evt.payload;
+      if (!res) return;
+      if (res.ok) {
+        SoundSynth.playWater();
+        this.spawnFloatingText(
+          this.playerTileX,
+          this.playerTileY,
+          '💧 စိုက်ပျိုးမြေကွက်ကို ရေလောင်းပြီးပါပြီ',
+          '#38bdf8'
+        );
+      } else if (res.reason) {
+        SoundSynth.playRustle();
+        this.spawnFloatingText(this.playerTileX, this.playerTileY, res.reason, '#fbbf24');
+      }
+    });
+
     // 7. Full Room State Hydration
     this.networkSystem.on('room_state', (evt) => {
       applyRoomState(evt.payload);
     });
     if (this.networkSystem.lastRoomState) {
       applyRoomState(this.networkSystem.lastRoomState);
+    }
+    if (this.networkSystem.worldClock) {
+      this.atmosphereSystem?.syncServerClock(this.networkSystem.worldClock);
+    }
+    if (this.networkSystem.wildlifeStates.length > 0) {
+      this.syncServerWildlifeStates(this.networkSystem.wildlifeStates);
+    }
+    if (this.networkSystem.nightMushrooms.length > 0) {
+      this.syncNightMushroomStates(this.networkSystem.nightMushrooms);
     }
   }
 
@@ -4207,8 +4442,17 @@ export class WorldScene extends Phaser.Scene {
       }
     }
 
-    // 4. Emit HUD update only when minute/phase/weather changes
-    const hudKey = `${snap.formattedTimeMy}|${snap.phase}|${snap.weather}|${snap.weatherEffectsEnabled}`;
+    // 4. Refresh Farm Plot water overlays cleanly on UTC day rollover + subtle rain audio
+    if (rainAlpha > 0.05 && snap.weatherEffectsEnabled && time - this.lastRainAudioBurstAt >= 950) {
+      this.lastRainAudioBurstAt = time;
+      SoundSynth.playRainAmbienceBurst(rainAlpha);
+    }
+    if (snap.rainDayKey && snap.rainDayKey !== this.lastRenderedWaterDayKey) {
+      this.renderFarmPlotOwnershipOverlays();
+    }
+
+    // 5. Emit HUD update only when minute/phase/season/weather changes
+    const hudKey = `${snap.formattedTimeMy}|${snap.phase}|${snap.season}|${snap.weather}|${snap.weatherEffectsEnabled}`;
     if (hudKey !== this.lastAtmosphereHudKey) {
       this.lastAtmosphereHudKey = hudKey;
       this.onAtmosphereChange?.(snap);
@@ -5002,6 +5246,44 @@ export class WorldScene extends Phaser.Scene {
       this.cancelFishing(false);
     }
 
+    // Check if clicked directly on an active Night Mushroom (night-only)
+    if (this.currentAtmosphereSnapshot?.isNight) {
+      for (const entry of this.nightMushroomVisuals.values()) {
+        const m = entry.node;
+        if (!m.active) continue;
+        if (Math.hypot(m.tileX - tx, m.tileY - ty) <= 1.25) {
+          if (Math.hypot(m.tileX - this.playerTileX, m.tileY - this.playerTileY) <= 2.3) {
+            this.triggerMushroomGather(m);
+            return;
+          }
+          this.walkTowardsTile(m.tileX, m.tileY);
+          return;
+        }
+      }
+    }
+
+    // Check if clicked directly on an alive Server Wildlife entity
+    let tappedWildlife: WildlifeStateSnapshot | null = null;
+    let bestTapDist = 1.45;
+    for (const entry of this.serverWildlifeVisuals.values()) {
+      const w = entry.state;
+      if (!w.alive) continue;
+      const d = Math.hypot(w.tileX - tx, w.tileY - ty);
+      if (d <= bestTapDist) {
+        bestTapDist = d;
+        tappedWildlife = w;
+      }
+    }
+    if (tappedWildlife) {
+      const distToPlayer = Math.hypot(tappedWildlife.tileX - this.playerTileX, tappedWildlife.tileY - this.playerTileY);
+      if (distToPlayer <= 2.85) {
+        this.triggerWildlifeAttack(tappedWildlife);
+        return;
+      }
+      this.walkTowardsTile(tappedWildlife.tileX, tappedWildlife.tileY);
+      return;
+    }
+
     // Check if clicked directly on an interactive node
     const nearby = this.resourceSystem.getNearbyNode(tx, ty, 1.2);
     if (nearby) {
@@ -5194,6 +5476,19 @@ export class WorldScene extends Phaser.Scene {
 
     if (this.nearbyDoubleBench && (!nearbyNode || benchDist < nodeDist)) {
       this.sitOnNearbyBench(this.nearbyDoubleBench);
+      return;
+    }
+
+    if (this.nearbyNightMushroom && this.currentAtmosphereSnapshot?.isNight) {
+      this.triggerMushroomGather(this.nearbyNightMushroom);
+      return;
+    }
+
+    const wildlifeDist = this.nearbyServerWildlife
+      ? Math.hypot(this.nearbyServerWildlife.tileX - this.playerTileX, this.nearbyServerWildlife.tileY - this.playerTileY)
+      : Number.POSITIVE_INFINITY;
+    if (this.nearbyServerWildlife && (!nearbyNode || wildlifeDist <= nodeDist + 0.35)) {
+      this.triggerWildlifeAttack(this.nearbyServerWildlife);
       return;
     }
 
@@ -6008,13 +6303,15 @@ export class WorldScene extends Phaser.Scene {
   public update(time: number, delta: number): void {
     const dt = Math.min(0.05, Math.max(0, delta) / 1000);
 
-    // 0. Step 5 World Atmosphere & Weather + Step 6 Camera-Culled Flora, Wildlife & Water + Ground Chunks
+    // 0. Step 5 World Atmosphere & Weather + Step 6 Camera-Culled Flora, Wildlife & Water + Ground Chunks + Step 60 Wildlife & Mushrooms
     this.updateVisibleGroundChunks();
     this.updateAtmosphereAndWeather(time, dt);
     this.updateAnimatedFish(time, delta);
     this.updateJumpingFish(time, dt);
     this.updateAnimatedWaterEnvironment(time, this.currentAtmosphereSnapshot);
     this.updateStep6EnvironmentAndWildlife(time, dt, delta);
+    this.updateServerWildlifeVisuals(time, dt);
+    this.updateNightMushroomVisuals(time);
 
     // Read current directional input first so movement never gets frozen stubbornly during gather actions
     let keyX = 0;
@@ -6362,9 +6659,36 @@ export class WorldScene extends Phaser.Scene {
       pScreenX = wp.x;
       pScreenY = wp.y;
       playerDepth = (this.playerTileX + this.playerTileY) * 100 + 52;
-      this.playerSprite.setPosition(pScreenX, pScreenY + 16);
-      this.playerSprite.setDepth(playerDepth);
-      this.playerSprite.setScale(0.5, 0.5);
+      if (time < this.localCombatSwingUntil && !this.isGathering && !this.fishingState) {
+        this.localCombatSwingActive = true;
+        this.applyToolSwingVisual(
+          this.playerSprite,
+          this.playerToolSprite,
+          pScreenX,
+          pScreenY + 16,
+          playerDepth,
+          this.playerDirection,
+          this.localCombatTool,
+          time - this.localCombatSwingStartedAt
+        );
+      } else {
+        if (this.localCombatSwingActive) {
+          this.localCombatSwingActive = false;
+          if (!this.isMoving && !this.isGathering && !this.fishingState) {
+            this.networkSystem.broadcastActionState(
+              this.playerTileX,
+              this.playerTileY,
+              this.playerDirection,
+              'idle'
+            );
+          }
+        }
+        this.playerToolSprite?.setVisible(false);
+        this.playerSprite.setPosition(pScreenX, pScreenY + 16);
+        this.playerSprite.setDepth(playerDepth);
+        this.playerSprite.setAngle(0);
+        this.playerSprite.setScale(0.5, 0.5);
+      }
       this.syncLayerTransformsToBase(this.playerClothingLayerSlots, this.playerSprite, playerDepth);
 
       if (this.playerShadow) {
@@ -6832,13 +7156,39 @@ export class WorldScene extends Phaser.Scene {
       }
     }
 
-    // E. Nearby Resource Node, Lakeside 2-Seater Bench, Zone Signposts & Farming Plots
+    // E. Nearby Resource Node, Lakeside 2-Seater Bench, Zone Signposts, Farming Plots & Step 60 Wildlife/Mushrooms
     const nearbyNode = this.resourceSystem.getNearbyNode(ptx, pty, 1.65);
     const nearestBenchHit = getNearestLakesideBench(ptx, pty, 1.85);
     this.nearbyDoubleBench = nearestBenchHit ? nearestBenchHit.bench : null;
     this.nearbySignpost =
       ZONE_SIGNPOSTS.find((s) => Math.hypot(ptx - s.tileX, pty - s.tileY) <= 1.85) || null;
     this.nearbyFarmPlot = getNearestInteractiveFarmPlot(ptx, pty, 1.55) || null;
+
+    this.nearbyServerWildlife = null;
+    let bestWildlifeDist = 2.75;
+    for (const entry of this.serverWildlifeVisuals.values()) {
+      const w = entry.state;
+      if (!w.alive) continue;
+      const d = Math.hypot(ptx - w.tileX, pty - w.tileY);
+      if (d <= bestWildlifeDist) {
+        bestWildlifeDist = d;
+        this.nearbyServerWildlife = w;
+      }
+    }
+
+    this.nearbyNightMushroom = null;
+    if (this.currentAtmosphereSnapshot?.isNight) {
+      let bestMushroomDist = 2.2;
+      for (const entry of this.nightMushroomVisuals.values()) {
+        const m = entry.node;
+        if (!m.active) continue;
+        const d = Math.hypot(ptx - m.tileX, pty - m.tileY);
+        if (d <= bestMushroomDist) {
+          bestMushroomDist = d;
+          this.nearbyNightMushroom = m;
+        }
+      }
+    }
 
     const buildGatherPrompt = (node: ResourceNode) => {
       let actionWord = 'ရိတ်သိမ်းမည်';
@@ -6864,6 +7214,10 @@ export class WorldScene extends Phaser.Scene {
         targetId: `node_${node.id}${targetSuffix}`,
       });
     };
+
+    const nearbyNodeDist = nearbyNode
+      ? Math.hypot(nearbyNode.tileX - ptx, nearbyNode.tileY - pty)
+      : Number.POSITIVE_INFINITY;
 
     // Emit compact HUD prompt only when targetId changes
     if (this.localSeatedBenchId) {
@@ -6968,6 +7322,31 @@ export class WorldScene extends Phaser.Scene {
         actionKey: 'E',
         targetId: `bench_${bench.id}_${occ}`,
       });
+    } else if (this.nearbyNightMushroom) {
+      this.emitInteractionPrompt({
+        type: 'mushroom',
+        title: '🌙 ညမှိုထူး ခူးဆွတ်မည်',
+        subtitle: 'ညအချိန်သာ ပေါက်သော မှိုထူး (35🪙)',
+        actionKey: 'E',
+        targetId: `mushroom_${this.nearbyNightMushroom.id}`,
+      });
+    } else if (this.nearbyServerWildlife && (!nearbyNode || bestWildlifeDist <= nearbyNodeDist + 0.35)) {
+      const w = this.nearbyServerWildlife;
+      const hasSpear = this.inventorySystem.hasItem('hunting_spear', 1);
+      const wLabel =
+        w.kind === 'crocodile' ? '🐊 မိချောင်း' : w.kind === 'leopard' ? '🐆 ကျားသစ်' : '🐗 တောဝက်';
+      this.emitInteractionPrompt({
+        type: 'wildlife',
+        title: `${wLabel} (${w.hp}/${w.maxHp} HP)`,
+        subtitle:
+          w.kind === 'crocodile' && !hasSpear
+            ? '⚠️ မိချောင်းထိုးလှံ (Spear) လိုအပ်သည်'
+            : hasSpear
+            ? 'မိချောင်းထိုးလှံဖြင့် တိုက်ခိုက်မည်'
+            : 'အမဲလိုက် တိုက်ခိုက်မည်',
+        actionKey: 'E',
+        targetId: `wild_${w.id}_${w.hp}_${hasSpear ? 'spear' : 'base'}`,
+      });
     } else if (nearbyNode) {
       buildGatherPrompt(nearbyNode);
     } else if (this.nearbyDoubleBench) {
@@ -7027,6 +7406,332 @@ export class WorldScene extends Phaser.Scene {
       });
     } else {
       this.emitInteractionPrompt(null);
+    }
+  }
+
+  private getWildlifeTextureKey(w: WildlifeStateSnapshot): string {
+    if (w.kind === 'crocodile') {
+      if (w.inWater) {
+        return w.facing === 'left' ? 'wildlife_croc_swim_l' : 'wildlife_croc_swim_r';
+      }
+      return w.facing === 'left' ? 'wildlife_croc_land_l' : 'wildlife_croc_land_r';
+    }
+    if (w.kind === 'leopard') {
+      return w.facing === 'left' ? 'wildlife_leopard_l' : 'wildlife_leopard_r';
+    }
+    return w.facing === 'left' ? 'wildlife_boar_l' : 'wildlife_boar_r';
+  }
+
+  private syncServerWildlifeStates(list: WildlifeStateSnapshot[], mergeOnly = false): void {
+    if (!this.add) return;
+    const seenIds = new Set<string>();
+
+    for (const raw of list) {
+      if (!raw || !raw.id) continue;
+      seenIds.add(raw.id);
+      const existing = this.serverWildlifeVisuals.get(raw.id);
+      if (existing) {
+        existing.state = { ...raw };
+        if (!raw.alive) {
+          existing.sprite.setVisible(false);
+          existing.shadow.setVisible(false);
+          existing.hpBg.setVisible(false);
+          existing.hpFill.setVisible(false);
+          existing.cueText?.setVisible(false);
+        }
+        continue;
+      }
+
+      const wp = MapSystem.tileToWorld(raw.tileX, raw.tileY);
+      const texKey = this.getWildlifeTextureKey(raw);
+      const shadow = this.add
+        .image(wp.x, wp.y + 8, 'shadow_soft')
+        .setOrigin(0.5)
+        .setDepth((raw.tileX + raw.tileY) * 100 + 20)
+        .setScale(raw.kind === 'crocodile' ? 1.15 : 0.92, 0.56)
+        .setAlpha(raw.inWater ? 0.18 : 0.42);
+      const sprite = this.add
+        .sprite(wp.x, wp.y + 8, texKey)
+        .setOrigin(0.5, 0.85)
+        .setDepth((raw.tileX + raw.tileY) * 100 + 50);
+      const hpBg = this.add.graphics().setDepth(25040).setVisible(false);
+      const hpFill = this.add.graphics().setDepth(25041).setVisible(false);
+
+      this.serverWildlifeVisuals.set(raw.id, {
+        state: { ...raw },
+        renderX: raw.tileX,
+        renderY: raw.tileY,
+        sprite,
+        shadow,
+        hpBg,
+        hpFill,
+      });
+    }
+
+    if (!mergeOnly) {
+      for (const [id, entry] of this.serverWildlifeVisuals.entries()) {
+        if (!seenIds.has(id)) {
+          entry.sprite.destroy();
+          entry.shadow.destroy();
+          entry.hpBg.destroy();
+          entry.hpFill.destroy();
+          entry.cueText?.destroy();
+          this.serverWildlifeVisuals.delete(id);
+        }
+      }
+    }
+  }
+
+  private updateServerWildlifeVisuals(time: number, dt: number): void {
+    const lerpAlpha = 1 - Math.exp(-10 * dt);
+    const camView = this.cameras?.main?.worldView;
+    const minX = camView ? camView.x - 160 : -99999;
+    const maxX = camView ? camView.right + 160 : 99999;
+    const minY = camView ? camView.y - 160 : -99999;
+    const maxY = camView ? camView.bottom + 160 : 99999;
+
+    for (const entry of this.serverWildlifeVisuals.values()) {
+      const w = entry.state;
+      if (!w.alive) {
+        if (entry.sprite.visible) entry.sprite.setVisible(false);
+        if (entry.shadow.visible) entry.shadow.setVisible(false);
+        if (entry.hpBg.visible) entry.hpBg.setVisible(false);
+        if (entry.hpFill.visible) entry.hpFill.setVisible(false);
+        if (entry.cueText?.visible) entry.cueText.setVisible(false);
+        continue;
+      }
+
+      const gap = Math.hypot(w.tileX - entry.renderX, w.tileY - entry.renderY);
+      if (gap > 5) {
+        entry.renderX = w.tileX;
+        entry.renderY = w.tileY;
+      } else {
+        entry.renderX += (w.tileX - entry.renderX) * lerpAlpha;
+        entry.renderY += (w.tileY - entry.renderY) * lerpAlpha;
+      }
+
+      const wp = MapSystem.tileToWorld(entry.renderX, entry.renderY);
+      const inView = wp.x >= minX && wp.x <= maxX && wp.y >= minY && wp.y <= maxY;
+      if (!inView) {
+        if (entry.sprite.visible) entry.sprite.setVisible(false);
+        if (entry.shadow.visible) entry.shadow.setVisible(false);
+        if (entry.hpBg.visible) entry.hpBg.setVisible(false);
+        if (entry.hpFill.visible) entry.hpFill.setVisible(false);
+        if (entry.cueText?.visible) entry.cueText.setVisible(false);
+        continue;
+      }
+
+      const texKey = this.getWildlifeTextureKey(w);
+      if (entry.sprite.texture.key !== texKey) {
+        entry.sprite.setTexture(texKey);
+      }
+
+      const bob =
+        w.kind === 'crocodile' && w.inWater
+          ? Math.sin(time * 0.004 + w.homeTileX) * 1.4
+          : Math.sin(time * 0.006 + w.homeTileY) * 0.7;
+
+      const depthSum = entry.renderX + entry.renderY;
+      entry.sprite.setVisible(true);
+      entry.sprite.setPosition(wp.x, wp.y + 8 + bob);
+      entry.sprite.setDepth(depthSum * 100 + 50);
+
+      entry.shadow.setVisible(true);
+      entry.shadow.setPosition(wp.x, wp.y + 8.5);
+      entry.shadow.setDepth(depthSum * 100 + 20);
+      entry.shadow.setAlpha(w.inWater ? 0.16 : 0.40);
+
+      const showHp = w.hp < w.maxHp || this.nearbyServerWildlife?.id === w.id;
+      if (showHp) {
+        const barW = 36;
+        const barH = 4.5;
+        const bx = wp.x - barW / 2;
+        const by = wp.y - (w.kind === 'crocodile' ? 24 : 30);
+        const ratio = Math.max(0, Math.min(1, w.hp / Math.max(1, w.maxHp)));
+
+        entry.hpBg.clear().setVisible(true);
+        entry.hpBg.fillStyle(0x0f172a, 0.88);
+        entry.hpBg.fillRect(bx - 1, by - 1, barW + 2, barH + 2);
+
+        entry.hpFill.clear().setVisible(true);
+        entry.hpFill.fillStyle(w.kind === 'crocodile' ? 0x22c55e : 0xf59e0b, 1);
+        entry.hpFill.fillRect(bx, by, barW * ratio, barH);
+      } else {
+        if (entry.hpBg.visible) entry.hpBg.setVisible(false);
+        if (entry.hpFill.visible) entry.hpFill.setVisible(false);
+      }
+
+      if (w.mode === 'aggro') {
+        if (!entry.cueText) {
+          entry.cueText = createCrispWorldText(this, wp.x, wp.y - 38, '!', 'floating', {
+            color: '#f87171',
+          })
+            .setOrigin(0.5, 1)
+            .setDepth(25045);
+        }
+        entry.cueText.setVisible(true);
+        entry.cueText.setPosition(Math.round(wp.x), Math.round(wp.y - 34 + Math.sin(time * 0.01) * 2));
+      } else if (entry.cueText?.visible) {
+        entry.cueText.setVisible(false);
+      }
+    }
+  }
+
+  private syncNightMushroomStates(list: NightMushroomNodeSnapshot[], mergeOnly = false): void {
+    if (!this.add) return;
+    const seenIds = new Set<string>();
+
+    for (const raw of list) {
+      if (!raw || !raw.id) continue;
+      seenIds.add(raw.id);
+      const existing = this.nightMushroomVisuals.get(raw.id);
+      if (existing) {
+        existing.node = { ...raw };
+        continue;
+      }
+
+      const wp = MapSystem.tileToWorld(raw.tileX, raw.tileY);
+      const baseDepth = (raw.tileX + raw.tileY) * 100;
+      const shadow = this.add
+        .image(wp.x, wp.y + 8, 'shadow_soft')
+        .setOrigin(0.5)
+        .setDepth(baseDepth + 19)
+        .setScale(0.65, 0.42)
+        .setAlpha(0.36)
+        .setVisible(false);
+      const glow = this.add
+        .image(wp.x, wp.y + 2, 'fx_glow_warm')
+        .setOrigin(0.5)
+        .setDepth(baseDepth + 24)
+        .setScale(0.7)
+        .setTint(0xc084fc)
+        .setAlpha(0.35)
+        .setVisible(false);
+      const sprite = this.add
+        .sprite(wp.x, wp.y + 8, 'obj_night_mushroom')
+        .setOrigin(0.5, 0.85)
+        .setDepth(baseDepth + 38)
+        .setVisible(false);
+
+      this.nightMushroomVisuals.set(raw.id, {
+        node: { ...raw },
+        sprite,
+        shadow,
+        glow,
+      });
+    }
+
+    if (!mergeOnly) {
+      for (const [id, entry] of this.nightMushroomVisuals.entries()) {
+        if (!seenIds.has(id)) {
+          entry.sprite.destroy();
+          entry.shadow.destroy();
+          entry.glow.destroy();
+          this.nightMushroomVisuals.delete(id);
+        }
+      }
+    }
+  }
+
+  private updateNightMushroomVisuals(time: number): void {
+    const isNight = Boolean(this.currentAtmosphereSnapshot?.isNight);
+    for (const entry of this.nightMushroomVisuals.values()) {
+      const visible = isNight && entry.node.active;
+      if (!visible) {
+        if (entry.sprite.visible) entry.sprite.setVisible(false);
+        if (entry.shadow.visible) entry.shadow.setVisible(false);
+        if (entry.glow.visible) entry.glow.setVisible(false);
+        continue;
+      }
+      entry.sprite.setVisible(true);
+      entry.shadow.setVisible(true);
+      entry.glow.setVisible(true);
+      const pulse = 0.28 + 0.14 * Math.sin(time * 0.004 + entry.node.tileX);
+      entry.glow.setAlpha(pulse);
+    }
+  }
+
+  private triggerWildlifeAttack(target: WildlifeStateSnapshot): void {
+    const now = Date.now();
+    if (now - this.lastWildlifeAttackSentAt < 420) return;
+    this.lastWildlifeAttackSentAt = now;
+
+    const dx = target.tileX - this.playerTileX;
+    const dy = target.tileY - this.playerTileY;
+    if (Math.abs(dx) >= Math.abs(dy)) {
+      if (Math.abs(dx) > 0.02) this.playerDirection = dx >= 0 ? 'right' : 'left';
+    } else {
+      if (Math.abs(dy) > 0.02) this.playerDirection = dy >= 0 ? 'down' : 'up';
+    }
+
+    const hasSpear = this.inventorySystem.hasItem('hunting_spear', 1);
+    const weaponItemId = hasSpear ? 'hunting_spear' : this.playerProfile.currentTool || 'axe_basic';
+    this.localCombatTool = hasSpear ? 'spear' : 'hunt';
+    this.localCombatSwingStartedAt = this.time.now;
+    this.localCombatSwingUntil = this.time.now + 360;
+
+    if (hasSpear) {
+      SoundSynth.playSpearThrust();
+    } else {
+      SoundSynth.playRustle();
+    }
+
+    this.networkSystem.broadcastActionState(
+      this.playerTileX,
+      this.playerTileY,
+      this.playerDirection,
+      'gathering',
+      this.localCombatTool
+    );
+
+    if (this.networkSystem.status === 'connected') {
+      this.networkSystem.attackWildlife(target.id, weaponItemId);
+    } else {
+      SoundSynth.playRustle();
+      this.spawnFloatingText(
+        target.tileX,
+        target.tileY,
+        'အွန်လိုင်းဆာဗာ ချိတ်ဆက်ထားမှ အမဲလိုက်နိုင်ပါသည်',
+        '#fbbf24'
+      );
+    }
+  }
+
+  private triggerMushroomGather(node: NightMushroomNodeSnapshot): void {
+    const now = Date.now();
+    if (now - this.lastMushroomGatherSentAt < 450) return;
+    this.lastMushroomGatherSentAt = now;
+
+    if (!this.currentAtmosphereSnapshot?.isNight) {
+      SoundSynth.playRustle();
+      this.spawnFloatingText(node.tileX, node.tileY, '🌙 ညမှိုထူးကို ညအချိန်တွင်သာ ခူးဆွတ်နိုင်ပါသည်', '#fbbf24');
+      return;
+    }
+
+    if (!this.inventorySystem.canFitItem(node.itemId, 1)) {
+      SoundSynth.playRustle();
+      this.spawnFloatingText(node.tileX, node.tileY, '🎒 အိတ်ထဲတွင် နေရာလွတ်မရှိပါ', '#f87171');
+      return;
+    }
+
+    const dx = node.tileX - this.playerTileX;
+    const dy = node.tileY - this.playerTileY;
+    if (Math.abs(dx) >= Math.abs(dy)) {
+      if (Math.abs(dx) > 0.02) this.playerDirection = dx >= 0 ? 'right' : 'left';
+    } else {
+      if (Math.abs(dy) > 0.02) this.playerDirection = dy >= 0 ? 'down' : 'up';
+    }
+
+    SoundSynth.playRustle();
+    if (this.networkSystem.status === 'connected') {
+      this.networkSystem.gatherMushroom(node.id);
+    } else {
+      node.active = false;
+      this.inventorySystem.addItem(node.itemId, 1);
+      SoundSynth.playSuccess();
+      this.spawnFloatingText(node.tileX, node.tileY, `🍄 +1 ${ITEMS[node.itemId]?.name || 'ညမှိုထူး'}`, '#c084fc');
+      this.onResourceGathered?.();
+      this.onStateChanged?.();
     }
   }
 

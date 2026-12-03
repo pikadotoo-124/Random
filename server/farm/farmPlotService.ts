@@ -11,6 +11,7 @@ import {
   MERCHANT_CATALOG,
   isStarterTool,
 } from '../../src/game/constants';
+import { isHarvestCropItemId, isSeedItemId } from '../../src/game/farming/cropCatalog';
 import {
   BuildingType,
   FarmPlotOwnerRecord,
@@ -148,6 +149,18 @@ export interface BuildInventoryCommitResult {
   reason?: string;
 }
 
+export interface CropMutationServerResult {
+  ok: boolean;
+  txId?: string;
+  action: 'plant' | 'harvest';
+  itemId: ItemId | string;
+  quantity: number;
+  inventorySlots: InventorySlot[];
+  code?: string;
+  reason?: string;
+  deduplicated?: boolean;
+}
+
 const MERCHANT_PRICE_MAP = new Map<string, number>(
   MERCHANT_CATALOG.map((entry) => [entry.id, entry.price])
 );
@@ -200,6 +213,7 @@ export class FarmPlotServerLedger {
   private processedCraftTx = new Map<string, CraftServerResult>();
   private processedStorageTx = new Map<string, StorageTransferServerResult>();
   private processedDiscardTx = new Map<string, DiscardServerResult>();
+  private processedCropTx = new Map<string, CropMutationServerResult>();
   private processedPlotTx = new Map<string, FarmPlotPurchaseAttemptResult>();
   private processedSaveIds = new Map<string, PlayerSaveCommitResult>();
 
@@ -1258,6 +1272,93 @@ export class FarmPlotServerLedger {
   }
 
   /**
+   * Authoritatively grants verified wildlife drops or night-mushroom harvest items into Server Inventory
+   * with atomic capacity validation and strict rollback on persistence failure.
+   */
+  public async grantVerifiedItemAtomic(params: {
+    uid: string;
+    itemId: ItemId;
+    quantity: number;
+    persist?: (economy: EconomyPersistPayload) => Promise<void>;
+  }): Promise<{
+    ok: boolean;
+    itemId: ItemId;
+    quantity: number;
+    inventorySlots: InventorySlot[];
+    code?: string;
+    reason?: string;
+  }> {
+    const { uid, itemId, quantity, persist } = params;
+    const cleanQty = Math.max(1, Math.min(99, Math.floor(Number.isFinite(quantity) ? quantity : 1)));
+
+    if (!this.verifiedInventoryUids.has(uid) || !this.playerInventories.has(uid)) {
+      return {
+        ok: false,
+        itemId,
+        quantity: 0,
+        code: 'LEDGER_UNVERIFIED',
+        reason: 'Inventory စာရင်း အတည်ပြုနေဆဲ ဖြစ်ပါသည်',
+        inventorySlots: this.getPlayerInventory(uid),
+      };
+    }
+
+    if (this.inFlightEconomyPlayers.has(uid)) {
+      return {
+        ok: false,
+        itemId,
+        quantity: 0,
+        code: 'TRADE_IN_PROGRESS',
+        reason: 'စာရင်းလုပ်ဆောင်နေဆဲ ဖြစ်ပါသည်',
+        inventorySlots: this.getPlayerInventory(uid),
+      };
+    }
+
+    this.inFlightEconomyPlayers.add(uid);
+    const inv = this.playerInventories.get(uid)!;
+    const prevInv = cloneSlots(inv);
+
+    try {
+      if (!canFitInSlots(inv, itemId, cleanQty, MAX_INVENTORY_SLOTS)) {
+        return {
+          ok: false,
+          itemId,
+          quantity: 0,
+          code: 'INVENTORY_FULL',
+          reason: '🎒 အိတ်ထဲတွင် နေရာလွတ်မရှိပါ',
+          inventorySlots: cloneSlots(inv),
+        };
+      }
+
+      addItemToSlots(inv, itemId, cleanQty, MAX_INVENTORY_SLOTS);
+
+      if (persist) {
+        try {
+          await persist(this.getEconomyPersistPayload());
+        } catch {
+          this.playerInventories.set(uid, prevInv);
+          return {
+            ok: false,
+            itemId,
+            quantity: 0,
+            code: 'PERSIST_FAILED',
+            reason: 'ပစ္စည်းသိမ်းဆည်းရာတွင် အမှားဖြစ်ပေါ်ခဲ့ပါသည်',
+            inventorySlots: cloneSlots(prevInv),
+          };
+        }
+      }
+
+      return {
+        ok: true,
+        itemId,
+        quantity: cleanQty,
+        inventorySlots: cloneSlots(inv),
+      };
+    } finally {
+      this.inFlightEconomyPlayers.delete(uid);
+    }
+  }
+
+  /**
    * Authoritatively executes a Crafting recipe against Server Inventory.
    */
   public async craftRecipeAtomic(params: {
@@ -1980,6 +2081,286 @@ export class FarmPlotServerLedger {
         inventorySlots: cloneSlots(inv),
       };
       if (rawTxId) this.rememberBoundedTx(this.processedDiscardTx, `${uid}:${rawTxId}`, res);
+      return res;
+    } finally {
+      this.inFlightEconomyPlayers.delete(uid);
+    }
+  }
+
+  /**
+   * Atomically consumes 1 seed from Server Inventory and commits world crop tile creation
+   * with full rollback on persistence failure and txId deduplication.
+   */
+  public async consumeSeedAndPlantAtomic(params: {
+    uid: string;
+    txId?: unknown;
+    seedItemId: string;
+    commitWorld: () => void;
+    rollbackWorld: () => void;
+    persist?: (economy: EconomyPersistPayload) => Promise<void>;
+  }): Promise<CropMutationServerResult> {
+    const uid = typeof params.uid === 'string' ? params.uid.trim() : '';
+    const rawTxId =
+      typeof params.txId === 'string' && params.txId.trim().length > 0
+        ? params.txId.trim().slice(0, 80)
+        : undefined;
+    const seedItemId = typeof params.seedItemId === 'string' ? params.seedItemId.trim() : '';
+
+    if (!uid) {
+      return {
+        ok: false,
+        txId: rawTxId,
+        action: 'plant',
+        itemId: seedItemId,
+        quantity: 0,
+        inventorySlots: createStarterToolsOnlySlots(),
+        code: 'INVALID_PLAYER',
+        reason: 'Invalid player',
+      };
+    }
+
+    if (rawTxId) {
+      const cached = this.processedCropTx.get(`${uid}:plant:${rawTxId}`);
+      if (cached) {
+        return {
+          ...cached,
+          inventorySlots: this.getPlayerInventory(uid),
+          deduplicated: true,
+        };
+      }
+    }
+
+    if (!isSeedItemId(seedItemId)) {
+      return {
+        ok: false,
+        txId: rawTxId,
+        action: 'plant',
+        itemId: seedItemId,
+        quantity: 0,
+        inventorySlots: this.getPlayerInventory(uid),
+        code: 'INVALID_SEED',
+        reason: 'မှန်ကန်သော မျိုးစေ့မဟုတ်ပါ',
+      };
+    }
+
+    if (!this.verifiedInventoryUids.has(uid) || !this.playerInventories.has(uid)) {
+      return {
+        ok: false,
+        txId: rawTxId,
+        action: 'plant',
+        itemId: seedItemId,
+        quantity: 0,
+        inventorySlots: this.getPlayerInventory(uid),
+        code: 'LEDGER_UNVERIFIED',
+        reason: 'Inventory စာရင်း အတည်ပြုနေဆဲ ဖြစ်ပါသည်',
+      };
+    }
+
+    if (this.inFlightEconomyPlayers.has(uid)) {
+      return {
+        ok: false,
+        txId: rawTxId,
+        action: 'plant',
+        itemId: seedItemId,
+        quantity: 0,
+        inventorySlots: this.getPlayerInventory(uid),
+        code: 'TRADE_IN_PROGRESS',
+        reason: 'လုပ်ဆောင်နေဆဲ ဖြစ်ပါသည် (ခဏစောင့်ပါ)',
+      };
+    }
+
+    this.inFlightEconomyPlayers.add(uid);
+    const inv = this.playerInventories.get(uid)!;
+    const prevInv = cloneSlots(inv);
+
+    try {
+      if (!hasItemInSlots(inv, seedItemId, 1)) {
+        return {
+          ok: false,
+          txId: rawTxId,
+          action: 'plant',
+          itemId: seedItemId,
+          quantity: 0,
+          inventorySlots: cloneSlots(prevInv),
+          code: 'INSUFFICIENT_SEEDS',
+          reason: 'အိတ်ထဲတွင် ဤမျိုးစေ့ မရှိတော့ပါ — ဆိုင်တွင် ဝယ်ယူပါ',
+        };
+      }
+
+      removeItemFromSlots(inv, seedItemId, 1);
+      params.commitWorld();
+
+      if (params.persist) {
+        try {
+          await params.persist(this.getEconomyPersistPayload());
+        } catch {
+          this.playerInventories.set(uid, prevInv);
+          params.rollbackWorld();
+          return {
+            ok: false,
+            txId: rawTxId,
+            action: 'plant',
+            itemId: seedItemId,
+            quantity: 0,
+            inventorySlots: cloneSlots(prevInv),
+            code: 'PERSIST_FAILED',
+            reason: 'စိုက်ပျိုးမှု သိမ်းဆည်းရာတွင် အမှားဖြစ်ပေါ်ခဲ့ပါသည်',
+          };
+        }
+      }
+
+      const res: CropMutationServerResult = {
+        ok: true,
+        txId: rawTxId,
+        action: 'plant',
+        itemId: seedItemId,
+        quantity: 1,
+        inventorySlots: cloneSlots(inv),
+      };
+      if (rawTxId) {
+        this.rememberBoundedTx(this.processedCropTx, `${uid}:plant:${rawTxId}`, res);
+      }
+      return res;
+    } finally {
+      this.inFlightEconomyPlayers.delete(uid);
+    }
+  }
+
+  /**
+   * Atomically grants harvested crop yield into Server Inventory and removes the ripe crop tile
+   * with full capacity validation, txId deduplication, and rollback on persistence failure.
+   */
+  public async harvestCropAndGrantAtomic(params: {
+    uid: string;
+    txId?: unknown;
+    cropItemId: string;
+    quantity: number;
+    commitWorld: () => void;
+    rollbackWorld: () => void;
+    persist?: (economy: EconomyPersistPayload) => Promise<void>;
+  }): Promise<CropMutationServerResult> {
+    const uid = typeof params.uid === 'string' ? params.uid.trim() : '';
+    const rawTxId =
+      typeof params.txId === 'string' && params.txId.trim().length > 0
+        ? params.txId.trim().slice(0, 80)
+        : undefined;
+    const cropItemId = typeof params.cropItemId === 'string' ? params.cropItemId.trim() : '';
+    const qty = Math.max(1, Math.floor(params.quantity || 1));
+
+    if (!uid) {
+      return {
+        ok: false,
+        txId: rawTxId,
+        action: 'harvest',
+        itemId: cropItemId,
+        quantity: 0,
+        inventorySlots: createStarterToolsOnlySlots(),
+        code: 'INVALID_PLAYER',
+        reason: 'Invalid player',
+      };
+    }
+
+    if (rawTxId) {
+      const cached = this.processedCropTx.get(`${uid}:harvest:${rawTxId}`);
+      if (cached) {
+        return {
+          ...cached,
+          inventorySlots: this.getPlayerInventory(uid),
+          deduplicated: true,
+        };
+      }
+    }
+
+    if (!isHarvestCropItemId(cropItemId)) {
+      return {
+        ok: false,
+        txId: rawTxId,
+        action: 'harvest',
+        itemId: cropItemId,
+        quantity: 0,
+        inventorySlots: this.getPlayerInventory(uid),
+        code: 'INVALID_CROP',
+        reason: 'မှန်ကန်သော သီးနှံမဟုတ်ပါ',
+      };
+    }
+
+    if (!this.verifiedInventoryUids.has(uid) || !this.playerInventories.has(uid)) {
+      return {
+        ok: false,
+        txId: rawTxId,
+        action: 'harvest',
+        itemId: cropItemId,
+        quantity: 0,
+        inventorySlots: this.getPlayerInventory(uid),
+        code: 'LEDGER_UNVERIFIED',
+        reason: 'Inventory စာရင်း အတည်ပြုနေဆဲ ဖြစ်ပါသည်',
+      };
+    }
+
+    if (this.inFlightEconomyPlayers.has(uid)) {
+      return {
+        ok: false,
+        txId: rawTxId,
+        action: 'harvest',
+        itemId: cropItemId,
+        quantity: 0,
+        inventorySlots: this.getPlayerInventory(uid),
+        code: 'TRADE_IN_PROGRESS',
+        reason: 'လုပ်ဆောင်နေဆဲ ဖြစ်ပါသည် (ခဏစောင့်ပါ)',
+      };
+    }
+
+    this.inFlightEconomyPlayers.add(uid);
+    const inv = this.playerInventories.get(uid)!;
+    const prevInv = cloneSlots(inv);
+
+    try {
+      if (!canFitInSlots(inv, cropItemId, qty, MAX_INVENTORY_SLOTS)) {
+        return {
+          ok: false,
+          txId: rawTxId,
+          action: 'harvest',
+          itemId: cropItemId,
+          quantity: 0,
+          inventorySlots: cloneSlots(prevInv),
+          code: 'INVENTORY_FULL',
+          reason: '🎒 အိတ်ထဲတွင် နေရာလွတ်မရှိပါ — ပစ္စည်းအချို့ ရောင်းချ/သိမ်းဆည်းပြီးမှ ရိတ်သိမ်းပါ',
+        };
+      }
+
+      addItemToSlots(inv, cropItemId, qty, MAX_INVENTORY_SLOTS);
+      params.commitWorld();
+
+      if (params.persist) {
+        try {
+          await params.persist(this.getEconomyPersistPayload());
+        } catch {
+          this.playerInventories.set(uid, prevInv);
+          params.rollbackWorld();
+          return {
+            ok: false,
+            txId: rawTxId,
+            action: 'harvest',
+            itemId: cropItemId,
+            quantity: 0,
+            inventorySlots: cloneSlots(prevInv),
+            code: 'PERSIST_FAILED',
+            reason: 'ရိတ်သိမ်းမှု သိမ်းဆည်းရာတွင် အမှားဖြစ်ပေါ်ခဲ့ပါသည်',
+          };
+        }
+      }
+
+      const res: CropMutationServerResult = {
+        ok: true,
+        txId: rawTxId,
+        action: 'harvest',
+        itemId: cropItemId,
+        quantity: qty,
+        inventorySlots: cloneSlots(inv),
+      };
+      if (rawTxId) {
+        this.rememberBoundedTx(this.processedCropTx, `${uid}:harvest:${rawTxId}`, res);
+      }
       return res;
     } finally {
       this.inFlightEconomyPlayers.delete(uid);

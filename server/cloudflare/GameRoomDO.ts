@@ -12,7 +12,7 @@ import {
   ChatMessage,
 } from '../../src/game/multiplayer/types';
 import { MAP_CONFIG } from '../../src/game/constants';
-import { PlacedBuilding } from '../../src/game/types';
+import { FarmCropTilesMap, FarmPlotWaterStateMap, PlacedBuilding } from '../../src/game/types';
 import { ClothingSystem } from '../../src/game/systems/ClothingSystem';
 import { LAKESIDE_DOUBLE_BENCHES, getLakesideBenchById } from '../../src/game/data/LakesideBenches';
 import { isFenceBuildingType, normalizeFenceRotation } from '../../src/game/systems/FenceTopology';
@@ -49,6 +49,22 @@ import {
   resolveIsolatedServerFirebaseTarget,
 } from '../save/stagingIsolation';
 import { FishingSessionTracker } from '../fishing/fishingService';
+import { WildlifeAuthority } from '../wildlife/wildlifeAuthority';
+import {
+  applyRainyDayWatering,
+  getServerWorldClockSnapshot,
+  normalizeFarmPlotWaterState,
+  waterFarmPlotManual,
+} from '../world/worldClockAndWeather';
+import {
+  createPlantedCropRecord,
+  normalizeFarmCropTiles,
+  reconcileAllCropsWithClock,
+  validateHarvestCropTarget,
+  validatePlantCropTarget,
+  waterAllCropsInPlot,
+  waterSingleCropTile,
+} from '../farm/cropGrowthService';
 import { ResourceSystem } from '../../src/game/systems/ResourceSystem';
 import { createStarterInventorySlots, normalizeStorageSlots } from '../economy/inventoryAuthority';
 import {
@@ -145,6 +161,12 @@ export class GameRoomDO {
   private officialResetExecutedAt: string | null = null;
   private farmLedger = new FarmPlotServerLedger();
   private saveFoundation = new PlayerSaveFoundationService();
+  private farmPlotWaterState: FarmPlotWaterStateMap = {};
+  private farmCropTiles: FarmCropTilesMap = {};
+  private wildlifeAuthority = new WildlifeAuthority(this.serverMap, this.serverResources.nodes);
+  private lastClockBroadcastAt = 0;
+  private lastClockPhaseKey = '';
+  private lastWildlifeSyncAt = 0;
 
   // Admin & Moderation State
   private bannedUsers = new Map<string, BannedUserRecord>();
@@ -176,12 +198,16 @@ export class GameRoomDO {
         savedInventories,
         savedOwnedClothing,
         savedSaveRevisions,
+        savedFarmWaterState,
+        savedFarmCropTiles,
       ] = await Promise.all([
         this.state.storage.get<any>('farmPlotOwners'),
         this.state.storage.get<Record<string, number>>('playerGoldBalances'),
         this.state.storage.get<Record<string, any>>('playerInventories'),
         this.state.storage.get<Record<string, string[]>>('playerOwnedClothing'),
         this.state.storage.get<Record<string, number>>('playerSaveRevisions'),
+        this.state.storage.get<any>('farmPlotWaterState'),
+        this.state.storage.get<any>('farmCropTiles'),
       ]);
       this.farmLedger.hydrateFromStorage(
         savedPlotOwners,
@@ -190,6 +216,27 @@ export class GameRoomDO {
         savedOwnedClothing
       );
       this.farmLedger.hydrateSaveRevisions(savedSaveRevisions);
+      this.farmPlotWaterState = normalizeFarmPlotWaterState(savedFarmWaterState);
+      this.farmCropTiles = normalizeFarmCropTiles(savedFarmCropTiles);
+      const bootClock = getServerWorldClockSnapshot();
+      const bootWater = applyRainyDayWatering({
+        owners: this.farmLedger.serializeOwners(),
+        waterState: this.farmPlotWaterState,
+        clock: bootClock,
+      });
+      if (bootWater.changed) {
+        this.farmPlotWaterState = bootWater.nextState;
+        await this.state.storage.put('farmPlotWaterState', this.farmPlotWaterState);
+      }
+      const bootCrops = reconcileAllCropsWithClock({
+        crops: this.farmCropTiles,
+        clock: bootClock,
+      });
+      if (bootCrops.changed) {
+        this.farmCropTiles = bootCrops.nextCrops;
+        await this.state.storage.put('farmCropTiles', this.farmCropTiles);
+      }
+      this.wildlifeAuthority.tick(Date.now(), bootClock, [], this.placedBuildings);
 
       const savedBans = (await this.state.storage.get<BannedUserRecord[]>('bannedUsers')) || [];
       if (Array.isArray(savedBans)) {
@@ -213,10 +260,11 @@ export class GameRoomDO {
       this.activeAnnouncement = savedAnnouncement ?? null;
     });
 
-    // Background interval for resource respawns
+    // Background interval for resource respawns, world clock, rain watering, wildlife AI & night mushrooms
     setInterval(() => {
       this.checkResourceRespawns();
-    }, 2000);
+      this.tickWorldSystems();
+    }, 1200);
   }
 
   private jsonResponse(body: any, status = 200, extraHeaders?: Record<string, string>): Response {
@@ -1876,6 +1924,18 @@ export class GameRoomDO {
         }
 
         // 1. Send full authoritative room sync to this joined player (including authoritative Gold balance)
+        const joinNow = Date.now();
+        const joinClock = getServerWorldClockSnapshot(joinNow);
+        this.wildlifeAuthority.tick(
+          joinNow,
+          joinClock,
+          Array.from(this.players.values()).map((p) => ({
+            uid: p.playerId,
+            x: p.positionX,
+            y: p.positionY,
+          })),
+          this.placedBuildings
+        );
         const syncState: WorldSyncState = {
           roomName: this.roomName,
           maxPlayers: this.maxPlayers,
@@ -1884,6 +1944,11 @@ export class GameRoomDO {
           depletedResources: Object.fromEntries(this.depletedResources),
           placedBuildings: [...this.placedBuildings],
           farmPlotOwners: this.farmLedger.serializeOwners(),
+          farmPlotWaterState: { ...this.farmPlotWaterState },
+          farmCropTiles: reconcileAllCropsWithClock({ crops: this.farmCropTiles, clock: joinClock }).nextCrops,
+          worldClock: joinClock,
+          wildlife: this.wildlifeAuthority.getWildlifeSnapshot(),
+          nightMushrooms: this.wildlifeAuthority.getNightMushroomsSnapshot(),
           goldBalance: this.farmLedger.getPlayerGold(verifiedUid),
           goldLedgerVerified: this.farmLedger.isGoldVerified(verifiedUid),
           inventorySlots: this.farmLedger.getPlayerInventory(verifiedUid),
@@ -2762,6 +2827,592 @@ export class GameRoomDO {
         });
         break;
       }
+
+      case 'c:wildlife_attack': {
+        const playerId = this.sockets.get(ws);
+        if (!playerId) return;
+        const player = this.players.get(playerId);
+        if (!player) return;
+
+        const rate = this.rateLimiter.check(`wildlife_attack:${playerId}`, 35, 15000);
+        if (!rate.allowed) {
+          ws.send(
+            JSON.stringify({
+              type: 's:wildlife_attack_result',
+              payload: {
+                ok: false,
+                wildlifeId: typeof msg.payload?.wildlifeId === 'string' ? msg.payload.wildlifeId : '',
+                damage: 0,
+                hp: 0,
+                maxHp: 0,
+                killed: false,
+                code: 'RATE_LIMITED',
+                reason: 'တိုက်ခိုက်မှု မြန်ဆန်လွန်းနေပါသည် (ခဏစောင့်ပါ)',
+                inventorySlots: this.farmLedger.getPlayerInventory(playerId),
+              },
+            })
+          );
+          return;
+        }
+
+        const attackRes = this.wildlifeAuthority.processAttack({
+          uid: playerId,
+          wildlifeId: typeof msg.payload?.wildlifeId === 'string' ? msg.payload.wildlifeId : '',
+          weaponItemId: typeof msg.payload?.toolUsed === 'string' ? msg.payload.toolUsed : undefined,
+          playerX: player.positionX,
+          playerY: player.positionY,
+          inventorySlots: this.farmLedger.getPlayerInventory(playerId),
+        });
+
+        if (!attackRes.ok) {
+          ws.send(
+            JSON.stringify({
+              type: 's:wildlife_attack_result',
+              payload: {
+                ...attackRes,
+                inventorySlots: this.farmLedger.getPlayerInventory(playerId),
+              },
+            })
+          );
+          return;
+        }
+
+        if (attackRes.killed && attackRes.dropItem) {
+          const grantRes = await this.farmLedger.grantVerifiedItemAtomic({
+            uid: playerId,
+            itemId: attackRes.dropItem,
+            quantity: attackRes.dropQty || 1,
+            persist: async (economy) => {
+              await this.state.storage.put('playerInventories', economy.inventories);
+            },
+          });
+
+          if (!grantRes.ok) {
+            this.wildlifeAuthority.rollbackKill(attackRes.wildlifeId, attackRes.damage);
+            ws.send(
+              JSON.stringify({
+                type: 's:wildlife_attack_result',
+                payload: {
+                  ok: false,
+                  wildlifeId: attackRes.wildlifeId,
+                  kind: attackRes.kind,
+                  damage: 0,
+                  hp: Math.min(attackRes.maxHp, attackRes.damage),
+                  maxHp: attackRes.maxHp,
+                  killed: false,
+                  code: grantRes.code,
+                  reason: grantRes.reason,
+                  inventorySlots: grantRes.inventorySlots,
+                },
+              })
+            );
+            return;
+          }
+
+          ws.send(
+            JSON.stringify({
+              type: 's:wildlife_attack_result',
+              payload: {
+                ...attackRes,
+                inventorySlots: grantRes.inventorySlots,
+              },
+            })
+          );
+        } else {
+          ws.send(
+            JSON.stringify({
+              type: 's:wildlife_attack_result',
+              payload: {
+                ...attackRes,
+                inventorySlots: this.farmLedger.getPlayerInventory(playerId),
+              },
+            })
+          );
+        }
+
+        this.broadcast({
+          type: 's:wildlife_sync',
+          payload: {
+            wildlife: this.wildlifeAuthority.getWildlifeSnapshot(),
+          },
+        });
+        break;
+      }
+
+      case 'c:mushroom_gather': {
+        const playerId = this.sockets.get(ws);
+        if (!playerId) return;
+        const player = this.players.get(playerId);
+        if (!player) return;
+
+        const rate = this.rateLimiter.check(`mushroom:${playerId}`, 25, 30000);
+        if (!rate.allowed) {
+          ws.send(
+            JSON.stringify({
+              type: 's:mushroom_gather_result',
+              payload: {
+                ok: false,
+                nodeId: typeof msg.payload?.nodeId === 'string' ? msg.payload.nodeId : '',
+                code: 'RATE_LIMITED',
+                reason: 'ခဏစောင့်ပြီးမှ ထပ်မံခူးဆွတ်ပါ',
+                inventorySlots: this.farmLedger.getPlayerInventory(playerId),
+              },
+            })
+          );
+          return;
+        }
+
+        const clock = getServerWorldClockSnapshot();
+        const harvestRes = this.wildlifeAuthority.processMushroomHarvest({
+          uid: playerId,
+          nodeId: typeof msg.payload?.nodeId === 'string' ? msg.payload.nodeId : '',
+          clock,
+          playerX: player.positionX,
+          playerY: player.positionY,
+        });
+
+        if (!harvestRes.ok || !harvestRes.itemId) {
+          ws.send(
+            JSON.stringify({
+              type: 's:mushroom_gather_result',
+              payload: {
+                ...harvestRes,
+                inventorySlots: this.farmLedger.getPlayerInventory(playerId),
+              },
+            })
+          );
+          return;
+        }
+
+        const grantRes = await this.farmLedger.grantVerifiedItemAtomic({
+          uid: playerId,
+          itemId: harvestRes.itemId,
+          quantity: harvestRes.quantity || 1,
+          persist: async (economy) => {
+            await this.state.storage.put('playerInventories', economy.inventories);
+          },
+        });
+
+        if (!grantRes.ok) {
+          this.wildlifeAuthority.rollbackMushroomHarvest(harvestRes.nodeId);
+          ws.send(
+            JSON.stringify({
+              type: 's:mushroom_gather_result',
+              payload: {
+                ok: false,
+                nodeId: harvestRes.nodeId,
+                code: grantRes.code,
+                reason: grantRes.reason,
+                inventorySlots: grantRes.inventorySlots,
+              },
+            })
+          );
+          return;
+        }
+
+        ws.send(
+          JSON.stringify({
+            type: 's:mushroom_gather_result',
+            payload: {
+              ...harvestRes,
+              inventorySlots: grantRes.inventorySlots,
+            },
+          })
+        );
+        this.broadcast({
+          type: 's:mushroom_sync',
+          payload: {
+            nightMushrooms: this.wildlifeAuthority.getNightMushroomsSnapshot(),
+          },
+        });
+        break;
+      }
+
+      case 'c:water_farm_plot': {
+        const playerId = this.sockets.get(ws);
+        if (!playerId) return;
+        const rate = this.rateLimiter.check(`water_plot:${playerId}`, 20, 60000);
+        if (!rate.allowed) {
+          ws.send(
+            JSON.stringify({
+              type: 's:farm_water_result',
+              payload: {
+                ok: false,
+                plotId: typeof msg.payload?.plotId === 'string' ? msg.payload.plotId : '',
+                code: 'RATE_LIMITED',
+                reason: 'ခဏစောင့်ပြီးမှ ရေလောင်းပါ',
+                farmPlotWaterState: { ...this.farmPlotWaterState },
+              },
+            })
+          );
+          return;
+        }
+
+        const clock = getServerWorldClockSnapshot();
+        const waterRes = waterFarmPlotManual({
+          uid: playerId,
+          plotId: typeof msg.payload?.plotId === 'string' ? msg.payload.plotId : '',
+          owners: this.farmLedger.serializeOwners(),
+          waterState: this.farmPlotWaterState,
+          clock,
+        });
+
+        if (waterRes.ok && waterRes.changed) {
+          this.farmPlotWaterState = waterRes.nextState;
+          await this.state.storage.put('farmPlotWaterState', this.farmPlotWaterState);
+        }
+
+        let plotCropsChanged = false;
+        if (waterRes.ok) {
+          const cropsRes = waterAllCropsInPlot({
+            uid: playerId,
+            plotId: typeof msg.payload?.plotId === 'string' ? msg.payload.plotId : '',
+            owners: this.farmLedger.serializeOwners(),
+            crops: this.farmCropTiles,
+            clock,
+          });
+          if (cropsRes.changed) {
+            this.farmCropTiles = cropsRes.nextCrops;
+            await this.state.storage.put('farmCropTiles', this.farmCropTiles);
+            plotCropsChanged = true;
+          }
+        }
+
+        ws.send(
+          JSON.stringify({
+            type: 's:farm_water_result',
+            payload: {
+              ok: waterRes.ok,
+              plotId: typeof msg.payload?.plotId === 'string' ? msg.payload.plotId : '',
+              code: waterRes.code,
+              reason: waterRes.reason,
+              record: waterRes.record,
+              farmPlotWaterState: { ...this.farmPlotWaterState },
+            },
+          })
+        );
+
+        if (waterRes.ok && waterRes.changed) {
+          this.broadcast({
+            type: 's:farm_water_sync',
+            payload: {
+              farmPlotWaterState: { ...this.farmPlotWaterState },
+            },
+          });
+        }
+        if (plotCropsChanged) {
+          this.broadcast({
+            type: 's:farm_crops_sync',
+            payload: {
+              farmCropTiles: { ...this.farmCropTiles },
+            },
+          });
+        }
+        break;
+      }
+
+      case 'c:plant_crop': {
+        const playerId = this.sockets.get(ws);
+        if (!playerId) return;
+        const player = this.players.get(playerId);
+        const tx = typeof msg.payload?.tx === 'number' ? Math.trunc(msg.payload.tx) : -1;
+        const ty = typeof msg.payload?.ty === 'number' ? Math.trunc(msg.payload.ty) : -1;
+        const txId = typeof msg.payload?.txId === 'string' ? msg.payload.txId : undefined;
+        const seedItemId = typeof msg.payload?.seedItemId === 'string' ? msg.payload.seedItemId : '';
+
+        const rate = this.rateLimiter.check(`crop_act:${playerId}`, 90, 60000);
+        if (!rate.allowed) {
+          ws.send(
+            JSON.stringify({
+              type: 's:crop_action_result',
+              payload: {
+                ok: false,
+                txId,
+                action: 'plant',
+                tx,
+                ty,
+                code: 'RATE_LIMITED',
+                reason: 'ခဏစောင့်ပြီးမှ ဆက်လက်စိုက်ပျိုးပါ',
+                inventorySlots: this.farmLedger.getPlayerInventory(playerId),
+              },
+            })
+          );
+          return;
+        }
+
+        const now = Date.now();
+        const clock = getServerWorldClockSnapshot(now);
+        const val = validatePlantCropTarget({
+          uid: playerId,
+          tx,
+          ty,
+          seedItemId,
+          owners: this.farmLedger.serializeOwners(),
+          crops: this.farmCropTiles,
+          placedBuildings: this.placedBuildings,
+        });
+        if (!val.ok || !val.plot || !val.spec || !val.key) {
+          ws.send(
+            JSON.stringify({
+              type: 's:crop_action_result',
+              payload: {
+                ok: false,
+                txId,
+                action: 'plant',
+                tx,
+                ty,
+                code: val.code,
+                reason: val.reason,
+                inventorySlots: this.farmLedger.getPlayerInventory(playerId),
+              },
+            })
+          );
+          return;
+        }
+
+        const newRecord = createPlantedCropRecord({
+          uid: playerId,
+          ownerName: player?.playerName || this.knownPlayers.get(playerId)?.name || 'Settler',
+          tx,
+          ty,
+          plot: val.plot,
+          spec: val.spec,
+          clock,
+          nowMs: now,
+        });
+        const prevSnapshot = { ...this.farmCropTiles };
+        const commitRes = await this.farmLedger.consumeSeedAndPlantAtomic({
+          uid: playerId,
+          txId,
+          seedItemId: val.spec.seedItemId,
+          commitWorld: () => {
+            this.farmCropTiles[val.key!] = newRecord;
+          },
+          rollbackWorld: () => {
+            this.farmCropTiles = prevSnapshot;
+          },
+          persist: async (economy) => {
+            await Promise.all([
+              this.state.storage.put('playerInventories', economy.inventories),
+              this.state.storage.put('farmCropTiles', this.farmCropTiles),
+            ]);
+          },
+        });
+
+        ws.send(
+          JSON.stringify({
+            type: 's:crop_action_result',
+            payload: {
+              ok: commitRes.ok,
+              txId,
+              action: 'plant',
+              tx,
+              ty,
+              cropId: val.spec.id,
+              itemId: val.spec.seedItemId,
+              quantity: commitRes.quantity,
+              code: commitRes.code,
+              reason: commitRes.reason,
+              deduplicated: commitRes.deduplicated,
+              crop: commitRes.ok ? this.farmCropTiles[val.key] : null,
+              inventorySlots: commitRes.inventorySlots,
+              farmCropTiles: { ...this.farmCropTiles },
+            },
+          })
+        );
+
+        if (commitRes.ok && !commitRes.deduplicated) {
+          this.broadcast({
+            type: 's:farm_crops_sync',
+            payload: {
+              farmCropTiles: { ...this.farmCropTiles },
+            },
+          });
+        }
+        break;
+      }
+
+      case 'c:water_crop': {
+        const playerId = this.sockets.get(ws);
+        if (!playerId) return;
+        const tx = typeof msg.payload?.tx === 'number' ? Math.trunc(msg.payload.tx) : -1;
+        const ty = typeof msg.payload?.ty === 'number' ? Math.trunc(msg.payload.ty) : -1;
+        const txId = typeof msg.payload?.txId === 'string' ? msg.payload.txId : undefined;
+
+        const rate = this.rateLimiter.check(`crop_act:${playerId}`, 90, 60000);
+        if (!rate.allowed) {
+          ws.send(
+            JSON.stringify({
+              type: 's:crop_action_result',
+              payload: {
+                ok: false,
+                txId,
+                action: 'water',
+                tx,
+                ty,
+                code: 'RATE_LIMITED',
+                reason: 'ခဏစောင့်ပြီးမှ ရေလောင်းပါ',
+              },
+            })
+          );
+          return;
+        }
+
+        const now = Date.now();
+        const clock = getServerWorldClockSnapshot(now);
+        const waterRes = waterSingleCropTile({
+          uid: playerId,
+          tx,
+          ty,
+          owners: this.farmLedger.serializeOwners(),
+          crops: this.farmCropTiles,
+          clock,
+          nowMs: now,
+        });
+
+        if (waterRes.ok && waterRes.changed) {
+          this.farmCropTiles = waterRes.nextCrops;
+          await this.state.storage.put('farmCropTiles', this.farmCropTiles);
+        }
+
+        ws.send(
+          JSON.stringify({
+            type: 's:crop_action_result',
+            payload: {
+              ok: waterRes.ok,
+              txId,
+              action: 'water',
+              tx,
+              ty,
+              cropId: waterRes.crop?.cropId,
+              code: waterRes.code,
+              reason: waterRes.reason,
+              crop: waterRes.crop || null,
+              farmCropTiles: { ...this.farmCropTiles },
+            },
+          })
+        );
+
+        if (waterRes.ok && waterRes.changed) {
+          this.broadcast({
+            type: 's:farm_crops_sync',
+            payload: {
+              farmCropTiles: { ...this.farmCropTiles },
+            },
+          });
+        }
+        break;
+      }
+
+      case 'c:harvest_crop': {
+        const playerId = this.sockets.get(ws);
+        if (!playerId) return;
+        const tx = typeof msg.payload?.tx === 'number' ? Math.trunc(msg.payload.tx) : -1;
+        const ty = typeof msg.payload?.ty === 'number' ? Math.trunc(msg.payload.ty) : -1;
+        const txId = typeof msg.payload?.txId === 'string' ? msg.payload.txId : undefined;
+
+        const rate = this.rateLimiter.check(`crop_act:${playerId}`, 90, 60000);
+        if (!rate.allowed) {
+          ws.send(
+            JSON.stringify({
+              type: 's:crop_action_result',
+              payload: {
+                ok: false,
+                txId,
+                action: 'harvest',
+                tx,
+                ty,
+                code: 'RATE_LIMITED',
+                reason: 'ခဏစောင့်ပြီးမှ ရိတ်သိမ်းပါ',
+                inventorySlots: this.farmLedger.getPlayerInventory(playerId),
+              },
+            })
+          );
+          return;
+        }
+
+        const now = Date.now();
+        const clock = getServerWorldClockSnapshot(now);
+        const val = validateHarvestCropTarget({
+          uid: playerId,
+          tx,
+          ty,
+          owners: this.farmLedger.serializeOwners(),
+          crops: this.farmCropTiles,
+          clock,
+          nowMs: now,
+        });
+        if (!val.ok || !val.key || !val.spec) {
+          ws.send(
+            JSON.stringify({
+              type: 's:crop_action_result',
+              payload: {
+                ok: false,
+                txId,
+                action: 'harvest',
+                tx,
+                ty,
+                code: val.code,
+                reason: val.reason,
+                inventorySlots: this.farmLedger.getPlayerInventory(playerId),
+              },
+            })
+          );
+          return;
+        }
+
+        const prevSnapshot = { ...this.farmCropTiles };
+        const commitRes = await this.farmLedger.harvestCropAndGrantAtomic({
+          uid: playerId,
+          txId,
+          cropItemId: val.spec.cropItemId,
+          quantity: val.spec.harvestYield,
+          commitWorld: () => {
+            delete this.farmCropTiles[val.key!];
+          },
+          rollbackWorld: () => {
+            this.farmCropTiles = prevSnapshot;
+          },
+          persist: async (economy) => {
+            await Promise.all([
+              this.state.storage.put('playerInventories', economy.inventories),
+              this.state.storage.put('farmCropTiles', this.farmCropTiles),
+            ]);
+          },
+        });
+
+        ws.send(
+          JSON.stringify({
+            type: 's:crop_action_result',
+            payload: {
+              ok: commitRes.ok,
+              txId,
+              action: 'harvest',
+              tx,
+              ty,
+              cropId: val.spec.id,
+              itemId: val.spec.cropItemId,
+              quantity: commitRes.quantity,
+              code: commitRes.code,
+              reason: commitRes.reason,
+              deduplicated: commitRes.deduplicated,
+              crop: null,
+              inventorySlots: commitRes.inventorySlots,
+              farmCropTiles: { ...this.farmCropTiles },
+            },
+          })
+        );
+
+        if (commitRes.ok && !commitRes.deduplicated) {
+          this.broadcast({
+            type: 's:farm_crops_sync',
+            payload: {
+              farmCropTiles: { ...this.farmCropTiles },
+            },
+          });
+        }
+        break;
+      }
     }
   }
 
@@ -2839,6 +3490,86 @@ export class GameRoomDO {
           payload: { nodeId },
         });
       }
+    }
+  }
+
+  private tickWorldSystems(): void {
+    const now = Date.now();
+    const clock = getServerWorldClockSnapshot(now);
+
+    const rainWater = applyRainyDayWatering({
+      owners: this.farmLedger.serializeOwners(),
+      waterState: this.farmPlotWaterState,
+      clock,
+      nowMs: now,
+    });
+    if (rainWater.changed) {
+      this.farmPlotWaterState = rainWater.nextState;
+      void this.state.storage.put('farmPlotWaterState', this.farmPlotWaterState);
+      if (this.players.size > 0) {
+        this.broadcast({
+          type: 's:farm_water_sync',
+          payload: {
+            farmPlotWaterState: { ...this.farmPlotWaterState },
+          },
+        });
+      }
+    }
+
+    const cropSync = reconcileAllCropsWithClock({
+      crops: this.farmCropTiles,
+      clock,
+      nowMs: now,
+    });
+    if (cropSync.changed) {
+      this.farmCropTiles = cropSync.nextCrops;
+      void this.state.storage.put('farmCropTiles', this.farmCropTiles);
+      if (this.players.size > 0) {
+        this.broadcast({
+          type: 's:farm_crops_sync',
+          payload: {
+            farmCropTiles: { ...this.farmCropTiles },
+          },
+        });
+      }
+    }
+
+    const activePlayers = Array.from(this.players.values()).map((p) => ({
+      uid: p.playerId,
+      x: p.positionX,
+      y: p.positionY,
+    }));
+    const tickRes = this.wildlifeAuthority.tick(now, clock, activePlayers, this.placedBuildings);
+
+    if (this.players.size <= 0) return;
+
+    if (tickRes.mushroomsUpdated) {
+      this.broadcast({
+        type: 's:mushroom_sync',
+        payload: {
+          nightMushrooms: this.wildlifeAuthority.getNightMushroomsSnapshot(),
+        },
+      });
+    }
+
+    if (tickRes.wildlifeUpdated && now - this.lastWildlifeSyncAt >= 900) {
+      this.lastWildlifeSyncAt = now;
+      this.broadcast({
+        type: 's:wildlife_sync',
+        payload: {
+          wildlife: this.wildlifeAuthority.getWildlifeSnapshot(),
+        },
+      });
+    }
+
+    const clockPhaseKey = `${clock.season}:${clock.phase}:${clock.weather}:${clock.isNight}`;
+    if (clockPhaseKey !== this.lastClockPhaseKey || now - this.lastClockBroadcastAt >= 15000) {
+      this.lastClockPhaseKey = clockPhaseKey;
+      this.lastClockBroadcastAt = now;
+      this.broadcast({
+        type: 's:world_clock',
+        payload: clock,
+      });
     }
   }
 

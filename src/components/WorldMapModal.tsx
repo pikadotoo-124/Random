@@ -421,7 +421,13 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                     style={{ left: `${toPctX(10)}%`, top: `${toPctY(64)}%` }}
                     className="absolute -translate-x-1/2 text-[8px] font-bold text-sky-200 bg-stone-950/75 px-1 rounded pointer-events-none whitespace-nowrap"
                   >
-                    မှန်ကြည်ရေကန်
+                    မှန်ကြည်ရေကန် 🐊
+                  </span>
+                  <span
+                    style={{ left: `${toPctX(11)}%`, top: `${toPctY(100)}%` }}
+                    className="absolute -translate-x-1/2 text-[8px] font-bold text-teal-200 bg-stone-950/80 px-1 rounded pointer-events-none whitespace-nowrap"
+                  >
+                    တောအုပ်ရေကန် 🐊
                   </span>
                   <span
                     style={{ left: `${toPctX(80)}%`, top: `${toPctY(72)}%` }}

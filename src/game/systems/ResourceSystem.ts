@@ -443,6 +443,8 @@ export class ResourceSystem {
       [15, 8], [21, 8],
       [24, 11], [25, 12],
       [10, 17], [12, 19],
+      // Lower Forest Pond shoreline pockets
+      [5, 95], [7, 102], [15, 93], [16, 102],
       // Silverbrook River outer sandy/grassy banks (strictly outside Homestead X:40..114, Y:40..114)
       [115, 55], [116, 58], [115, 62],
       [36, 115], [41, 115], [43, 116],

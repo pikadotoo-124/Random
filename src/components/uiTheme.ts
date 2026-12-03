@@ -38,6 +38,10 @@ export function getCategoryLabelMy(category: ItemDefinition['category'] | string
       return 'အစားအစာ';
     case 'building':
       return 'အဆောက်အအုံ';
+    case 'seed':
+      return 'မျိုးစေ့';
+    case 'crop':
+      return 'သီးနှံ';
     default:
       return category;
   }

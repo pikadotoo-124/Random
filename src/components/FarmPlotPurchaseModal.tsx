@@ -4,7 +4,7 @@
  */
 
 import React, { useState } from 'react';
-import { CheckCircle2, Coins, Fence, Loader2, Lock, MapPin, Sprout, X } from 'lucide-react';
+import { CheckCircle2, CloudRain, Coins, Droplets, Fence, Loader2, Lock, MapPin, Sprout, X } from 'lucide-react';
 import { FARM_PLOT_PURCHASES_LOCKED, FARM_PLOT_PURCHASE_LOCK_REASON } from '../game/constants';
 import { ConnectionStatus } from '../game/multiplayer/types';
 import {
@@ -12,13 +12,16 @@ import {
   getFarmPlotDimensionsLabel,
   getShortFarmPlotName,
 } from '../game/systems/FarmPlotOwnershipSystem';
-import { FarmPlotDefinition, FarmPlotOwnerRecord } from '../game/types';
+import { FarmPlotDefinition, FarmPlotOwnerRecord, FarmPlotWaterStateRecord, WeatherType } from '../game/types';
 import { SoundSynth } from '../game/utils/SoundSynth';
 import { UI_THEME } from './uiTheme';
 
 interface FarmPlotPurchaseModalProps {
   plot: FarmPlotDefinition;
   owner?: FarmPlotOwnerRecord;
+  waterState?: FarmPlotWaterStateRecord;
+  currentRainDayKey?: string;
+  weather?: WeatherType;
   currentUserId?: string;
   playerCoins: number;
   connectionStatus: ConnectionStatus;
@@ -27,6 +30,10 @@ interface FarmPlotPurchaseModalProps {
     message: string;
     remainingGold?: number;
   }>;
+  onWaterPlot?: (plotId: string) => Promise<{
+    ok: boolean;
+    message: string;
+  }>;
   onBuildFence: () => void;
   onClose: () => void;
 }
@@ -34,14 +41,19 @@ interface FarmPlotPurchaseModalProps {
 export const FarmPlotPurchaseModal: React.FC<FarmPlotPurchaseModalProps> = ({
   plot,
   owner,
+  waterState,
+  currentRainDayKey,
+  weather,
   currentUserId,
   playerCoins,
   connectionStatus,
   onPurchase,
+  onWaterPlot,
   onBuildFence,
   onClose,
 }) => {
   const [isPurchasing, setIsPurchasing] = useState(false);
+  const [isWatering, setIsWatering] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'error' | 'success'; message: string } | null>(
     null
   );
@@ -49,6 +61,10 @@ export const FarmPlotPurchaseModal: React.FC<FarmPlotPurchaseModalProps> = ({
   const isOwned = Boolean(owner);
   const isMine = Boolean(owner && currentUserId && owner.ownerId === currentUserId);
   const isOnline = connectionStatus === 'connected';
+  const isWateredToday = Boolean(
+    waterState && currentRainDayKey && waterState.wateredDayKey === currentRainDayKey
+  );
+  const wateredByRain = isWateredToday && waterState?.source === 'rain';
   const isPurchaseLocked = !isOwned && FARM_PLOT_PURCHASES_LOCKED;
   const hasEnoughGold = playerCoins >= plot.purchasePrice;
   const shortName = getShortFarmPlotName(plot);
@@ -59,6 +75,33 @@ export const FarmPlotPurchaseModal: React.FC<FarmPlotPurchaseModalProps> = ({
     currentUserId,
     FARM_PLOT_PURCHASES_LOCKED
   );
+
+  const handleWaterPlot = async () => {
+    if (!onWaterPlot || isWatering || !isMine || !isOnline || isWateredToday) {
+      SoundSynth.playRustle();
+      return;
+    }
+    setIsWatering(true);
+    setFeedback(null);
+    try {
+      const res = await onWaterPlot(plot.id);
+      if (res.ok) {
+        SoundSynth.playWater();
+        setFeedback({ type: 'success', message: res.message });
+      } else {
+        SoundSynth.playRustle();
+        setFeedback({ type: 'error', message: res.message });
+      }
+    } catch {
+      SoundSynth.playRustle();
+      setFeedback({
+        type: 'error',
+        message: 'မြေကွက် ရေလောင်းရာတွင် ဆာဗာချိတ်ဆက်မှု အမှားဖြစ်ပေါ်ခဲ့ပါသည်',
+      });
+    } finally {
+      setIsWatering(false);
+    }
+  };
 
   const handleConfirmPurchase = async () => {
     if (isPurchasing || isOwned || isPurchaseLocked || !isOnline || !hasEnoughGold) {
@@ -190,6 +233,30 @@ export const FarmPlotPurchaseModal: React.FC<FarmPlotPurchaseModalProps> = ({
                 </span>
               )}
             </div>
+
+            {isOwned && (
+              <div className="pt-2 border-t border-[#342d24] flex items-center justify-between gap-2 text-xs">
+                <span className="text-[#b7ad9d] flex items-center gap-1.5">
+                  <Droplets size={13} className="text-sky-400 shrink-0" />
+                  <span>မြေဆီလွှာ ရေဓာတ်</span>
+                </span>
+                {isWateredToday ? (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-500/20 border border-sky-500/40 text-sky-200 font-bold">
+                    {wateredByRain ? <CloudRain size={12} /> : <Droplets size={12} />}
+                    <span>{wateredByRain ? '💧 မိုးရေဖြင့် ရေလောင်းပြီး' : '💧 ရေလောင်းပြီး'}</span>
+                  </span>
+                ) : weather === 'rain' ? (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-500/15 border border-sky-500/30 text-sky-200 font-semibold">
+                    <CloudRain size={12} />
+                    <span>🌧️ မိုးရွာနေ၍ အလိုအလျောက် ရေလောင်းမည်</span>
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/35 text-amber-200 font-semibold">
+                    ☀️ ရေလိုအပ်သည်
+                  </span>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Ownership Rules Hint */}
@@ -239,25 +306,51 @@ export const FarmPlotPurchaseModal: React.FC<FarmPlotPurchaseModalProps> = ({
 
           {/* Action Buttons */}
           {isMine ? (
-            <div className="flex flex-col sm:flex-row gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  onClose();
-                  onBuildFence();
-                }}
-                className={`flex-1 py-2.5 px-4 rounded-xl text-xs font-bold flex items-center justify-center gap-2 ${UI_THEME.primaryGreenBtn}`}
-              >
-                <Fence size={16} />
-                <span>ခြံစည်းရိုး ဆောက်လုပ်မည်</span>
-              </button>
-              <button
-                type="button"
-                onClick={onClose}
-                className="px-4 py-2.5 rounded-xl text-xs font-semibold bg-[#27221b] hover:bg-[#352d24] border border-[#463c2f] text-stone-200 transition cursor-pointer"
-              >
-                ပိတ်မည်
-              </button>
+            <div className="space-y-2">
+              {onWaterPlot && !isWateredToday && weather !== 'rain' && (
+                <button
+                  type="button"
+                  onClick={() => void handleWaterPlot()}
+                  disabled={isWatering || !isOnline}
+                  className={`w-full py-2.5 px-4 rounded-xl text-xs font-bold flex items-center justify-center gap-2 ${
+                    !isWatering && isOnline
+                      ? 'bg-gradient-to-r from-sky-600 to-cyan-600 hover:from-sky-500 hover:to-cyan-500 text-white border border-sky-400/40 shadow-md transition active:scale-[0.98] cursor-pointer'
+                      : UI_THEME.disabledBtn
+                  }`}
+                >
+                  {isWatering ? (
+                    <>
+                      <Loader2 size={15} className="animate-spin" />
+                      <span>ရေလောင်းနေသည်...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Droplets size={15} />
+                      <span>💧 မိမိစိုက်ခင်းကို ရေလောင်းမည်</span>
+                    </>
+                  )}
+                </button>
+              )}
+              <div className="flex flex-col sm:flex-row gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onBuildFence();
+                  }}
+                  className={`flex-1 py-2.5 px-4 rounded-xl text-xs font-bold flex items-center justify-center gap-2 ${UI_THEME.primaryGreenBtn}`}
+                >
+                  <Fence size={16} />
+                  <span>ခြံစည်းရိုး ဆောက်လုပ်မည်</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="px-4 py-2.5 rounded-xl text-xs font-semibold bg-[#27221b] hover:bg-[#352d24] border border-[#463c2f] text-stone-200 transition cursor-pointer"
+                >
+                  ပိတ်မည်
+                </button>
+              </div>
             </div>
           ) : isOwned ? (
             <button

@@ -7,6 +7,7 @@ import * as Phaser from 'phaser';
 import { AUNTY_GYI_CATALOG } from '../constants';
 import { ClothingSystem } from '../systems/ClothingSystem';
 import { ClothingRenderer } from './ClothingRenderer';
+import { CropSpriteGenerator } from './CropSpriteGenerator';
 
 /**
  * Modern Stylized 2D Texture Generator
@@ -26,6 +27,7 @@ export class PixelArtGenerator {
     this.createDirtTiles(textures);
     this.createCliffTiles(textures);
     this.createFarmlandTile(textures);
+    CropSpriteGenerator.generateAll(textures);
     this.createBridgeTile(textures);
     this.createWoodFloorTile(textures);
     this.createGridHighlight(textures);
@@ -41,6 +43,7 @@ export class PixelArtGenerator {
     this.createBushSprite(textures);
     this.createHarvestGrassSprite(textures);
     this.createAnimalSprites(textures);
+    this.createStep60WildlifeAndMushroomSprites(textures);
     this.createFishNodeSprite(textures);
     this.createWaterEnvironmentSprites(textures);
 
@@ -3834,6 +3837,404 @@ export class PixelArtGenerator {
     }
   }
 
+  // 10B. Step 60 Wildlife (Crocodile Swim/Land, Wild Boar, Woodland Leopard) & Bioluminescent Night Mushroom
+  private static createStep60WildlifeAndMushroomSprites(textures: Phaser.Textures.TextureManager) {
+    const drawWithMirror = (keyBase: string, width: number, height: number, drawRight: (ctx: CanvasRenderingContext2D) => void) => {
+      const rightKey = `${keyBase}_r`;
+      const leftKey = `${keyBase}_l`;
+      if (!textures.exists(rightKey)) {
+        const cR = document.createElement('canvas');
+        cR.width = width;
+        cR.height = height;
+        const ctxR = cR.getContext('2d')!;
+        drawRight(ctxR);
+        textures.addCanvas(rightKey, cR);
+      }
+      if (!textures.exists(leftKey)) {
+        const cL = document.createElement('canvas');
+        cL.width = width;
+        cL.height = height;
+        const ctxL = cL.getContext('2d')!;
+        const src = textures.get(rightKey).getSourceImage() as HTMLCanvasElement;
+        ctxL.translate(width, 0);
+        ctxL.scale(-1, 1);
+        ctxL.drawImage(src, 0, 0);
+        textures.addCanvas(leftKey, cL);
+      }
+    };
+
+    // 1. Crocodile Swimming (56x32, facing right; mirrored for left)
+    drawWithMirror('wildlife_croc_swim', 56, 32, (ctx) => {
+      // Soft water ripple rings
+      ctx.strokeStyle = 'rgba(224, 242, 254, 0.55)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.ellipse(27, 20, 23, 7, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(186, 230, 253, 0.40)';
+      ctx.beginPath();
+      ctx.ellipse(18, 20, 15, 5, 0, 0.3, Math.PI - 0.3);
+      ctx.stroke();
+
+      // Submerged dark shadow beneath body
+      ctx.fillStyle = 'rgba(6, 78, 59, 0.45)';
+      ctx.beginPath();
+      ctx.ellipse(27, 20.5, 19, 5.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Emergent armored back & tail scutes
+      ctx.fillStyle = '#14532d';
+      ctx.beginPath();
+      ctx.ellipse(24, 18, 13.5, 4.4, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#3f6212';
+      ctx.beginPath();
+      ctx.ellipse(24, 17, 11.5, 3.0, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Raised dorsal osteoderm ridges along back & tail
+      ctx.fillStyle = '#1a2e05';
+      for (let i = 0; i < 6; i++) {
+        const sx = 9 + i * 4.4;
+        ctx.beginPath();
+        ctx.moveTo(sx - 1.5, 16);
+        ctx.lineTo(sx, 12.6 + (i % 2) * 0.7);
+        ctx.lineTo(sx + 1.8, 16);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // Snout & brow ridge breaking water
+      ctx.fillStyle = '#365314';
+      ctx.beginPath();
+      ctx.ellipse(41, 16.5, 9.2, 3.8, -0.04, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#4d7c0f';
+      ctx.beginPath();
+      ctx.ellipse(43, 16, 6.2, 2.4, -0.04, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Raised brow + fierce amber slit eye + nostril tip
+      ctx.fillStyle = '#365314';
+      ctx.beginPath();
+      ctx.arc(37.5, 13.5, 2.7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#facc15';
+      ctx.beginPath();
+      ctx.arc(37.7, 13.5, 1.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#09090b';
+      ctx.fillRect(37.5, 12.4, 0.7, 2.1);
+      ctx.fillStyle = '#1a2e05';
+      ctx.fillRect(48.5, 14.8, 1.6, 1.2);
+    });
+
+    // 2. Crocodile Land / Basking (64x36, facing right; mirrored for left)
+    drawWithMirror('wildlife_croc_land', 64, 36, (ctx) => {
+      // SE cast shadow
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.34)';
+      ctx.beginPath();
+      ctx.ellipse(32, 29, 25, 5.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Tail curving smoothly to left
+      ctx.fillStyle = '#1a2e05';
+      ctx.beginPath();
+      ctx.moveTo(22, 20);
+      ctx.quadraticCurveTo(10, 20, 4, 24.5);
+      ctx.quadraticCurveTo(12, 26.5, 22, 25.5);
+      ctx.closePath();
+      ctx.fill();
+
+      // Muscular splayed legs + claws
+      ctx.fillStyle = '#365314';
+      ctx.fillRect(22, 23, 4.5, 6);
+      ctx.fillRect(39, 23, 4.5, 6);
+      ctx.fillStyle = '#d6d3d1';
+      ctx.fillRect(22, 28.5, 5.5, 1.4);
+      ctx.fillRect(39, 28.5, 5.5, 1.4);
+
+      // Armored olive-moss torso + cream belly edge
+      ctx.fillStyle = '#1a2e05';
+      ctx.beginPath();
+      ctx.ellipse(32, 22, 16, 6.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#4d7c0f';
+      ctx.beginPath();
+      ctx.ellipse(32, 21, 14.5, 4.8, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fef3c7';
+      ctx.beginPath();
+      ctx.ellipse(32, 24.5, 11, 1.8, 0, 0, Math.PI);
+      ctx.fill();
+
+      // Armored dorsal scutes
+      ctx.fillStyle = '#14532d';
+      for (let i = 0; i < 7; i++) {
+        const sx = 12 + i * 4.6;
+        ctx.beginPath();
+        ctx.moveTo(sx - 1.5, 18.2);
+        ctx.lineTo(sx, 14.5);
+        ctx.lineTo(sx + 1.8, 18.2);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // Snout + teeth + fierce amber eye
+      ctx.fillStyle = '#365314';
+      ctx.beginPath();
+      ctx.ellipse(50, 20.5, 9.6, 4.4, -0.05, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#65a30d';
+      ctx.beginPath();
+      ctx.ellipse(50.5, 19.3, 8.0, 2.5, -0.05, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fafaf9';
+      for (const tx of [48, 52, 55.5]) {
+        ctx.fillRect(tx, 22.3, 1.1, 1.8);
+      }
+      ctx.fillStyle = '#facc15';
+      ctx.beginPath();
+      ctx.arc(45.5, 17.6, 1.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#09090b';
+      ctx.fillRect(45.2, 16.5, 0.7, 2.1);
+    });
+
+    // 3. Woodland Wild Boar (46x40, facing right)
+    drawWithMirror('wildlife_boar', 46, 40, (ctx) => {
+      // SE cast shadow
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.32)';
+      ctx.beginPath();
+      ctx.ellipse(23, 34, 14.5, 4.4, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Curled little tail
+      ctx.strokeStyle = '#3b1d0c';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(9, 21);
+      ctx.quadraticCurveTo(5, 18, 7.5, 15.5);
+      ctx.stroke();
+
+      // Stout legs + dark cloven hooves
+      ctx.fillStyle = '#451a03';
+      ctx.fillRect(13, 25, 3, 8.5);
+      ctx.fillRect(18, 25, 2.8, 8);
+      ctx.fillRect(27, 25, 3, 8.5);
+      ctx.fillRect(32, 25, 2.8, 8);
+      ctx.fillStyle = '#1c1917';
+      ctx.fillRect(13, 32, 3, 2);
+      ctx.fillRect(18, 31.5, 2.8, 2);
+      ctx.fillRect(27, 32, 3, 2);
+      ctx.fillRect(32, 31.5, 2.8, 2);
+
+      // Barrel body (dark outline + warm mahogany-russet coat)
+      ctx.fillStyle = '#29150a';
+      ctx.beginPath();
+      ctx.ellipse(23, 21.5, 13.5, 9.2, -0.05, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#6b3416';
+      ctx.beginPath();
+      ctx.ellipse(23, 21.5, 12.2, 8.0, -0.05, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#854d27';
+      ctx.beginPath();
+      ctx.ellipse(22, 19.5, 9.5, 4.5, -0.05, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Bristly dorsal mane crest
+      ctx.fillStyle = '#1c1917';
+      for (let i = 0; i < 6; i++) {
+        const bx = 14 + i * 3.4;
+        ctx.beginPath();
+        ctx.moveTo(bx - 1.5, 14.5);
+        ctx.lineTo(bx + 0.5, 10.8);
+        ctx.lineTo(bx + 2.2, 14.5);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // Snout, ear, eye & gleaming ivory tusk
+      ctx.fillStyle = '#5c280b';
+      ctx.beginPath();
+      ctx.ellipse(35.5, 21.5, 5.5, 4.6, 0.1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fda4af';
+      ctx.beginPath();
+      ctx.ellipse(40.2, 22.8, 2.1, 2.7, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // Ear
+      ctx.fillStyle = '#451a03';
+      ctx.beginPath();
+      ctx.ellipse(31.5, 15.5, 2.2, 3.6, -0.25, 0, Math.PI * 2);
+      ctx.fill();
+      // Ivory tusk
+      ctx.fillStyle = '#fefce8';
+      ctx.beginPath();
+      ctx.moveTo(37.5, 24.5);
+      ctx.quadraticCurveTo(42, 25, 41.5, 20.5);
+      ctx.quadraticCurveTo(39.8, 23, 37.5, 23.2);
+      ctx.closePath();
+      ctx.fill();
+      // Eye
+      ctx.fillStyle = '#09090b';
+      ctx.beginPath();
+      ctx.arc(35.2, 19.2, 1.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(34.8, 18.5, 0.6, 0.6);
+    });
+
+    // 4. Woodland Spotted Leopard (54x42, facing right)
+    drawWithMirror('wildlife_leopard', 54, 42, (ctx) => {
+      // SE cast shadow
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.32)';
+      ctx.beginPath();
+      ctx.ellipse(27, 36, 17, 4.6, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Agile curved feline tail with dark tip
+      ctx.strokeStyle = '#d97706';
+      ctx.lineWidth = 2.8;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(14, 21);
+      ctx.bezierCurveTo(6, 20, 4, 13, 9, 10.5);
+      ctx.stroke();
+      ctx.fillStyle = '#1c1917';
+      ctx.beginPath();
+      ctx.arc(9, 10.5, 1.8, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Muscular legs + paws
+      ctx.fillStyle = '#b45309';
+      ctx.fillRect(15, 24, 3.2, 11);
+      ctx.fillRect(20, 24, 3, 10.5);
+      ctx.fillRect(31, 24, 3.2, 11);
+      ctx.fillRect(36, 24, 3, 10.5);
+      ctx.fillStyle = '#fef3c7';
+      ctx.fillRect(15, 34, 3.6, 1.8);
+      ctx.fillRect(20, 33.5, 3.4, 1.8);
+      ctx.fillRect(31, 34, 3.6, 1.8);
+      ctx.fillRect(36, 33.5, 3.4, 1.8);
+
+      // Sleek tawny-gold body + cream underbelly
+      ctx.fillStyle = '#78350f';
+      ctx.beginPath();
+      ctx.ellipse(26, 22, 13.8, 7.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#f59e0b';
+      ctx.beginPath();
+      ctx.ellipse(26, 21.5, 12.8, 6.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fef3c7';
+      ctx.beginPath();
+      ctx.ellipse(26, 25.6, 9, 2.2, 0, 0, Math.PI);
+      ctx.fill();
+
+      // Rosette leopard spots
+      ctx.fillStyle = '#292524';
+      for (const [sx, sy] of [
+        [18, 20], [22, 18.5], [24, 22.5], [28, 19], [31, 22], [34, 19.5], [20, 23],
+      ] as const) {
+        ctx.beginPath();
+        ctx.arc(sx, sy, 1.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Feline head, rounded ears & piercing green-gold eye
+      ctx.fillStyle = '#f59e0b';
+      ctx.beginPath();
+      ctx.ellipse(41.5, 17, 6.2, 5.2, 0.1, 0, Math.PI * 2);
+      ctx.fill();
+      // Rounded ears
+      ctx.fillStyle = '#d97706';
+      ctx.beginPath();
+      ctx.arc(38, 12.2, 2.0, 0, Math.PI * 2);
+      ctx.arc(43, 12.0, 2.0, 0, Math.PI * 2);
+      ctx.fill();
+      // Pale muzzle
+      ctx.fillStyle = '#fef3c7';
+      ctx.beginPath();
+      ctx.ellipse(45.5, 18.5, 2.8, 2.0, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#1c1917';
+      ctx.fillRect(46.8, 17.4, 1.5, 1.2);
+      // Piercing emerald-amber eye
+      ctx.fillStyle = '#34d399';
+      ctx.beginPath();
+      ctx.arc(43.2, 15.8, 1.35, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#09090b';
+      ctx.fillRect(43.0, 14.8, 0.6, 2.0);
+    });
+
+    // 5. Bioluminescent Night Mushroom Cluster (36x36)
+    if (!textures.exists('obj_night_mushroom')) {
+      const c = document.createElement('canvas');
+      c.width = 36;
+      c.height = 36;
+      const ctx = c.getContext('2d')!;
+
+      // Soft cyan-violet ground glow
+      const glow = ctx.createRadialGradient(18, 22, 2, 18, 22, 16);
+      glow.addColorStop(0, 'rgba(56, 189, 248, 0.42)');
+      glow.addColorStop(0.6, 'rgba(167, 139, 250, 0.18)');
+      glow.addColorStop(1, 'rgba(56, 189, 248, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(18, 22, 16, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Moss base patch
+      ctx.fillStyle = '#14532d';
+      ctx.beginPath();
+      ctx.ellipse(18, 29, 10.5, 3.6, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      const drawCap = (cx: number, cy: number, rx: number, ry: number, stemH: number) => {
+        // Luminous pale stem
+        ctx.fillStyle = '#e0f2fe';
+        ctx.fillRect(cx - rx * 0.24, cy, rx * 0.48, stemH);
+        // Dark crisp cap rim + glowing teal-lavender dome
+        ctx.fillStyle = '#1e1b4b';
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, rx + 1.1, ry + 1.0, 0, Math.PI, Math.PI * 2);
+        ctx.fill();
+
+        const capGrad = ctx.createLinearGradient(cx, cy - ry, cx, cy);
+        capGrad.addColorStop(0, '#a78bfa');
+        capGrad.addColorStop(0.6, '#38bdf8');
+        capGrad.addColorStop(1, '#0284c7');
+        ctx.fillStyle = capGrad;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, rx, ry, 0, Math.PI, Math.PI * 2);
+        ctx.fill();
+
+        // Bioluminescent cap speckles
+        ctx.fillStyle = '#ecfeff';
+        ctx.beginPath();
+        ctx.arc(cx - rx * 0.35, cy - ry * 0.48, 1.2, 0, Math.PI * 2);
+        ctx.arc(cx + rx * 0.28, cy - ry * 0.56, 1.0, 0, Math.PI * 2);
+        ctx.arc(cx + rx * 0.05, cy - ry * 0.24, 0.9, 0, Math.PI * 2);
+        ctx.fill();
+      };
+
+      drawCap(11, 23, 5.2, 4.4, 5.5);
+      drawCap(25, 24.5, 4.6, 3.8, 4.8);
+      drawCap(18, 18.5, 8.2, 7.2, 9.5);
+
+      // Tiny floating night spores
+      ctx.fillStyle = '#bae6fd';
+      ctx.fillRect(9, 11, 1.5, 1.5);
+      ctx.fillRect(27, 13, 1.5, 1.5);
+      ctx.fillRect(19, 7, 1.4, 1.4);
+
+      textures.addCanvas('obj_night_mushroom', c);
+    }
+  }
+
   // 11. Crystal Lake Fishing Spot
   private static createFishNodeSprite(textures: Phaser.Textures.TextureManager) {
     if (textures.exists('res_fish_node')) return;
@@ -4110,22 +4511,42 @@ export class PixelArtGenerator {
     ctx.lineTo(right.x, right.y - plinthH);
     ctx.stroke();
 
-    // Mossy ground contact clusters, stepping pebbles & tiny grass flecks
+    // Mossy ground contact clusters, river-pebble edging, wild fern tufts & subtle woodland life
     for (const [a, b, t] of [
-      [left, bottom, 0.10],
-      [left, bottom, 0.42],
-      [bottom, right, 0.18],
-      [bottom, right, 0.68],
-      [bottom, right, 0.92],
+      [left, bottom, 0.09],
+      [left, bottom, 0.41],
+      [bottom, right, 0.17],
+      [bottom, right, 0.52],
+      [bottom, right, 0.88],
     ] as const) {
       const mp = lerpPt(a, b, t, 0.5);
-      ctx.fillStyle = '#4d7c0f';
+      ctx.fillStyle = '#3f6212';
       ctx.beginPath();
-      ctx.ellipse(mp.x, mp.y, 4.5, 2.1, 0, 0, Math.PI * 2);
+      ctx.ellipse(mp.x, mp.y, 4.8, 2.2, 0, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = '#7bb846';
-      ctx.fillRect(mp.x - 2, mp.y - 2.2, 1.5, 2);
-      ctx.fillRect(mp.x + 1, mp.y - 1.6, 1.5, 2);
+      ctx.fillStyle = '#65a30d';
+      ctx.fillRect(mp.x - 2.2, mp.y - 2.4, 1.6, 2.2);
+      ctx.fillRect(mp.x + 1.0, mp.y - 1.8, 1.6, 2.0);
+    }
+
+    // Cozy stacked woodland firewood rack on shaded right flank of residential cottages
+    if (signType === 'none') {
+      const fw0 = lerpPt(bottom, right, 0.68, 1.5);
+      ctx.fillStyle = '#451a03';
+      ctx.fillRect(fw0.x - 6, fw0.y - 8, 12, 8);
+      for (const [lx, ly] of [
+        [-4, -2], [0, -2], [4, -2],
+        [-2.5, -5.2], [1.8, -5.2],
+      ] as const) {
+        ctx.fillStyle = '#78350f';
+        ctx.beginPath();
+        ctx.arc(fw0.x + lx, fw0.y + ly, 2.1, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#fde68a';
+        ctx.beginPath();
+        ctx.arc(fw0.x + lx, fw0.y + ly, 1.25, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
 
     // 3. Main Ground-Floor Walls with Material-Specific Architectural Detailing
@@ -4281,9 +4702,9 @@ export class PixelArtGenerator {
     drawWallTexture(left, bottom, true);
     drawWallTexture(bottom, right, false);
 
-    // Structural Corner Timber Posts / Pilasters
-    ctx.strokeStyle = wallStyle === 'dressed_stone' ? '#78716c' : trimColor;
-    ctx.lineWidth = wallStyle === 'dressed_stone' ? 2.2 : 2.8;
+    // Structural Corner Timber Posts / Pilasters + Woodland Oak Knee-Braces under Eaves
+    ctx.strokeStyle = wallStyle === 'dressed_stone' ? '#6b655e' : trimColor;
+    ctx.lineWidth = wallStyle === 'dressed_stone' ? 2.4 : 3.0;
     ctx.beginPath();
     ctx.moveTo(left.x + 1, left.y - plinthH);
     ctx.lineTo(left.x + 1, left.y - totalWallTopOffset);
@@ -4292,6 +4713,32 @@ export class PixelArtGenerator {
     ctx.moveTo(right.x - 1, right.y - plinthH);
     ctx.lineTo(right.x - 1, right.y - totalWallTopOffset);
     ctx.stroke();
+
+    // Carved Oak Wall Plate Beam + Under-Eave Diagonal Timber Braces
+    ctx.strokeStyle = trimColor;
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    ctx.moveTo(left.x, left.y - totalWallTopOffset + 1);
+    ctx.lineTo(bottom.x, bottom.y - totalWallTopOffset + 1);
+    ctx.lineTo(right.x, right.y - totalWallTopOffset + 1);
+    ctx.stroke();
+
+    if (hasTimberBeams) {
+      ctx.strokeStyle = trimColor;
+      ctx.lineWidth = 1.6;
+      for (const [pA, pB, dir] of [
+        [left, bottom, 1],
+        [bottom, right, -1],
+      ] as const) {
+        const corner = dir === 1 ? left : right;
+        const braceTop = lerpPt(pA, pB, dir === 1 ? 0.11 : 0.89, -(totalWallTopOffset - 1));
+        const braceBot = { x: corner.x + dir * 1.5, y: corner.y - (totalWallTopOffset - 9) };
+        ctx.beginPath();
+        ctx.moveTo(braceBot.x, braceBot.y);
+        ctx.lineTo(braceTop.x, braceTop.y);
+        ctx.stroke();
+      }
+    }
 
     // Subtle sunlit highlight line on center-front corner post
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.20)';
@@ -5187,9 +5634,26 @@ export class PixelArtGenerator {
       ctx.fill();
     }
 
-    // Overhang Eaves Trim & Ridge Cap Highlight
+    // Subtle natural woodland moss cushions nestled cleanly on roof shingle slopes
+    if (roofStyle === 'gable_shingle' || roofStyle === 'hip_manor' || roofStyle === 'terracotta_barrel') {
+      for (const [rt, st, rad] of [
+        [0.18, 0.68, 3.2],
+        [0.44, 0.78, 2.5],
+        [0.82, 0.74, 2.8],
+      ] as const) {
+        const rPt = lerpPt(ridgeBack, ridgeFront, rt);
+        const ePt = lerpPt(eaveLeft, eaveBot, rt);
+        const mp = lerpPt(rPt, ePt, st);
+        ctx.fillStyle = 'rgba(77, 124, 15, 0.65)';
+        ctx.beginPath();
+        ctx.ellipse(mp.x, mp.y, rad, rad * 0.55, -0.25, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Overhang Eaves Fascia Bargeboards & Timber Ridge Cap Beam
     ctx.strokeStyle = trimColor;
-    ctx.lineWidth = 2.4;
+    ctx.lineWidth = 2.8;
     ctx.beginPath();
     ctx.moveTo(eaveLeft.x, eaveLeft.y);
     ctx.lineTo(eaveBot.x, eaveBot.y);
@@ -5197,12 +5661,24 @@ export class PixelArtGenerator {
     ctx.lineTo(eaveRight.x, eaveRight.y);
     ctx.stroke();
 
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.42)';
-    ctx.lineWidth = 1.8;
+    ctx.strokeStyle = 'rgba(254, 243, 199, 0.48)';
+    ctx.lineWidth = 2.0;
     ctx.beginPath();
     ctx.moveTo(ridgeBack.x, ridgeBack.y);
     ctx.lineTo(ridgeFront.x, ridgeFront.y);
     ctx.stroke();
+
+    // Carved Woodland Ridge Finial Posts at Roof Ends (for gable & hip roofs without cupola)
+    if (roofStyle !== 'villa_cupola' && roofStyle !== 'forge_monitor') {
+      for (const rp of [ridgeBack, ridgeFront]) {
+        ctx.fillStyle = trimColor;
+        ctx.fillRect(rp.x - 1.3, rp.y - 4.5, 2.6, 5.2);
+        ctx.fillStyle = '#fbbf24';
+        ctx.beginPath();
+        ctx.arc(rp.x, rp.y - 5.2, 1.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
 
     // Roof Dormers / Grand Villa Cupola
     if (roofStyle === 'villa_cupola') {
@@ -5383,7 +5859,7 @@ export class PixelArtGenerator {
     return canvas;
   }
 
-  // 12A. Cozy Wooden Cottage (2x2 Isometric Building - Proportioned Properly vs Player)
+  // 12A. Cozy Woodland Cedar & Stone Cottage (2x2 Isometric Building - Proportioned Properly vs Player)
   private static createHouseSprite(textures: Phaser.Textures.TextureManager) {
     if (textures.exists('bld_house_small')) return;
     const canvas = this.drawIsoBuildingCanvas({
@@ -5394,17 +5870,19 @@ export class PixelArtGenerator {
       tileH: 2,
       wallH: 56,
       roofH: 44,
-      wallLeftColor: '#b4742a',
-      wallRightColor: '#8c5319',
-      roofLightColor: '#c2571a',
-      roofDarkColor: '#923a0f',
-      roofGableColor: '#9c6121',
+      wallLeftColor: '#b87333',
+      wallRightColor: '#8f5420',
+      roofLightColor: '#a3481f',
+      roofDarkColor: '#783012',
+      roofGableColor: '#a46529',
+      trimColor: '#451a03',
       doorSide: 'left',
       hasFlowerBoxes: true,
       hasDormer: true,
       hasPorch: true,
+      hasTimberBeams: true,
       chimneySide: 'back',
-      chimneyStyle: 'brick',
+      chimneyStyle: 'stone',
       roofStyle: 'gable_shingle',
       wallStyle: 'log_timber',
       hasPorchSconce: true,
@@ -5414,7 +5892,7 @@ export class PixelArtGenerator {
     textures.addCanvas('obj_house_small', canvas);
   }
 
-  // 12B. Timber Manor (3x2 Two-Story Medium House)
+  // 12B. Woodland Oak & Stone Manor (3x2 Two-Story Medium House)
   private static createMediumHouseSprite(textures: Phaser.Textures.TextureManager) {
     if (textures.exists('bld_house_medium')) return;
     const canvas = this.drawIsoBuildingCanvas({
@@ -5426,20 +5904,21 @@ export class PixelArtGenerator {
       wallH: 54,
       upperH: 36,
       roofH: 46,
-      wallLeftColor: '#9a5b25',
-      wallRightColor: '#754116',
+      wallLeftColor: '#9f5e2c',
+      wallRightColor: '#78431b',
       upperLeftColor: '#fef3c7',
-      upperRightColor: '#e7d5a9',
-      roofLightColor: '#b93822',
-      roofDarkColor: '#882414',
-      roofGableColor: '#e7d5a9',
+      upperRightColor: '#e8d8ad',
+      roofLightColor: '#993524',
+      roofDarkColor: '#6e2215',
+      roofGableColor: '#e8d8ad',
+      trimColor: '#451a03',
       doorSide: 'left',
       hasFlowerBoxes: true,
       hasDormer: true,
       hasPorch: true,
       hasTimberBeams: true,
       chimneySide: 'back',
-      chimneyStyle: 'brick',
+      chimneyStyle: 'stone',
       roofStyle: 'hip_manor',
       wallStyle: 'tudor_brick',
       hasPorchSconce: true,
@@ -5449,7 +5928,7 @@ export class PixelArtGenerator {
     textures.addCanvas('obj_house_medium', canvas);
   }
 
-  // 12C. Grand Homestead Villa (3x3 Large Two-Story Villa)
+  // 12C. Grand Forest Stone & Timber Villa (3x3 Large Two-Story Villa)
   private static createLargeHouseSprite(textures: Phaser.Textures.TextureManager) {
     if (textures.exists('bld_house_large')) return;
     const canvas = this.drawIsoBuildingCanvas({
@@ -5461,13 +5940,14 @@ export class PixelArtGenerator {
       wallH: 58,
       upperH: 40,
       roofH: 52,
-      wallLeftColor: '#d6cfc2',
-      wallRightColor: '#b5ada0',
+      wallLeftColor: '#dcd6ca',
+      wallRightColor: '#b9b1a3',
       upperLeftColor: '#fef9c3',
-      upperRightColor: '#e9dfaf',
-      roofLightColor: '#3b6e8c',
-      roofDarkColor: '#254b63',
-      roofGableColor: '#e9dfaf',
+      upperRightColor: '#ebe1b5',
+      roofLightColor: '#335c67',
+      roofDarkColor: '#224049',
+      roofGableColor: '#ebe1b5',
+      trimColor: '#451a03',
       doorSide: 'left',
       hasFlowerBoxes: true,
       hasDormer: true,
@@ -6578,7 +7058,7 @@ export class PixelArtGenerator {
 
   // 21. Charming Town Props & Architecture (Cottages, Bakery Stall, Benches, Flower Planters, Crates, Barrels, Signposts)
   private static createTownPropsAndBuildings(textures: Phaser.Textures.TextureManager) {
-    // 1. Cozy Two-Story Town Residence / Cottage (2x2 True Isometric Architecture)
+    // 1. Cozy Two-Story Woodland Town Cottage (2x2 True Isometric Architecture)
     if (!textures.exists('obj_town_house')) {
       const canvas = this.drawIsoBuildingCanvas({
         canvasW: 176,
@@ -6589,15 +7069,17 @@ export class PixelArtGenerator {
         wallH: 50,
         upperH: 32,
         roofH: 40,
-        wallLeftColor: '#78716c',
-        wallRightColor: '#57534e',
+        wallLeftColor: '#867e76',
+        wallRightColor: '#635d56',
         upperLeftColor: '#fef3c7',
         upperRightColor: '#e7d5a9',
-        roofLightColor: '#c2571a',
-        roofDarkColor: '#8d360e',
+        roofLightColor: '#b85021',
+        roofDarkColor: '#853512',
         roofGableColor: '#e7d5a9',
+        trimColor: '#451a03',
         doorSide: 'left',
         hasFlowerBoxes: true,
+        hasDormer: true,
         hasPorch: true,
         hasTimberBeams: true,
         chimneySide: 'back',
@@ -10240,6 +10722,80 @@ export class PixelArtGenerator {
       ctx.fill();
 
       textures.addCanvas('tool_hunt', c);
+    }
+
+    // 4B. Crafted Crocodile Hunting Spear (36x36, grip near [7,29], tip at [31,5])
+    if (!textures.exists('tool_hunting_spear')) {
+      const c = document.createElement('canvas');
+      c.width = 36;
+      c.height = 36;
+      const ctx = c.getContext('2d')!;
+
+      ctx.lineCap = 'round';
+      // Long ash-hardwood spear shaft with dark outline
+      ctx.strokeStyle = outline;
+      ctx.lineWidth = 4.6;
+      ctx.beginPath();
+      ctx.moveTo(5, 31);
+      ctx.lineTo(24, 12);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#78350f';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(5, 31);
+      ctx.lineTo(24, 12);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#d97706';
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      ctx.moveTo(6, 30);
+      ctx.lineTo(23, 13);
+      ctx.stroke();
+
+      // Leather grip wrap near base & brass ferrule collar near spearhead
+      ctx.strokeStyle = '#451a03';
+      ctx.lineWidth = 3.4;
+      ctx.beginPath();
+      ctx.moveTo(9, 27);
+      ctx.lineTo(13, 23);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#f59e0b';
+      ctx.lineWidth = 3.6;
+      ctx.beginPath();
+      ctx.moveTo(22.2, 13.8);
+      ctx.lineTo(24.5, 11.5);
+      ctx.stroke();
+
+      // Broad leaf-shaped forged iron spearhead
+      ctx.fillStyle = outline;
+      ctx.beginPath();
+      ctx.moveTo(22.5, 11);
+      ctx.lineTo(32.5, 3.5);
+      ctx.lineTo(25, 13.5);
+      ctx.quadraticCurveTo(22.8, 13.2, 22.5, 11);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = '#94a3b8';
+      ctx.beginPath();
+      ctx.moveTo(23.5, 11.2);
+      ctx.lineTo(31.4, 4.6);
+      ctx.lineTo(24.8, 12.5);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = '#f8fafc';
+      ctx.beginPath();
+      ctx.moveTo(24.0, 10.8);
+      ctx.lineTo(31.0, 4.9);
+      ctx.lineTo(26.2, 10.6);
+      ctx.closePath();
+      ctx.fill();
+
+      textures.addCanvas('tool_hunting_spear', c);
     }
 
     // 5. Crisp Impact Chip Particle Sprites (10x10)

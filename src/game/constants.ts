@@ -18,6 +18,7 @@ import {
   ShopCategoryDef,
   ZoneDefinition,
 } from './types';
+import { CROP_CATALOG_LIST } from './farming/cropCatalog';
 
 export const MAP_CONFIG = {
   MIN_X: -32,
@@ -312,6 +313,37 @@ export const CRAFTING_STATION_LOCATION = {
   interactionRange: 2.05,
 };
 
+export const LOWER_FOREST_POND_CONFIG = {
+  id: 'lower_forest_pond',
+  name: 'တောင်ဘက်တောအုပ်ရေကန် (Lower Forest Pond)',
+  centerX: 11,
+  centerY: 98,
+  radiusX: 6.2,
+  radiusY: 4.4,
+} as const;
+
+export interface MushroomCatalogEntry {
+  id: ItemId;
+  name: string;
+  nightOnly: boolean;
+  underForestTree: boolean;
+  sellPrice: number;
+  respawnSeconds: number;
+  maxActiveNodes: number;
+}
+
+export const MUSHROOM_CATALOG: readonly MushroomCatalogEntry[] = [
+  {
+    id: 'night_mushroom',
+    name: 'ညမှိုထူး (Moonlight Night Mushroom)',
+    nightOnly: true,
+    underForestTree: true,
+    sellPrice: 35,
+    respawnSeconds: 45,
+    maxActiveNodes: 16,
+  },
+] as const;
+
 export function getResourceSourceHintMy(itemId: ItemId): string {
   switch (itemId) {
     case 'wood':
@@ -322,6 +354,16 @@ export function getResourceSourceHintMy(itemId: ItemId): string {
       return 'ခြုံပုတ်/မြက်ရိတ်ရန် (Scythe)';
     case 'meat':
       return 'တောယုန်/သမင် အမဲလိုက်ရန်';
+    case 'boar_meat':
+      return 'တောအုပ်ထဲရှိ တောဝက် (Wild Boar) အမဲလိုက်ရန်';
+    case 'leopard_meat':
+      return 'တောနက်နှင့် တောင်ခြေရှိ ကျားသစ် (Leopard) အမဲလိုက်ရန်';
+    case 'crocodile_hide':
+      return 'မှန်ကြည်ရေကန် သို့ တောင်ဘက်တောအုပ်ရေကန်ရှိ မိချောင်းကို လှံဖြင့် အမဲလိုက်ရန်';
+    case 'night_mushroom':
+      return 'ညအချိန် တောအုပ်သစ်ပင်အောက်တွင်သာ ခူးဆွတ်နိုင်သည် (ဖန်တီး၍မရပါ)';
+    case 'hunting_spear':
+      return 'ဆိုင်တွင် 400🪙 ဖြင့် ဝယ်ယူရန် သို့ လက်မှုခုံတွင် ဖန်တီးရန်';
     case 'fish':
       return 'ရေကန်/တံတားတွင် ငါးမျှားရန်';
     default:
@@ -489,6 +531,42 @@ export const ITEMS: Record<ItemId, ItemDefinition> = {
     buyPrice: 25,
     maxStack: 99,
   },
+  boar_meat: {
+    id: 'boar_meat',
+    name: 'တောဝက်သား (Wild Boar Meat)',
+    category: 'food',
+    description: 'တောအုပ်ထဲရှိ တောဝက်များထံမှ ရရှိသော အသား။ ဆိုင်တွင် ရောင်းချ၍ ရွှေရနိုင်သည်။',
+    icon: '🥓',
+    sellPrice: 12,
+    maxStack: 99,
+  },
+  leopard_meat: {
+    id: 'leopard_meat',
+    name: 'ကျားသစ်သား (Leopard Meat)',
+    category: 'food',
+    description: 'တောနက်နှင့် တောင်ခြေရှိ ကျားသစ်များထံမှ ရရှိသော ရှားပါးအသား။',
+    icon: '🍗',
+    sellPrice: 18,
+    maxStack: 99,
+  },
+  crocodile_hide: {
+    id: 'crocodile_hide',
+    name: 'မိချောင်းသားရေ (Crocodile Hide)',
+    category: 'resource',
+    description: 'မိချောင်းများကို အမဲလိုက်ခြင်းဖြင့်သာ ရရှိသော ခိုင်ခံ့သည့် သားရေ။ ဆိုင်တွင် 25🪙 ဖြင့် ရောင်းချနိုင်သည်။',
+    icon: '🐊',
+    sellPrice: 25,
+    maxStack: 99,
+  },
+  night_mushroom: {
+    id: 'night_mushroom',
+    name: 'ညမှိုထူး (Night Mushroom)',
+    category: 'resource',
+    description: 'ညအချိန် တောအုပ်သစ်ပင်အောက်တွင်သာ ပေါက်ရောက်သော အလင်းဖျော့ညမှို။ ဖန်တီး၍မရဘဲ ဆိုင်တွင် ဈေးကောင်း (35🪙) ဖြင့် ရောင်းချနိုင်သည်။',
+    icon: '🍄',
+    sellPrice: 35,
+    maxStack: 99,
+  },
   axe_basic: {
     id: 'axe_basic',
     name: 'ပုဆိန် (Basic Axe)',
@@ -527,6 +605,16 @@ export const ITEMS: Record<ItemId, ItemDefinition> = {
     icon: '🎣',
     sellPrice: 10,
     buyPrice: 25,
+    maxStack: 1,
+  },
+  hunting_spear: {
+    id: 'hunting_spear',
+    name: 'မိချောင်းထိုးလှံ (Hunting Spear)',
+    category: 'tool',
+    description: 'မိချောင်းနှင့် တောရိုင်းတိရစ္ဆာန်များကို အမဲလိုက်ရန် အထူးပြုလုပ်ထားသော လှံရှည်။ ဆိုင်တွင် 400🪙 ဖြင့် ဝယ်ယူ သို့မဟုတ် လက်မှုခုံတွင် ဖန်တီးနိုင်သည်။',
+    icon: '🔱',
+    sellPrice: 150,
+    buyPrice: 400,
     maxStack: 1,
   },
   fence_wood: {
@@ -669,9 +757,44 @@ export const ITEMS: Record<ItemId, ItemDefinition> = {
     buyPrice: 32,
     maxStack: 20,
   },
-};
+  ...(Object.fromEntries(
+    CROP_CATALOG_LIST.flatMap((crop) => [
+      [
+        crop.seedItemId,
+        {
+          id: crop.seedItemId,
+          name: `${crop.seedNameMy} (${crop.nameEn} Seed)`,
+          category: 'seed' as const,
+          description: `${crop.descriptionMy} — ထွက်နှုန်း x${crop.harvestYield} • ရောင်းဈေး ${crop.sellPrice}🪙/ခု`,
+          icon: crop.seedIcon,
+          sellPrice: Math.max(1, Math.floor(crop.seedPrice)),
+          buyPrice: crop.seedPrice,
+          maxStack: 99,
+        } satisfies ItemDefinition,
+      ],
+      [
+        crop.cropItemId,
+        {
+          id: crop.cropItemId,
+          name: `${crop.nameMy} (${crop.nameEn})`,
+          category: 'crop' as const,
+          description: `${crop.descriptionMy} — ဆိုင်တွင် ၁ ခုလျှင် ${crop.sellPrice}🪙 ဖြင့် ရောင်းချနိုင်သည်။`,
+          icon: crop.cropIcon,
+          sellPrice: crop.sellPrice,
+          maxStack: 99,
+        } satisfies ItemDefinition,
+      ],
+    ])
+  ) as Record<string, ItemDefinition>),
+} as Record<ItemId, ItemDefinition>;
 
 export const SHOP_CATEGORIES: ShopCategoryDef[] = [
+  {
+    id: 'seeds',
+    label: 'မျိုးစေ့ဆိုင် (Seed Shop)',
+    shortLabel: 'မျိုးစေ့',
+    icon: '🌱',
+  },
   {
     id: 'building_materials',
     label: 'အိမ်ဆောက်ပစ္စည်း (Building)',
@@ -723,8 +846,16 @@ export const MERCHANT_CATALOG: ShopCatalogEntry[] = [
 
   // 4. Tools & Equipment (Strictly excludes Starter Tools)
   { id: 'rod_basic', price: 25, category: 'tools_equipment' },
+  { id: 'hunting_spear', price: 400, category: 'tools_equipment' },
   { id: 'cooked_meat', price: 20, category: 'tools_equipment' },
   { id: 'grilled_fish', price: 25, category: 'tools_equipment' },
+
+  // 5. Farming Seed Shop (20 crops across 4 categories)
+  ...CROP_CATALOG_LIST.map((crop) => ({
+    id: crop.seedItemId,
+    price: crop.seedPrice,
+    category: 'seeds' as const,
+  })),
 ];
 
 export const CRAFTING_RECIPES: CraftingRecipe[] = [
@@ -736,6 +867,17 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
       { item: 'wood', quantity: 4 },
       { item: 'fiber', quantity: 4 },
     ],
+  },
+  {
+    id: 'craft_hunting_spear',
+    resultItem: 'hunting_spear',
+    resultCount: 1,
+    ingredients: [
+      { item: 'wood', quantity: 24 },
+      { item: 'stone', quantity: 16 },
+      { item: 'fiber', quantity: 10 },
+    ],
+    requiresWorkbench: true,
   },
   {
     id: 'craft_fence',
@@ -1029,6 +1171,17 @@ export const ZONE_SIGNPOSTS: ZoneSignpostDef[] = [
     color: '#4ade80',
     facing: 'right',
     hint: 'ရွာရေတွင်းနှင့် စိုက်ပျိုးမြေကွက် ၅ ကွက်',
+  },
+  {
+    id: 'sign_lower_forest_pond',
+    zoneId: 'gathering_area',
+    tileX: 29,
+    tileY: 98,
+    label: '🐊 တောင်ဘက်တောအုပ်ရေကန် (Lower Forest Pond)',
+    shortLabel: 'Forest Pond',
+    color: '#2dd4bf',
+    facing: 'left',
+    hint: 'အနောက်ဘက် တောအုပ်လမ်းအတိုင်း တောင်ဘက်တောအုပ်ရေကန်သို့',
   },
 ];
 

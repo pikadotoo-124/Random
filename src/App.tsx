@@ -39,6 +39,7 @@ import {
   EquippedClothingState,
   FarmPlotDefinition,
   FarmPlotOwnersMap,
+  FarmPlotWaterStateMap,
   FenceRotation,
   MerchantGuideInfo,
   PlacedBuilding,
@@ -140,6 +141,7 @@ function GamePlay() {
   const [selectedManageBuilding, setSelectedManageBuilding] = useState<PlacedBuilding | null>(null);
   const [selectedFarmPlot, setSelectedFarmPlot] = useState<FarmPlotDefinition | null>(null);
   const [farmPlotOwners, setFarmPlotOwners] = useState<FarmPlotOwnersMap>({});
+  const [farmPlotWaterState, setFarmPlotWaterState] = useState<FarmPlotWaterStateMap>({});
   const [activeBuildingPiece, setActiveBuildingPiece] = useState<BuildingType | null>(null);
   const [placementStatus, setPlacementStatus] = useState<{
     active: boolean;
@@ -303,6 +305,9 @@ function GamePlay() {
         if (syncState?.farmPlotOwners) {
           setFarmPlotOwners({ ...syncState.farmPlotOwners });
         }
+        if (syncState?.farmPlotWaterState) {
+          setFarmPlotWaterState({ ...syncState.farmPlotWaterState });
+        }
         if (
           syncState?.officialResetEpoch &&
           gameState?.playerWorldChanges?.resetEpoch !== syncState.officialResetEpoch
@@ -320,6 +325,14 @@ function GamePlay() {
       gm.networkSystem.on('farm_plot_purchase_result', (evt) => {
         if (evt.payload?.ok && evt.payload?.owner && evt.payload?.plotId) {
           setFarmPlotOwners({ ...gm.networkSystem.farmPlotOwners });
+        }
+      }),
+      gm.networkSystem.on('farm_water_sync', () => {
+        setFarmPlotWaterState({ ...gm.networkSystem.farmPlotWaterState });
+      }),
+      gm.networkSystem.on('farm_water_result', (evt) => {
+        if (evt.payload?.ok) {
+          setFarmPlotWaterState({ ...gm.networkSystem.farmPlotWaterState });
         }
       }),
       gm.networkSystem.on('official_reset', (evt) => {
@@ -1126,10 +1139,14 @@ function GamePlay() {
         <FarmPlotPurchaseModal
           plot={selectedFarmPlot}
           owner={farmPlotOwners[selectedFarmPlot.id]}
+          waterState={farmPlotWaterState[selectedFarmPlot.id]}
+          currentRainDayKey={atmosphereState?.rainDayKey}
+          weather={atmosphereState?.weather}
           currentUserId={user?.uid}
           playerCoins={coins}
           connectionStatus={connectionStatus}
           onPurchase={(plotId) => gameManagerRef.current!.purchaseFarmPlot(plotId)}
+          onWaterPlot={(plotId) => gameManagerRef.current!.waterFarmPlot(plotId)}
           onBuildFence={() => {
             setSelectedFarmPlot(null);
             handleSelectBuildingPiece('fence_wood');

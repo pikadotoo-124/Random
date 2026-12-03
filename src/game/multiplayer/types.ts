@@ -6,11 +6,19 @@
 import {
   ActionToolKind,
   EquippedClothingState,
+  FarmCropTilesMap,
   FarmPlotOwnerRecord,
   FarmPlotOwnersMap,
+  FarmPlotWaterStateMap,
+  FarmPlotWaterStateRecord,
   InventorySlot,
   ItemId,
+  NightMushroomNodeSnapshot,
   PlacedBuilding,
+  PlantedCropTileState,
+  WildlifeKind,
+  WildlifeStateSnapshot,
+  WorldClockSnapshot,
 } from '../types';
 
 export interface PlayerPresenceState {
@@ -53,6 +61,11 @@ export interface WorldSyncState {
   depletedResources: Record<string, number>; // nodeId -> respawnTimestamp
   placedBuildings: PlacedBuilding[];
   farmPlotOwners?: FarmPlotOwnersMap;
+  farmPlotWaterState?: FarmPlotWaterStateMap;
+  farmCropTiles?: FarmCropTilesMap;
+  worldClock?: WorldClockSnapshot;
+  wildlife?: WildlifeStateSnapshot[];
+  nightMushrooms?: NightMushroomNodeSnapshot[];
   goldBalance?: number;
   goldLedgerVerified?: boolean;
   inventorySlots?: InventorySlot[];
@@ -202,6 +215,50 @@ export type ClientMessage =
         nodeId: string;
         sessionId: string;
         inSuccessZone: boolean;
+      };
+    }
+  | {
+      type: 'c:wildlife_attack';
+      payload: {
+        wildlifeId: string;
+        toolUsed?: string;
+      };
+    }
+  | {
+      type: 'c:mushroom_gather';
+      payload: {
+        nodeId: string;
+      };
+    }
+  | {
+      type: 'c:water_farm_plot';
+      payload: {
+        plotId: string;
+      };
+    }
+  | {
+      type: 'c:plant_crop';
+      payload: {
+        txId?: string;
+        tx: number;
+        ty: number;
+        seedItemId: string;
+      };
+    }
+  | {
+      type: 'c:water_crop';
+      payload: {
+        txId?: string;
+        tx: number;
+        ty: number;
+      };
+    }
+  | {
+      type: 'c:harvest_crop';
+      payload: {
+        txId?: string;
+        tx: number;
+        ty: number;
       };
     };
 
@@ -449,6 +506,99 @@ export type ServerMessage =
       payload: {
         reason: string;
         bannedAt: string;
+      };
+    }
+  | {
+      type: 's:world_clock';
+      payload: WorldClockSnapshot;
+    }
+  | {
+      type: 's:wildlife_sync';
+      payload: {
+        wildlife: WildlifeStateSnapshot[];
+      };
+    }
+  | {
+      type: 's:wildlife_attack_result';
+      payload: {
+        ok: boolean;
+        wildlifeId: string;
+        kind?: WildlifeKind;
+        damage: number;
+        hp: number;
+        maxHp: number;
+        killed: boolean;
+        dropItem?: ItemId;
+        dropQty?: number;
+        respawnAt?: number;
+        resisted?: boolean;
+        warning?: string;
+        code?: string;
+        reason?: string;
+        inventorySlots?: InventorySlot[];
+        updated?: WildlifeStateSnapshot;
+      };
+    }
+  | {
+      type: 's:mushroom_sync';
+      payload: {
+        nightMushrooms: NightMushroomNodeSnapshot[];
+      };
+    }
+  | {
+      type: 's:mushroom_gather_result';
+      payload: {
+        ok: boolean;
+        nodeId: string;
+        itemId?: ItemId;
+        quantity?: number;
+        respawnAt?: number;
+        code?: string;
+        reason?: string;
+        inventorySlots?: InventorySlot[];
+        node?: NightMushroomNodeSnapshot;
+      };
+    }
+  | {
+      type: 's:farm_water_sync';
+      payload: {
+        farmPlotWaterState: FarmPlotWaterStateMap;
+      };
+    }
+  | {
+      type: 's:farm_water_result';
+      payload: {
+        ok: boolean;
+        plotId: string;
+        code?: string;
+        reason?: string;
+        record?: FarmPlotWaterStateRecord;
+        farmPlotWaterState?: FarmPlotWaterStateMap;
+      };
+    }
+  | {
+      type: 's:farm_crops_sync';
+      payload: {
+        farmCropTiles: FarmCropTilesMap;
+      };
+    }
+  | {
+      type: 's:crop_action_result';
+      payload: {
+        ok: boolean;
+        txId?: string;
+        action: 'plant' | 'water' | 'harvest';
+        tx: number;
+        ty: number;
+        cropId?: string;
+        itemId?: ItemId;
+        quantity?: number;
+        code?: string;
+        reason?: string;
+        deduplicated?: boolean;
+        crop?: PlantedCropTileState | null;
+        inventorySlots?: InventorySlot[];
+        farmCropTiles?: FarmCropTilesMap;
       };
     }
   | {

@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import type { CropHarvestItemId, CropSeedItemId, CropSpeciesId } from './farming/cropCatalog';
+
 export type TileType = 'grass' | 'cobble' | 'water' | 'sand' | 'dirt' | 'wood_floor' | 'cliff' | 'farmland' | 'bridge';
 
 export type ResourceType = 'tree' | 'rock' | 'bush' | 'animal' | 'lake_fish';
@@ -19,10 +21,15 @@ export type ItemId =
   | 'fish'
   | 'cooked_meat'
   | 'grilled_fish'
+  | 'boar_meat'
+  | 'leopard_meat'
+  | 'crocodile_hide'
+  | 'night_mushroom'
   | 'axe_basic'
   | 'pickaxe_basic'
   | 'scythe_basic'
   | 'rod_basic'
+  | 'hunting_spear'
   | 'fence_wood'
   | 'fence_gate'
   | 'fence_gate_post'
@@ -36,12 +43,14 @@ export type ItemId =
   | 'decor_bench'
   | 'decor_flower_pot'
   | 'decor_flowerbed'
-  | 'decor_flower_stand';
+  | 'decor_flower_stand'
+  | CropSeedItemId
+  | CropHarvestItemId;
 
 export interface ItemDefinition {
   id: ItemId;
   name: string;
-  category: 'tool' | 'resource' | 'food' | 'building';
+  category: 'tool' | 'resource' | 'food' | 'building' | 'seed' | 'crop';
   description: string;
   icon: string;
   sellPrice: number;
@@ -140,7 +149,7 @@ export interface FarmPlotDefinition {
   label: string;
 }
 
-export type ShopCategoryId = 'building_materials' | 'decoration' | 'garden_plants' | 'tools_equipment';
+export type ShopCategoryId = 'seeds' | 'building_materials' | 'decoration' | 'garden_plants' | 'tools_equipment';
 
 export interface ShopCategoryDef {
   id: ShopCategoryId;
@@ -155,7 +164,100 @@ export interface ShopCatalogEntry {
   category: ShopCategoryId;
 }
 
-export type ActionToolKind = 'axe' | 'pickaxe' | 'scythe' | 'hunt';
+export type ActionToolKind = 'axe' | 'pickaxe' | 'scythe' | 'hunt' | 'spear';
+
+export type SeasonId = 'summer' | 'rainy' | 'winter';
+export type TimePhase = 'morning' | 'day' | 'evening' | 'night';
+export type WeatherType = 'clear' | 'rain';
+
+export interface WorldClockSnapshot {
+  serverTimeMs: number;
+  dayDurationMs: number;
+  utcEpochDay: number;
+  rainDayKey: string;
+  isRainyDay: boolean;
+  season: SeasonId;
+  seasonLabelMy: string;
+  hourFloat: number;
+  hour: number;
+  minute: number;
+  dayNumber: number;
+  phase: TimePhase;
+  isNight: boolean;
+  weather: WeatherType;
+  rainIntensity: number;
+}
+
+export interface FarmPlotWaterStateRecord {
+  plotId: string;
+  wateredDayKey: string;
+  wateredAt: number;
+  source: 'rain' | 'manual';
+  wateredByUid?: string;
+}
+
+export type FarmPlotWaterStateMap = Record<string, FarmPlotWaterStateRecord>;
+
+export type CropGrowthStage = 0 | 1 | 2 | 3 | 4;
+
+export interface PlantedCropTileState {
+  key: string; // `${tx},${ty}`
+  plotId: string;
+  tx: number;
+  ty: number;
+  cropId: CropSpeciesId;
+  ownerId: string;
+  ownerName: string;
+  plantedAtMs: number;
+  plantedDayNumber: number;
+  activeWateredDay: number | null;
+  activeWateredAtMs: number | null;
+  waterSource: 'manual' | 'rain' | null;
+  lastWateredDayKey: string | null;
+  creditedWaterDays: number;
+  stage: CropGrowthStage;
+  growthProgressRatio: number;
+  wateredToday: boolean;
+  readyToHarvest: boolean;
+}
+
+export type FarmCropTilesMap = Record<string, PlantedCropTileState>;
+
+export type WildlifeKind = 'crocodile' | 'boar' | 'leopard';
+export type WildlifeAreaId =
+  | 'mirror_lake'
+  | 'lower_forest_pond'
+  | 'whispering_forest'
+  | 'deep_forest_mountain';
+
+export type WildlifeStateMode = 'patrol' | 'swim' | 'rest' | 'aggro' | 'flee' | 'dead';
+
+export interface WildlifeStateSnapshot {
+  id: string;
+  kind: WildlifeKind;
+  areaId: WildlifeAreaId;
+  tileX: number;
+  tileY: number;
+  homeTileX: number;
+  homeTileY: number;
+  facing: 'left' | 'right';
+  mode: WildlifeStateMode;
+  hp: number;
+  maxHp: number;
+  alive: boolean;
+  inWater: boolean;
+  respawnAt?: number;
+  aggroTargetUid?: string;
+}
+
+export interface NightMushroomNodeSnapshot {
+  id: string;
+  itemId: ItemId;
+  tileX: number;
+  tileY: number;
+  active: boolean;
+  respawnAt?: number;
+}
 
 export interface GuidanceRequirementItem {
   itemId: ItemId;

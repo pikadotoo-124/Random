@@ -417,8 +417,8 @@ export function buildShopDirectoryEntries(): ShopDirectoryEntry[] {
   const entries: ShopDirectoryEntry[] = [];
   const tradeableMarketPlace = 'ဘားနဘီ (24,28) / မာယာ (24,35) / အာရီယာ (35,33)';
 
-  // 1. Food items
-  for (const id of ['cooked_meat', 'grilled_fish', 'meat', 'fish'] as ItemId[]) {
+  // 1. Food & Hunt Meat items
+  for (const id of ['cooked_meat', 'grilled_fish', 'meat', 'fish', 'boar_meat', 'leopard_meat'] as ItemId[]) {
     const def = ITEMS[id];
     const cat = MERCHANT_CATALOG.find((c) => c.id === id);
     entries.push({
@@ -432,12 +432,16 @@ export function buildShopDirectoryEntries(): ShopDirectoryEntry[] {
       note:
         id === 'cooked_meat' || id === 'grilled_fish'
           ? 'မီးဖိုတွင် ချက်ပြုတ်ပြီး ရောင်းချပါက ရွှေပိုရသည်'
+          : id === 'boar_meat'
+          ? 'တောအုပ်အတွင်း တောဝက် အမဲလိုက်ရာမှ ရရှိပြီး ဆိုင်သို့ ရောင်းချနိုင်သည်'
+          : id === 'leopard_meat'
+          ? 'တောနက်/တောင်ခြေရှိ ကျားသစ် အမဲလိုက်ရာမှ ရရှိပြီး ဆိုင်သို့ ရောင်းချနိုင်သည်'
           : 'မီးဖိုတွင် ချက်ပြုတ်၍ သို့မဟုတ် အစိမ်းအတိုင်း ရောင်းချနိုင်သည်',
     });
   }
 
-  // 2. Raw materials
-  for (const id of ['wood', 'stone', 'fiber'] as ItemId[]) {
+  // 2. Raw materials & Rare Drops / Night Mushrooms
+  for (const id of ['wood', 'stone', 'fiber', 'crocodile_hide', 'night_mushroom'] as ItemId[]) {
     const def = ITEMS[id];
     const cat = MERCHANT_CATALOG.find((c) => c.id === id);
     entries.push({
@@ -448,7 +452,12 @@ export function buildShopDirectoryEntries(): ShopDirectoryEntry[] {
       buyPrice: cat?.price,
       sellPrice: def.sellPrice,
       shopLabel: tradeableMarketPlace,
-      note: 'တောအုပ်နှင့် ကျောက်ဆောင်များမှ စုဆောင်းနိုင်သည်',
+      note:
+        id === 'crocodile_hide'
+          ? 'မှန်ကြည်ရေကန်နှင့် တောင်ဘက်တောအုပ်ရေကန်ရှိ မိချောင်းကို လှံဖြင့် အမဲလိုက်၍ ရရှိသည်'
+          : id === 'night_mushroom'
+          ? 'ညအချိန် တောအုပ်သစ်ပင်အောက်တွင်သာ ခူးဆွတ်နိုင်သော ရှားပါးမှို (ဖန်တီး၍မရပါ)'
+          : 'တောအုပ်နှင့် ကျောက်ဆောင်များမှ စုဆောင်းနိုင်သည်',
     });
   }
 
@@ -477,7 +486,7 @@ export function buildShopDirectoryEntries(): ShopDirectoryEntry[] {
   }
 
   // 4. Tools & Weapons
-  for (const id of ['rod_basic', 'axe_basic', 'pickaxe_basic', 'scythe_basic'] as ItemId[]) {
+  for (const id of ['hunting_spear', 'rod_basic', 'axe_basic', 'pickaxe_basic', 'scythe_basic'] as ItemId[]) {
     const def = ITEMS[id];
     const cat = MERCHANT_CATALOG.find((c) => c.id === id);
     entries.push({
@@ -488,7 +497,11 @@ export function buildShopDirectoryEntries(): ShopDirectoryEntry[] {
       buyPrice: cat?.price,
       sellPrice: def.sellPrice,
       shopLabel: def.isStarterTool ? 'မွေးရာပါ အခြေခံကိရိယာ (အခမဲ့)' : tradeableMarketPlace,
-      note: def.isStarterTool ? 'ရောင်းချ/စွန့်ပစ်၍ မရပါ' : 'ဆိုင်မှဝယ်ယူ သို့မဟုတ် ဖန်တီးနိုင်သည်',
+      note: def.isStarterTool
+        ? 'ရောင်းချ/စွန့်ပစ်၍ မရပါ'
+        : id === 'hunting_spear'
+        ? 'မိချောင်းနှင့် တောရိုင်းအမဲလိုက်လှံ — ဆိုင်တွင် 400🪙 ဖြင့် ဝယ်ယူ သို့မဟုတ် လက်မှုခုံတွင် သယံဇာတ ၅၀ (သစ် ၂၄ + ကျောက် ၁၆ + အမျှင် ၁၀) ဖြင့် ဖန်တီးနိုင်သည်'
+        : 'ဆိုင်မှဝယ်ယူ သို့မဟုတ် ဖန်တီးနိုင်သည်',
     });
   }
 

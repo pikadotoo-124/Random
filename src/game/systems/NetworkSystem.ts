@@ -15,10 +15,16 @@ import {
 import {
   ActionToolKind,
   EquippedClothingState,
+  FarmCropTilesMap,
   FarmPlotOwnersMap,
+  FarmPlotWaterStateMap,
   InventorySlot,
   ItemId,
+  NightMushroomNodeSnapshot,
   PlacedBuilding,
+  PlantedCropTileState,
+  WildlifeStateSnapshot,
+  WorldClockSnapshot,
 } from '../types';
 import { ClothingSystem } from './ClothingSystem';
 
@@ -72,7 +78,16 @@ export type NetworkEventType =
   | 'auth_error'
   | 'announcement'
   | 'kicked'
-  | 'banned';
+  | 'banned'
+  | 'world_clock'
+  | 'wildlife_sync'
+  | 'wildlife_attack_result'
+  | 'mushroom_sync'
+  | 'mushroom_gather_result'
+  | 'farm_water_sync'
+  | 'farm_water_result'
+  | 'farm_crops_sync'
+  | 'crop_action_result';
 
 export interface NetworkEvent {
   type: NetworkEventType;
@@ -90,6 +105,11 @@ export class NetworkSystem {
   public remotePlayers = new Map<string, RemotePlayer>();
   public benchSeats = new Map<string, [string | null, string | null]>();
   public farmPlotOwners: FarmPlotOwnersMap = {};
+  public farmPlotWaterState: FarmPlotWaterStateMap = {};
+  public farmCropTiles: FarmCropTilesMap = {};
+  public worldClock: WorldClockSnapshot | null = null;
+  public wildlifeStates: WildlifeStateSnapshot[] = [];
+  public nightMushrooms: NightMushroomNodeSnapshot[] = [];
   public chatMessages: ChatMessage[] = [];
   public errorMessage: string | null = null;
   public lastRoomState: WorldSyncState | null = null;
@@ -283,6 +303,11 @@ export class NetworkSystem {
         this.chatMessages = state.recentChat || [];
         this.activeAnnouncement = state.activeAnnouncement ?? null;
         this.farmPlotOwners = state.farmPlotOwners ? { ...state.farmPlotOwners } : {};
+        this.farmPlotWaterState = state.farmPlotWaterState ? { ...state.farmPlotWaterState } : {};
+        this.farmCropTiles = state.farmCropTiles ? { ...state.farmCropTiles } : {};
+        this.worldClock = state.worldClock ?? null;
+        this.wildlifeStates = Array.isArray(state.wildlife) ? [...state.wildlife] : [];
+        this.nightMushrooms = Array.isArray(state.nightMushrooms) ? [...state.nightMushrooms] : [];
 
         // Hydrate remote players
         this.remotePlayers.clear();
@@ -555,6 +580,84 @@ export class NetworkSystem {
         this.setStatus('auth_error');
         this.errorMessage = msg.payload.message;
         this.emit('auth_error', msg.payload);
+        break;
+      }
+
+      case 's:world_clock': {
+        this.worldClock = msg.payload;
+        this.emit('world_clock', msg.payload);
+        break;
+      }
+
+      case 's:wildlife_sync': {
+        this.wildlifeStates = Array.isArray(msg.payload?.wildlife) ? [...msg.payload.wildlife] : [];
+        this.emit('wildlife_sync', msg.payload);
+        break;
+      }
+
+      case 's:wildlife_attack_result': {
+        const updated = msg.payload?.updated;
+        if (updated) {
+          const idx = this.wildlifeStates.findIndex((w) => w.id === updated.id);
+          if (idx !== -1) this.wildlifeStates[idx] = updated;
+          else this.wildlifeStates.push(updated);
+        }
+        this.emit('wildlife_attack_result', msg.payload);
+        break;
+      }
+
+      case 's:mushroom_sync': {
+        this.nightMushrooms = Array.isArray(msg.payload?.nightMushrooms)
+          ? [...msg.payload.nightMushrooms]
+          : [];
+        this.emit('mushroom_sync', msg.payload);
+        break;
+      }
+
+      case 's:mushroom_gather_result': {
+        const node = msg.payload?.node;
+        if (node) {
+          const idx = this.nightMushrooms.findIndex((m) => m.id === node.id);
+          if (idx !== -1) this.nightMushrooms[idx] = node;
+        }
+        this.emit('mushroom_gather_result', msg.payload);
+        break;
+      }
+
+      case 's:farm_water_sync': {
+        this.farmPlotWaterState = msg.payload?.farmPlotWaterState
+          ? { ...msg.payload.farmPlotWaterState }
+          : {};
+        this.emit('farm_water_sync', msg.payload);
+        break;
+      }
+
+      case 's:farm_water_result': {
+        if (msg.payload?.farmPlotWaterState) {
+          this.farmPlotWaterState = { ...msg.payload.farmPlotWaterState };
+        } else if (msg.payload?.ok && msg.payload?.record && msg.payload?.plotId) {
+          this.farmPlotWaterState = {
+            ...this.farmPlotWaterState,
+            [msg.payload.plotId]: msg.payload.record,
+          };
+        }
+        this.emit('farm_water_result', msg.payload);
+        break;
+      }
+
+      case 's:farm_crops_sync': {
+        this.farmCropTiles = msg.payload?.farmCropTiles
+          ? { ...msg.payload.farmCropTiles }
+          : {};
+        this.emit('farm_crops_sync', msg.payload);
+        break;
+      }
+
+      case 's:crop_action_result': {
+        if (msg.payload?.farmCropTiles) {
+          this.farmCropTiles = { ...msg.payload.farmCropTiles };
+        }
+        this.emit('crop_action_result', msg.payload);
         break;
       }
 
@@ -1129,6 +1232,151 @@ export class NetworkSystem {
     });
   }
 
+  public attackWildlife(wildlifeId: string, toolUsed?: string): boolean {
+    if (!this.socket || this.socket.readyState !== WebSocket.OPEN) return false;
+    this.send({
+      type: 'c:wildlife_attack',
+      payload: { wildlifeId, ...(toolUsed ? { toolUsed } : {}) },
+    });
+    return true;
+  }
+
+  public gatherMushroom(nodeId: string): boolean {
+    if (!this.socket || this.socket.readyState !== WebSocket.OPEN) return false;
+    this.send({
+      type: 'c:mushroom_gather',
+      payload: { nodeId },
+    });
+    return true;
+  }
+
+  public waterFarmPlot(plotId: string): boolean {
+    if (!this.socket || this.socket.readyState !== WebSocket.OPEN) return false;
+    this.send({
+      type: 'c:water_farm_plot',
+      payload: { plotId },
+    });
+    return true;
+  }
+
+  private sendCropAction(
+    type: 'c:plant_crop' | 'c:water_crop' | 'c:harvest_crop',
+    payload: { tx: number; ty: number; seedItemId?: string }
+  ): Promise<{
+    ok: boolean;
+    txId?: string;
+    action: 'plant' | 'water' | 'harvest';
+    tx: number;
+    ty: number;
+    cropId?: string;
+    itemId?: ItemId;
+    quantity?: number;
+    code?: string;
+    reason?: string;
+    crop?: PlantedCropTileState | null;
+    inventorySlots?: InventorySlot[];
+    farmCropTiles?: FarmCropTilesMap;
+  }> {
+    const action: 'plant' | 'water' | 'harvest' =
+      type === 'c:plant_crop' ? 'plant' : type === 'c:water_crop' ? 'water' : 'harvest';
+
+    if (!this.socket || this.socket.readyState !== WebSocket.OPEN || this.status !== 'connected') {
+      return Promise.resolve({
+        ok: false,
+        action,
+        tx: payload.tx,
+        ty: payload.ty,
+        code: 'OFFLINE',
+        reason: 'အွန်လိုင်းဆာဗာနှင့် ချိတ်ဆက်ထားမှသာ စိုက်ပျိုး/ရေလောင်း/ရိတ်သိမ်းနိုင်ပါသည်',
+      });
+    }
+
+    this.txSeq += 1;
+    const txId = `crop_${Date.now()}_${this.txSeq}`;
+
+    return new Promise((resolve) => {
+      let settled = false;
+      let unsubResult: (() => void) | null = null;
+      let unsubStatus: (() => void) | null = null;
+
+      const finish = (res: any) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        unsubResult?.();
+        unsubStatus?.();
+        resolve(res);
+      };
+
+      const timer = setTimeout(() => {
+        finish({
+          ok: false,
+          txId,
+          action,
+          tx: payload.tx,
+          ty: payload.ty,
+          code: 'TIMEOUT',
+          reason: 'ဆာဗာမှ တုံ့ပြန်မှု ကြာမြင့်နေပါသည် — ထပ်မံကြိုးစားပါ',
+        });
+      }, 8000);
+
+      unsubResult = this.on('crop_action_result', (evt) => {
+        const p = evt.payload;
+        if (!p) return;
+        if (p.txId && p.txId !== txId) return;
+        finish(p);
+      });
+
+      unsubStatus = this.on('status_changed', (evt) => {
+        const st = evt.payload?.status || evt.payload;
+        if (st !== 'connected') {
+          finish({
+            ok: false,
+            txId,
+            action,
+            tx: payload.tx,
+            ty: payload.ty,
+            code: 'OFFLINE',
+            reason: 'ချိတ်ဆက်မှု ပြတ်တောက်သွားပါသည်',
+          });
+        }
+      });
+
+      if (type === 'c:plant_crop') {
+        this.send({
+          type,
+          payload: {
+            txId,
+            tx: payload.tx,
+            ty: payload.ty,
+            seedItemId: payload.seedItemId || '',
+          },
+        });
+      } else {
+        this.send({
+          type,
+          payload: {
+            txId,
+            tx: payload.tx,
+            ty: payload.ty,
+          },
+        });
+      }
+    });
+  }
+
+  public plantCrop(tx: number, ty: number, seedItemId: string) {
+    return this.sendCropAction('c:plant_crop', { tx, ty, seedItemId });
+  }
+
+  public waterCrop(tx: number, ty: number) {
+    return this.sendCropAction('c:water_crop', { tx, ty });
+  }
+
+  public harvestCrop(tx: number, ty: number) {
+    return this.sendCropAction('c:harvest_crop', { tx, ty });
+  }
+
   /**
    * Send room chat message
    */
@@ -1197,6 +1445,11 @@ export class NetworkSystem {
     this.remotePlayers.clear();
     this.benchSeats.clear();
     this.farmPlotOwners = {};
+    this.farmPlotWaterState = {};
+    this.farmCropTiles = {};
+    this.worldClock = null;
+    this.wildlifeStates = [];
+    this.nightMushrooms = [];
     this.hasSyncedRoomOnce = false;
     this.lastRoomState = null;
   }

@@ -3,8 +3,16 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-export type TimePhase = 'morning' | 'day' | 'evening' | 'night';
-export type WeatherType = 'clear' | 'rain';
+import { SeasonId, TimePhase, WeatherType, WorldClockSnapshot } from '../types';
+import {
+  DEFAULT_DAY_DURATION_MS,
+  DEFAULT_SEASON,
+  computeWorldClockSnapshot,
+  getSeasonLabelMy,
+  smoothstep01,
+} from './WorldClockShared';
+
+export type { SeasonId, TimePhase, WeatherType };
 
 export interface AtmosphereSnapshot {
   hour: number;
@@ -13,6 +21,11 @@ export interface AtmosphereSnapshot {
   phase: TimePhase;
   phaseLabelMy: string;
   formattedTimeMy: string;
+  season: SeasonId;
+  seasonLabelMy: string;
+  rainDayKey: string;
+  isRainyDay: boolean;
+  isNight: boolean;
   weather: WeatherType;
   weatherLabelMy: string;
   rainIntensity: number; // 0..1 (raw world rain curve)
@@ -41,19 +54,13 @@ export function toBurmeseDigits(input: string | number): string {
 }
 
 /**
- * Shared deterministic in-game world atmosphere engine:
- * - 1 full in-game day = 12 real minutes (720,000 ms), so players naturally experience
- *   Morning, Day, Evening Sunset, and Night within a single play session.
- * - Progresses strictly via independent in-game timer starting at 07:00 Morning on game start,
- *   with zero server-clock synchronization or WebSocket time traffic.
+ * Shared server-authoritative in-game world atmosphere engine:
+ * - 1 full in-game day = 48 real minutes (`DEFAULT_DAY_DURATION_MS`), synced via server UTC clock
+ *   so every connected player sees identical time, phase, season, and alternate-day rain.
  */
 export class WorldAtmosphereSystem {
-  public static readonly DAY_DURATION_MS = 12 * 60 * 1000; // 12 real minutes per 24 game hours
+  public static readonly DAY_DURATION_MS = DEFAULT_DAY_DURATION_MS;
   public static readonly WEATHER_PREF_STORAGE_KEY = 'random_city_weather_fx_v1';
-  private static readonly WEATHER_SLOTS_PER_DAY = 6; // 4 in-game hours per slot (2 real minutes)
-  private static readonly RAIN_FADE_HOURS = 0.42; // ~12.6s smooth fade in/out
-
-  // Every new play session starts cleanly at 07:00 AM Morning
   public static readonly START_HOUR = 7.0;
 
   // Carefully balanced 24-hour keyframes so Player, NPCs, Buildings & UI remain crisp & readable at every hour
@@ -72,6 +79,9 @@ export class WorldAtmosphereSystem {
   ];
 
   private weatherEffectsEnabled: boolean;
+  private serverClockOffsetMs = 0;
+  private syncedDayDurationMs = DEFAULT_DAY_DURATION_MS;
+  private hasSyncedServerClock = false;
   private gameElapsedMs = 0;
 
   constructor(initialWeatherEnabled?: boolean) {
@@ -82,9 +92,27 @@ export class WorldAtmosphereSystem {
     }
   }
 
+  public syncServerClock(clock: WorldClockSnapshot): void {
+    if (!clock || typeof clock.serverTimeMs !== 'number' || !Number.isFinite(clock.serverTimeMs)) {
+      return;
+    }
+    this.serverClockOffsetMs = clock.serverTimeMs - Date.now();
+    if (typeof clock.dayDurationMs === 'number' && clock.dayDurationMs > 0) {
+      this.syncedDayDurationMs = clock.dayDurationMs;
+    }
+    this.hasSyncedServerClock = true;
+  }
+
+  public isSyncedWithServer(): boolean {
+    return this.hasSyncedServerClock;
+  }
+
+  public getCurrentClockSnapshot(): WorldClockSnapshot {
+    return computeWorldClockSnapshot(Date.now() + this.serverClockOffsetMs, this.syncedDayDurationMs);
+  }
+
   public advance(deltaMs: number): void {
     if (!Number.isFinite(deltaMs) || deltaMs <= 0) return;
-    // Clamp per-tick delta to prevent jumps on tab suspend/resume
     this.gameElapsedMs += Math.min(250, deltaMs);
   }
 
@@ -125,60 +153,26 @@ export class WorldAtmosphereSystem {
     return this.weatherEffectsEnabled;
   }
 
-  private static smoothstep(t: number): number {
-    const c = Math.max(0, Math.min(1, t));
-    return c * c * (3 - 2 * c);
-  }
+  public evaluate(explicitServerMs?: number): AtmosphereSnapshot {
+    const clock: WorldClockSnapshot =
+      typeof explicitServerMs === 'number' && Number.isFinite(explicitServerMs)
+        ? computeWorldClockSnapshot(explicitServerMs, this.syncedDayDurationMs)
+        : this.getCurrentClockSnapshot();
 
-  private static isSlotRainy(dayIndex: number, slotIndex: number): boolean {
-    // Deterministic passing rain showers (~28% chance per 4-game-hour slot)
-    const normalizedSlot =
-      ((slotIndex % WorldAtmosphereSystem.WEATHER_SLOTS_PER_DAY) +
-        WorldAtmosphereSystem.WEATHER_SLOTS_PER_DAY) %
-      WorldAtmosphereSystem.WEATHER_SLOTS_PER_DAY;
-    const adjustedDay = dayIndex + Math.floor(slotIndex / WorldAtmosphereSystem.WEATHER_SLOTS_PER_DAY);
-    const seed = Math.abs((adjustedDay * 1103515245 + normalizedSlot * 2654435761) ^ 0x5bd1e995);
-    return seed % 11 < 3;
-  }
-
-  public static computeWeatherState(
-    dayIndex: number,
-    hourFloat: number
-  ): { weather: WeatherType; rainIntensity: number } {
-    const slotHours = 24 / WorldAtmosphereSystem.WEATHER_SLOTS_PER_DAY; // 4.0h
-    const slotIdx = Math.floor(hourFloat / slotHours);
-    const localHour = hourFloat - slotIdx * slotHours;
-
-    const currentRain = WorldAtmosphereSystem.isSlotRainy(dayIndex, slotIdx);
-    const prevRain = WorldAtmosphereSystem.isSlotRainy(dayIndex, slotIdx - 1);
-    const nextRain = WorldAtmosphereSystem.isSlotRainy(dayIndex, slotIdx + 1);
-
-    const fade = WorldAtmosphereSystem.RAIN_FADE_HOURS;
-    let intensity = currentRain ? 1 : 0;
-
-    if (currentRain && !prevRain && localHour < fade) {
-      intensity = WorldAtmosphereSystem.smoothstep(localHour / fade);
-    } else if (currentRain && !nextRain && localHour > slotHours - fade) {
-      intensity = WorldAtmosphereSystem.smoothstep((slotHours - localHour) / fade);
-    } else if (!currentRain && prevRain && localHour < fade * 0.35) {
-      intensity = (1 - WorldAtmosphereSystem.smoothstep(localHour / (fade * 0.35))) * 0.3;
-    }
-
-    return {
-      weather: currentRain || intensity > 0.12 ? 'rain' : 'clear',
-      rainIntensity: Math.max(0, Math.min(1, intensity)),
-    };
-  }
-
-  public evaluate(elapsedGameMs: number = this.gameElapsedMs): AtmosphereSnapshot {
-    const safeElapsed = Number.isFinite(elapsedGameMs) ? Math.max(0, elapsedGameMs) : 0;
-    const totalHours =
-      WorldAtmosphereSystem.START_HOUR + (safeElapsed / WorldAtmosphereSystem.DAY_DURATION_MS) * 24;
-    const dayIndex = Math.floor(totalHours / 24);
-    const hourFloat = ((totalHours % 24) + 24) % 24;
-
-    const hour = Math.floor(hourFloat) % 24;
-    const minute = Math.floor((hourFloat - Math.floor(hourFloat)) * 60) % 60;
+    const {
+      hourFloat,
+      hour,
+      minute,
+      dayNumber,
+      phase,
+      season = DEFAULT_SEASON,
+      seasonLabelMy = getSeasonLabelMy(season),
+      rainDayKey,
+      isRainyDay,
+      isNight,
+      weather,
+      rainIntensity,
+    } = clock;
 
     // Interpolate tint keyframes cleanly
     const frames = WorldAtmosphereSystem.KEYFRAMES;
@@ -193,7 +187,7 @@ export class WorldAtmosphereSystem {
     }
 
     const span = Math.max(0.0001, k1.hour - k0.hour);
-    const t = WorldAtmosphereSystem.smoothstep((hourFloat - k0.hour) / span);
+    const t = smoothstep01((hourFloat - k0.hour) / span);
 
     let r = Math.round(k0.r + (k1.r - k0.r) * t);
     let g = Math.round(k0.g + (k1.g - k0.g) * t);
@@ -202,7 +196,6 @@ export class WorldAtmosphereSystem {
     const lightIntensity = Math.max(0, Math.min(1, k0.light + (k1.light - k0.light) * t));
     const sunlightFactor = Math.max(0.2, Math.min(1, k0.sunlight + (k1.sunlight - k0.sunlight) * t));
 
-    const { weather, rainIntensity } = WorldAtmosphereSystem.computeWeatherState(dayIndex, hourFloat);
     const effectiveRainIntensity = this.weatherEffectsEnabled ? rainIntensity : 0;
 
     // Subtle cool overcast haze during daytime rain without darkening buildings/UI
@@ -216,22 +209,11 @@ export class WorldAtmosphereSystem {
 
     const tintColor = ((r & 0xff) << 16) | ((g & 0xff) << 8) | (b & 0xff);
 
-    // Determine Burmese Time-of-Day Phase & Formatted Clock
-    let phase: TimePhase;
     let phaseLabelMy: string;
-    if (hour >= 5 && hour < 10) {
-      phase = 'morning';
-      phaseLabelMy = 'နံနက်ခင်း';
-    } else if (hour >= 10 && hour < 16) {
-      phase = 'day';
-      phaseLabelMy = 'နေ့လယ်';
-    } else if (hour >= 16 && hour < 19) {
-      phase = 'evening';
-      phaseLabelMy = 'ညနေခင်း';
-    } else {
-      phase = 'night';
-      phaseLabelMy = 'ညအချိန်';
-    }
+    if (phase === 'morning') phaseLabelMy = 'နံနက်ခင်း';
+    else if (phase === 'day') phaseLabelMy = 'နေ့လယ်';
+    else if (phase === 'evening') phaseLabelMy = 'ညနေခင်း';
+    else phaseLabelMy = 'ညအချိန်';
 
     // 12-hour Burmese period prefix + clock
     const periodMy = hour < 12 ? (hour < 5 ? 'ည' : 'နံနက်') : hour < 16 ? 'နေ့လယ်' : hour < 19 ? 'ညနေ' : 'ည';
@@ -244,15 +226,22 @@ export class WorldAtmosphereSystem {
       ? 'ကြည်လင် (Effect ပိတ်)'
       : weather === 'rain'
       ? 'မိုးရွာနေသည်'
+      : isRainyDay
+      ? 'မိုးတိမ်ရှိ (ကြည်လင်)'
       : 'ရာသီဥတု ကြည်လင်';
 
     return {
       hour,
       minute,
-      dayNumber: Math.max(1, (dayIndex % 1000) + 1),
+      dayNumber,
       phase,
       phaseLabelMy,
       formattedTimeMy,
+      season,
+      seasonLabelMy,
+      rainDayKey,
+      isRainyDay,
+      isNight,
       weather,
       weatherLabelMy,
       rainIntensity,

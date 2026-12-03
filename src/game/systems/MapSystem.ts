@@ -7,6 +7,7 @@ import {
   BUILDABLE_ZONE_BOUNDS,
   BridgeStyle,
   FARM_PLOTS,
+  LOWER_FOREST_POND_CONFIG,
   MAP_CONFIG,
   SCENIC_FISHING_PIERS,
   TOWN_PROTECTED_BOUNDS,
@@ -328,6 +329,30 @@ export class MapSystem {
       }
     }
 
+    // 3B. Lake 4: Scenic Lower Forest Pond (South Woodland: centered around tx 11, ty 98)
+    const pondCenterX = LOWER_FOREST_POND_CONFIG.centerX;
+    const pondCenterY = LOWER_FOREST_POND_CONFIG.centerY;
+    const pondRadiusX = LOWER_FOREST_POND_CONFIG.radiusX;
+    const pondRadiusY = LOWER_FOREST_POND_CONFIG.radiusY;
+    for (let y = 92; y <= 105; y++) {
+      for (let x = 3; x <= 19; x++) {
+        if (!this.isTileInBounds(x, y)) continue;
+        const angle = Math.atan2(y - pondCenterY, x - pondCenterX);
+        const wobble = Math.sin(angle * 3 + 0.5) * 0.85 + Math.cos(angle * 4 - 0.3) * 0.55;
+        const normDist = Math.hypot(
+          (x - pondCenterX) / (pondRadiusX + wobble),
+          (y - pondCenterY) / (pondRadiusY + wobble * 0.6)
+        );
+        if (normDist <= 0.86) {
+          this.setTile(x, y, 'water');
+          this.setCollision(x, y, true);
+          this.setWaterDepth(x, y, Math.max(0.12, Math.min(1, 1 - normDist / 0.86)));
+        } else if (normDist <= 1.08 && this.getTile(x, y) !== 'water') {
+          this.setTile(x, y, 'sand');
+        }
+      }
+    }
+
     // 4. Towering Mountain Ridges & Cliff Plateaus (Northern & Western Mountain Rim)
     for (let y = 0; y <= 6; y++) {
       for (let x = this.minX; x <= this.maxX; x++) {
@@ -626,6 +651,10 @@ export class MapSystem {
     }
     for (let x = -18; x <= 30; x++) {
       this.carveRoadTile(x, 84, 'trail');
+    }
+    // Scenic woodland footpath from South Main Road (30, 98) west to Lower Forest Pond shoreline (19, 98)
+    for (let x = 19; x <= 29; x++) {
+      this.carveRoadTile(x, 98, 'trail');
     }
 
     // B. Wild Meadows -> Highland Spring Lake Trail (25..30, y=14)

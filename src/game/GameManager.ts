@@ -5,6 +5,7 @@
 
 import * as Phaser from 'phaser';
 import { MAP_CONFIG, isStarterTool } from './constants';
+import type { CropSeedItemId } from './farming/cropCatalog';
 import { WorldScene } from './scenes/WorldScene';
 import { BuildingSystem } from './systems/BuildingSystem';
 import {
@@ -25,6 +26,7 @@ import {
   ClothingEquipmentSlot,
   FacingDirection,
   FarmPlotOwnerRecord,
+  FarmPlotWaterStateRecord,
   InventorySlot,
   ItemId,
   PlacedBuilding,
@@ -53,6 +55,7 @@ export class GameManager {
   public isSceneReady = false;
   public onSceneReady?: () => void;
   public onClothingChanged?: () => void;
+  public onPlantingSeedChange?: (seedItemId: CropSeedItemId | null) => void;
 
   private pendingJoystickVector = { x: 0, y: 0 };
   private pendingUiOverlayOpen = false;
@@ -207,6 +210,9 @@ export class GameManager {
     this.networkSystem.on('room_state', (evt) => {
       const syncState = evt.payload;
       if (!syncState) return;
+      if (syncState.worldClock) {
+        this.atmosphereSystem.syncServerClock(syncState.worldClock);
+      }
       this.applyAuthoritativeSnapshot({
         gold:
           syncState.goldLedgerVerified &&
@@ -220,6 +226,12 @@ export class GameManager {
             : undefined,
         ownedClothing: Array.isArray(syncState.ownedClothing) ? syncState.ownedClothing : undefined,
       });
+    });
+
+    this.networkSystem.on('world_clock', (evt) => {
+      if (evt.payload) {
+        this.atmosphereSystem.syncServerClock(evt.payload);
+      }
     });
 
     this.networkSystem.on('shop_trade_result', (evt) => {
@@ -289,6 +301,46 @@ export class GameManager {
         }
       }
     });
+
+    this.networkSystem.on('wildlife_attack_result', (evt) => {
+      const payload = evt.payload as { ok?: boolean; killed?: boolean; inventorySlots?: InventorySlot[] };
+      if (Array.isArray(payload?.inventorySlots)) {
+        this.applyAuthoritativeSnapshot({ inventorySlots: payload.inventorySlots });
+      }
+      if (payload?.killed) {
+        this.recordStat('totalGathered', 1);
+        void this.saveCurrentState(false);
+      }
+    });
+
+    this.networkSystem.on('mushroom_gather_result', (evt) => {
+      const payload = evt.payload as { ok?: boolean; inventorySlots?: InventorySlot[] };
+      if (Array.isArray(payload?.inventorySlots)) {
+        this.applyAuthoritativeSnapshot({ inventorySlots: payload.inventorySlots });
+      }
+      if (payload?.ok) {
+        this.recordStat('totalGathered', 1);
+        void this.saveCurrentState(false);
+      }
+    });
+
+    this.networkSystem.on('crop_action_result', (evt) => {
+      const payload = evt.payload as {
+        ok?: boolean;
+        action?: 'plant' | 'water' | 'harvest';
+        quantity?: number;
+        inventorySlots?: InventorySlot[];
+      };
+      if (Array.isArray(payload?.inventorySlots)) {
+        this.applyAuthoritativeSnapshot({ inventorySlots: payload.inventorySlots });
+      }
+      if (payload?.ok) {
+        if (payload.action === 'harvest' && typeof payload.quantity === 'number' && payload.quantity > 0) {
+          this.recordStat('totalGathered', payload.quantity);
+        }
+        void this.saveCurrentState(false);
+      }
+    });
   }
 
   public isOnlineEconomyVerified(): boolean {
@@ -313,6 +365,9 @@ export class GameManager {
     this.worldScene.isUiOverlayOpen = this.pendingUiOverlayOpen;
     this.worldScene.onToggleGate = (buildingId: string) => {
       this.toggleGate(buildingId);
+    };
+    this.worldScene.onPlantingSeedChange = (seedItemId: CropSeedItemId | null) => {
+      this.onPlantingSeedChange?.(seedItemId);
     };
     this.worldScene.onSceneReady = () => {
       this.isSceneReady = true;
@@ -392,6 +447,14 @@ export class GameManager {
   public setBuildMode(type: BuildingType | null, movingBuildingId?: string): void {
     if (this.worldScene) {
       this.worldScene.setBuildMode(type, movingBuildingId);
+    }
+  }
+
+  public setPlantingSeed(seedItemId: CropSeedItemId | null): void {
+    if (this.worldScene) {
+      this.worldScene.setPlantingSeed(seedItemId);
+    } else {
+      this.onPlantingSeedChange?.(seedItemId);
     }
   }
 
@@ -803,6 +866,79 @@ export class GameManager {
       });
 
       const sent = this.networkSystem.buyFarmPlot(plotId);
+      if (!sent && !settled) {
+        settled = true;
+        clearTimeout(timer);
+        unsub?.();
+        resolve({
+          ok: false,
+          plotId,
+          code: 'OFFLINE',
+          message: 'အွန်လိုင်းဆာဗာနှင့် ချိတ်ဆက်မှု ပြတ်တောက်နေပါသည်',
+        });
+      }
+    });
+  }
+
+  public waterFarmPlot(plotId: string): Promise<{
+    ok: boolean;
+    plotId: string;
+    code?: string;
+    message: string;
+    waterState?: FarmPlotWaterStateRecord;
+  }> {
+    if (this.networkSystem.status !== 'connected') {
+      return Promise.resolve({
+        ok: false,
+        plotId,
+        code: 'OFFLINE',
+        message: 'အွန်လိုင်းဆာဗာနှင့် ချိတ်ဆက်ထားမှသာ ရေလောင်းနိုင်ပါသည်',
+      });
+    }
+
+    return new Promise((resolve) => {
+      let settled = false;
+      let unsub: (() => void) | null = null;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        unsub?.();
+        resolve({
+          ok: false,
+          plotId,
+          code: 'TIMEOUT',
+          message: 'ဆာဗာမှ တုံ့ပြန်မှု ကြာမြင့်နေပါသည် — ခဏအကြာ ထပ်မံကြိုးစားပါ',
+        });
+      }, 6000);
+
+      unsub = this.networkSystem.on('farm_water_result', (evt) => {
+        const res = evt.payload as {
+          ok: boolean;
+          plotId: string;
+          code?: string;
+          reason?: string;
+          record?: FarmPlotWaterStateRecord;
+        };
+        if (!res || res.plotId !== plotId) return;
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        unsub?.();
+        if (res.ok) {
+          this.worldScene?.renderFarmPlotOwnershipOverlays();
+        }
+        resolve({
+          ok: res.ok,
+          plotId: res.plotId,
+          code: res.code,
+          message: res.ok
+            ? '💧 စိုက်ပျိုးမြေကွက်ကို ရေလောင်းပြီးပါပြီ'
+            : res.reason || 'စိုက်ပျိုးမြေကွက် ရေလောင်း၍မရပါ',
+          waterState: res.record,
+        });
+      });
+
+      const sent = this.networkSystem.waterFarmPlot(plotId);
       if (!sent && !settled) {
         settled = true;
         clearTimeout(timer);

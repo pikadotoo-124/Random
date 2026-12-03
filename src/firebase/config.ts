@@ -5,7 +5,13 @@
 
 import { initializeApp, getApps, getApp, FirebaseApp } from 'firebase/app';
 import { Auth, getAuth, GoogleAuthProvider } from 'firebase/auth';
-import { doc, Firestore, getDocFromServer, getFirestore } from 'firebase/firestore';
+import {
+  doc,
+  Firestore,
+  getDocFromServer,
+  getFirestore,
+  initializeFirestore,
+} from 'firebase/firestore';
 import productionAppletConfig from '../../firebase-applet-config.json';
 import { resolveClientFirebaseConfig } from '../../server/save/stagingIsolation';
 
@@ -45,8 +51,17 @@ let googleProviderInstance: GoogleAuthProvider = null as unknown as GoogleAuthPr
 
 if (resolvedClientConfig.ok) {
   app = getApps().length > 0 ? getApp() : initializeApp(resolvedClientConfig.config);
-  // CRITICAL: Keep explicit databaseId (Production named DB or Staging '(default)')
-  dbInstance = getFirestore(app, resolvedClientConfig.databaseId);
+  // CRITICAL: Keep explicit databaseId (Production named DB or Staging '(default)').
+  // Use HTTP long-polling in browsers to avoid WebChannel streaming XHR [code=unavailable] failures behind proxies/iframes.
+  const firestoreSettings =
+    typeof window !== 'undefined'
+      ? { experimentalForceLongPolling: true }
+      : {};
+  try {
+    dbInstance = initializeFirestore(app, firestoreSettings, resolvedClientConfig.databaseId);
+  } catch {
+    dbInstance = getFirestore(app, resolvedClientConfig.databaseId);
+  }
   authInstance = getAuth(app);
   googleProviderInstance = new GoogleAuthProvider();
 
@@ -65,11 +80,20 @@ export async function testConnection(): Promise<boolean> {
   if (!db || stagingFirebaseConfigError) {
     return false;
   }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return false;
+  }
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
     return true;
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
+  } catch (error: any) {
+    const code = typeof error?.code === 'string' ? error.code : '';
+    const message = error instanceof Error ? error.message : String(error ?? '');
+    if (
+      code === 'unavailable' ||
+      message.includes('the client is offline') ||
+      message.includes('Failed to get document because the client is offline')
+    ) {
       console.warn('Firebase client is offline or waiting for connection.');
       return false;
     }

@@ -276,6 +276,23 @@ export const CraftingModal: React.FC<CraftingModalProps> = ({
                 </div>
               )}
 
+              {selectedRecipe.requiresWorkbench && (
+                <div
+                  className={`flex items-center gap-2 p-2.5 rounded-xl border text-xs leading-snug ${
+                    isNearWorkbench
+                      ? 'bg-emerald-950/45 border-emerald-700/50 text-emerald-200'
+                      : 'bg-sky-950/45 border-sky-700/50 text-sky-200'
+                  }`}
+                >
+                  <Hammer size={15} className="shrink-0 text-sky-400" />
+                  <span>
+                    {isNearWorkbench
+                      ? 'လက်မှုလုပ်ငန်းခုံ (Workbench) အနီးတွင် ရှိနေပါသည် — ဖန်တီးနိုင်ပါပြီ'
+                      : 'လက်မှုလုပ်ငန်းခုံ (Workbench [33, 25]) အနီးတွင်သာ ဖန်တီးနိုင်သည်'}
+                  </span>
+                </div>
+              )}
+
               {!isNearWorkbench && !selectedRecipe.requiresCampfire && onGuideToCraftStation && (
                 <button
                   type="button"

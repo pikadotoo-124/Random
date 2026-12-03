@@ -211,10 +211,10 @@ export const TopNavHUD: React.FC<TopNavHUDProps> = ({
           )}
         </div>
 
-        {/* Burmese World Time & Weather Indicator */}
+        {/* Burmese World Time, Season & Weather Indicator (No Calendar UI) */}
         {atmosphere && (
           <div
-            title={`${atmosphere.phaseLabelMy} • ${atmosphere.weatherLabelMy}`}
+            title={`${atmosphere.seasonLabelMy} • ${atmosphere.phaseLabelMy} • ${atmosphere.weatherLabelMy}`}
             className={`flex items-center gap-1.5 ${UI_THEME.hudPill} px-2.5 py-2 sm:px-3 shrink-0`}
           >
             {atmosphere.phase === 'morning' && <Sunrise size={14} className="text-amber-300 shrink-0" />}
@@ -223,8 +223,12 @@ export const TopNavHUD: React.FC<TopNavHUDProps> = ({
             {atmosphere.phase === 'night' && <Moon size={14} className="text-indigo-300 shrink-0" />}
 
             <div className="flex items-center gap-1.5 text-[11px] sm:text-xs font-semibold text-stone-100 whitespace-nowrap leading-snug">
-              <span className="hidden md:inline text-amber-200">{atmosphere.phaseLabelMy}</span>
+              <span className="hidden md:inline text-emerald-300/95">
+                {atmosphere.season === 'rainy' ? '🌧️ မိုးရာသီ' : '☀️ နွေရာသီ'}
+              </span>
               <span className="hidden md:inline text-[#6e6456]">•</span>
+              <span className="hidden lg:inline text-amber-200">{atmosphere.phaseLabelMy}</span>
+              <span className="hidden lg:inline text-[#6e6456]">•</span>
               <span className="font-mono text-white">{atmosphere.formattedTimeMy}</span>
             </div>
 
