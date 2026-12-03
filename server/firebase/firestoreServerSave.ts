@@ -8,8 +8,9 @@ import {
   assertIsolatedFirestoreOperation,
   resolveAppEnvironment,
 } from '../save/stagingIsolation';
+import { MAP_CONFIG } from '../../src/game/constants';
 import { ClothingSystem } from '../../src/game/systems/ClothingSystem';
-import { normalizeFenceRotation } from '../../src/game/systems/FenceTopology';
+import { isFenceBuildingType, normalizeFenceRotation } from '../../src/game/systems/FenceTopology';
 import { getAuthoritativeFootprint } from '../../src/game/systems/LandOwnershipSystem';
 import {
   BuildingType,
@@ -33,6 +34,9 @@ const VALID_BUILDING_TYPES = new Set<BuildingType>([
   'house_medium',
   'house_large',
   'fence_wood',
+  'fence_gate',
+  'fence_gate_post',
+  'fence_corner_post',
   'campfire',
   'storage_box',
   'lantern',
@@ -174,9 +178,11 @@ export function buildAuthenticatedSaveCorsHeaders(
   return headers;
 }
 
-function clampCoord(val: unknown, fallback = 30): number {
+function clampCoord(val: unknown, axis: 'x' | 'y', fallback = 30): number {
   if (typeof val !== 'number' || !Number.isFinite(val)) return fallback;
-  return Math.max(0, Math.min(119, Math.round(val * 100) / 100));
+  const minVal = axis === 'x' ? MAP_CONFIG.MIN_X : MAP_CONFIG.MIN_Y;
+  const maxVal = axis === 'x' ? MAP_CONFIG.MAX_X : MAP_CONFIG.MAX_Y;
+  return Math.max(minVal, Math.min(maxVal, Math.round(val * 100) / 100));
 }
 
 function clampStat(val: unknown, fallback: number, max = 100_000_000): number {
@@ -283,8 +289,8 @@ export function validateAndSanitizeClientSaveBody(params: {
       ? body.playerName.trim().slice(0, 16)
       : params.fallbackPlayerName || 'Settler';
 
-  const positionX = clampCoord(body.positionX, 30);
-  const positionY = clampCoord(body.positionY, 30);
+  const positionX = clampCoord(body.positionX, 'x', 30);
+  const positionY = clampCoord(body.positionY, 'y', 30);
   const currentZone =
     typeof body.currentZone === 'string' && body.currentZone.trim()
       ? body.currentZone.trim().slice(0, 128)
@@ -350,8 +356,8 @@ export function validateAndSanitizeClientSaveBody(params: {
       continue;
     }
 
-    const tileX = Math.max(0, Math.min(119, Math.round(b.tileX)));
-    const tileY = Math.max(0, Math.min(119, Math.round(b.tileY)));
+    const tileX = Math.max(MAP_CONFIG.MIN_X, Math.min(MAP_CONFIG.MAX_X, Math.round(b.tileX)));
+    const tileY = Math.max(MAP_CONFIG.MIN_Y, Math.min(MAP_CONFIG.MAX_Y, Math.round(b.tileY)));
     const fp = getAuthoritativeFootprint(type);
     const createdAt =
       typeof b.createdAt === 'number' && Number.isFinite(b.createdAt) && b.createdAt > 0
@@ -371,10 +377,10 @@ export function validateAndSanitizeClientSaveBody(params: {
       tileY,
       width: fp.width,
       height: fp.height,
-      rotation:
-        type === 'fence_wood'
-          ? normalizeFenceRotation(typeof b.rotation === 'number' ? b.rotation : undefined)
-          : 0,
+      rotation: isFenceBuildingType(type)
+        ? normalizeFenceRotation(typeof b.rotation === 'number' ? b.rotation : undefined)
+        : 0,
+      ...(type === 'fence_gate' ? { isOpen: Boolean(b.isOpen) } : {}),
       ownerId: verifiedUid,
       placedBy:
         typeof b.placedBy === 'string' && b.placedBy.trim()

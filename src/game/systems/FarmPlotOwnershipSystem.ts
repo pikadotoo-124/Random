@@ -11,6 +11,7 @@ import {
   FarmPlotOwnersMap,
   PlacedBuilding,
 } from '../types';
+import { isFenceBuildingType } from './FenceTopology';
 import { MapSystem } from './MapSystem';
 
 export type FarmFenceValidationCode =
@@ -200,11 +201,11 @@ export function validateFarmFencePlacement(
     };
   }
 
-  if (candidate.type !== 'fence_wood' || !allTilesInsideSamePlot || candidate.width !== 1 || candidate.height !== 1) {
+  if (!isFenceBuildingType(candidate.type) || !allTilesInsideSamePlot || candidate.width !== 1 || candidate.height !== 1) {
     return {
       allowed: false,
       code: 'INVALID_FARM_BUILDING',
-      reason: 'စိုက်ပျိုးမြေကွက်ပေါ်တွင် သစ်သားခြံစည်းရိုး (Fence) ကိုသာ ဆောက်လုပ်နိုင်ပါသည်',
+      reason: 'စိုက်ပျိုးမြေကွက်ပေါ်တွင် ခြံစည်းရိုး (Fence / Gate / Post) များကိုသာ ဆောက်လုပ်နိုင်ပါသည်',
       plot: matchedPlot,
     };
   }
@@ -221,7 +222,7 @@ export function validateFarmFencePlacement(
     };
   }
 
-  const tile = mapSystem.tiles[ty]?.[tx];
+  const tile = mapSystem.getTile(tx, ty);
   if (tile === 'water' || tile === 'bridge' || tile === 'cliff') {
     return {
       allowed: false,

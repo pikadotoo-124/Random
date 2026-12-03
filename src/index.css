@@ -8,9 +8,11 @@
 
   body,
   html {
-    font-family: 'Plus Jakarta Sans', 'Noto Sans Myanmar', 'Padauk', system-ui, -apple-system, sans-serif;
-    line-height: 1.5;
+    font-family: 'Noto Sans Myanmar', 'Padauk', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    line-height: 1.55;
+    font-feature-settings: "kern" 1, "liga" 1;
     -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
     overscroll-behavior: none;
     touch-action: none;

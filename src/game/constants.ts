@@ -20,19 +20,37 @@ import {
 } from './types';
 
 export const MAP_CONFIG = {
-  WIDTH: 120,
-  HEIGHT: 120,
+  MIN_X: -32,
+  MAX_X: 119,
+  MIN_Y: 0,
+  MAX_Y: 119,
+  WIDTH: 152, // tx: -32..119 (Asymmetrical Westward Expansion preserving 0..119)
+  HEIGHT: 120, // ty: 0..119 (Zero expansion south of Silverbrook Creek)
   TILE_WIDTH: 64,
   TILE_HEIGHT: 32,
-  ORIGIN_X: 120 * 32, // Center horizontal offset for 120x120 isometric layout
+  ORIGIN_X: 152 * 32, // Horizontal offset keeping all tiles (-32..119, 0..119) at positive X
   ORIGIN_Y: 100,
 };
 
+/**
+ * Canonical World Compass & Coordinate Alignment:
+ * - North (မြောက်): -ty (W / Up)    -> Isometric Screen Upper-Right
+ * - South (တောင်):  +ty (S / Down)  -> Isometric Screen Lower-Left
+ * - West  (အနောက်): -tx (A / Left)  -> Isometric Screen Upper-Left
+ * - East  (အရှေ့):  +tx (D / Right) -> Isometric Screen Lower-Right
+ */
+export const WORLD_COMPASS = {
+  NORTH: { axis: 'y' as const, delta: -1, labelEn: 'N', labelMy: 'မြောက်', screenHint: '↗' },
+  SOUTH: { axis: 'y' as const, delta: 1, labelEn: 'S', labelMy: 'တောင်', screenHint: '↙' },
+  WEST: { axis: 'x' as const, delta: -1, labelEn: 'W', labelMy: 'အနောက်', screenHint: '↖' },
+  EAST: { axis: 'x' as const, delta: 1, labelEn: 'E', labelMy: 'အရှေ့', screenHint: '↘' },
+} as const;
+
 export const TOWN_PROTECTED_BOUNDS = {
-  minX: 21,
-  minY: 21,
+  minX: 10,
+  minY: 20,
   maxX: 39,
-  maxY: 39,
+  maxY: 40,
 };
 
 export const BUILDABLE_ZONE_BOUNDS = {
@@ -521,6 +539,36 @@ export const ITEMS: Record<ItemId, ItemDefinition> = {
     buyPrice: 8,
     maxStack: 99,
   },
+  fence_gate: {
+    id: 'fence_gate',
+    name: 'ခြံစည်းရိုးတံခါး (Fence Gate)',
+    category: 'building',
+    description: 'ခြံစည်းရိုးတန်းနှင့် အလိုအလျောက် ချိတ်ဆက်ပြီး [E] ဖြင့် ဖွင့်/ပိတ် ဖြတ်သန်းနိုင်သော သစ်သားတံခါး (၁×၁)။',
+    icon: '🚪',
+    sellPrice: 6,
+    buyPrice: 16,
+    maxStack: 99,
+  },
+  fence_gate_post: {
+    id: 'fence_gate_post',
+    name: 'ခြံတံခါးတိုင် (Gate Post)',
+    category: 'building',
+    description: 'ခြံစည်းရိုးတံခါးဘေးတွင် ခိုင်ခံ့စွာ စိုက်ထူနိုင်သော မီးအိမ်ပါ တံခါးတိုင် (၁×၁)။',
+    icon: '🪵',
+    sellPrice: 4,
+    buyPrice: 10,
+    maxStack: 99,
+  },
+  fence_corner_post: {
+    id: 'fence_corner_post',
+    name: 'ခြံထောင့်တိုင် (Corner Post)',
+    category: 'building',
+    description: 'ခြံစည်းရိုး ထောင့်ချိုးများတွင် သပ်ရပ်ခိုင်မာစွာ ချိတ်ဆက်ပေးသော ကျောက်ခြေခံထောင့်တိုင် (၁×၁)။',
+    icon: '🧱',
+    sellPrice: 5,
+    buyPrice: 12,
+    maxStack: 99,
+  },
   house_small: {
     id: 'house_small',
     name: 'သစ်သားအိမ်ငယ် (Cottage)',
@@ -656,6 +704,9 @@ export const MERCHANT_CATALOG: ShopCatalogEntry[] = [
   { id: 'stone', price: 6, category: 'building_materials' },
   { id: 'fiber', price: 3, category: 'building_materials' },
   { id: 'fence_wood', price: 8, category: 'building_materials' },
+  { id: 'fence_gate', price: 16, category: 'building_materials' },
+  { id: 'fence_gate_post', price: 10, category: 'building_materials' },
+  { id: 'fence_corner_post', price: 12, category: 'building_materials' },
   { id: 'campfire', price: 18, category: 'building_materials' },
   { id: 'storage_box', price: 35, category: 'building_materials' },
   { id: 'house_small', price: 120, category: 'building_materials' },
@@ -693,6 +744,34 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
     ingredients: [
       { item: 'wood', quantity: 2 },
       { item: 'fiber', quantity: 1 },
+    ],
+  },
+  {
+    id: 'craft_fence_gate',
+    resultItem: 'fence_gate',
+    resultCount: 1,
+    ingredients: [
+      { item: 'wood', quantity: 3 },
+      { item: 'stone', quantity: 1 },
+      { item: 'fiber', quantity: 1 },
+    ],
+  },
+  {
+    id: 'craft_fence_gate_post',
+    resultItem: 'fence_gate_post',
+    resultCount: 2,
+    ingredients: [
+      { item: 'wood', quantity: 2 },
+      { item: 'stone', quantity: 1 },
+    ],
+  },
+  {
+    id: 'craft_fence_corner_post',
+    resultItem: 'fence_corner_post',
+    resultCount: 2,
+    ingredients: [
+      { item: 'wood', quantity: 2 },
+      { item: 'stone', quantity: 2 },
     ],
   },
   {
@@ -771,11 +850,11 @@ export const ZONES: ZoneDefinition[] = [
   {
     id: 'main_city',
     name: 'ဗဟိုမြို့တော်ရွာ (Village Town Center)',
-    description: 'Random City ၏ အချက်အချာကျသော ကျေးရွာဗဟို။ ကုန်စုံဆိုင်၊ လက်မှုလုပ်ငန်းခုံနှင့် ပန်းခြံငယ် တည်ရှိသည်။',
-    minX: 21,
-    minY: 21,
+    description: 'Random City ၏ အချက်အချာကျသော ကျေးရွာဗဟို။ ကုန်စုံဆိုင်၊ မြို့တော်ခန်းမ၊ တည်းခိုခန်း၊ လက်မှုလုပ်ငန်းခုံနှင့် ပန်းခြံငယ်များ တည်ရှိသည်။',
+    minX: 10,
+    minY: 20,
     maxX: 39,
-    maxY: 39,
+    maxY: 40,
     color: '#d97706',
   },
   {
@@ -791,18 +870,18 @@ export const ZONES: ZoneDefinition[] = [
   {
     id: 'lake',
     name: 'မှန်ကြည်ရေကန် (Mirror Lake)',
-    description: 'ငါးများ ပေါများပြီး သဲသောင်ကမ်းခြေရှိသည့် ကြည်လင်သော သဘာဝရေကန်။',
-    minX: 4,
-    minY: 38,
+    description: 'ငါးများ ပေါများပြီး သဲသောင်ကမ်းခြေနှင့် အနောက်ဘက် ရေလက်ကြားများရှိသည့် ကြည်လင်သော သဘာဝရေကန်။',
+    minX: -24,
+    minY: 44,
     maxX: 40,
-    maxY: 90,
+    maxY: 84,
     color: '#0284c7',
   },
   {
     id: 'grassland',
     name: 'ပန်းခင်းမြက်ခင်းပြင် (Wild Meadows)',
     description: 'တောယုန်နှင့် တောသမင်များ လွတ်လပ်စွာ ကျက်စားနေသော မြက်ခင်းပြင်။',
-    minX: 4,
+    minX: -28,
     minY: 4,
     maxX: 36,
     maxY: 36,
@@ -829,13 +908,23 @@ export const ZONES: ZoneDefinition[] = [
     color: '#854d0e',
   },
   {
+    id: 'west_commons',
+    name: 'အနောက်ဘက် လွင်ပြင် (Western Commons)',
+    description: 'မြို့တော်အနောက်ဘက်နှင့် မှန်ကြည်ရေကန်တစ်ဝိုက်ရှိ စိမ်းလန်းသော တောတန်းနှင့် မြက်ခင်းလွင်ပြင်။',
+    minX: -32,
+    minY: 0,
+    maxX: 9,
+    maxY: 114,
+    color: '#4d7c0f',
+  },
+  {
     id: 'gathering_area',
     name: 'ကျောက်တောင်နှင့် ဆင်ခြေဖုံး (Quarry & Outskirts)',
     description: 'ကျောက်တုံးများနှင့် သဘာဝသယံဇာတများ ကြွယ်ဝသည့် ကျောက်တောင်ဆင်ခြေဖုံး နယ်မြေ။',
-    minX: 0,
-    minY: 0,
-    maxX: 119,
-    maxY: 119,
+    minX: MAP_CONFIG.MIN_X,
+    minY: MAP_CONFIG.MIN_Y,
+    maxX: MAP_CONFIG.MAX_X,
+    maxY: MAP_CONFIG.MAX_Y,
     color: '#78716c',
   },
 ];
@@ -857,7 +946,7 @@ export const ZONE_SIGNPOSTS: ZoneSignpostDef[] = [
     id: 'sign_town_north',
     zoneId: 'main_city',
     tileX: 28,
-    tileY: 21,
+    tileY: 20,
     label: '🏘️ ဗဟိုမြို့တော် (Town Center)',
     shortLabel: 'Town Center',
     color: '#fde047',
@@ -873,18 +962,29 @@ export const ZONE_SIGNPOSTS: ZoneSignpostDef[] = [
     shortLabel: 'Wild Meadows',
     color: '#bef264',
     facing: 'left',
-    hint: 'မြက်ခင်းပြင်နှင့် တောင်ပေါ်ရေကန် (Highland Spring Lake)',
+    hint: 'မြောက်ဘက်: မြက်ခင်းပြင်နှင့် တောင်ပေါ်ရေကန်',
   },
   {
     id: 'sign_mirror_lake',
     zoneId: 'lake',
-    tileX: 19,
-    tileY: 29,
+    tileX: 9,
+    tileY: 33,
     label: '🌊 မှန်ကြည်ရေကန် (Mirror Lake)',
     shortLabel: 'Mirror Lake',
     color: '#7dd3fc',
     facing: 'left',
-    hint: 'အနောက်ဘက်လမ်းအတိုင်း မှန်ကြည်ရေကန် ငါးမျှားကမ်းခြေသို့',
+    hint: 'အနောက်ဘက်လမ်းအတိုင်း မှန်ကြည်ရေကန်နှင့် အနောက်ကမ်းခြေသို့',
+  },
+  {
+    id: 'sign_west_commons',
+    zoneId: 'west_commons',
+    tileX: -16,
+    tileY: 29,
+    label: '🌾 အနောက်ဘက် လွင်ပြင် (Western Commons)',
+    shortLabel: 'Western Commons',
+    color: '#bef264',
+    facing: 'left',
+    hint: 'တောင်ဘက်: မှန်ကြည်ရေကန် နေဝင်ဆည်းဆာတံတား | မြောက်ဘက်: မြက်ခင်းပြင်',
   },
   {
     id: 'sign_whispering_forest',
@@ -1060,6 +1160,30 @@ export const SCENIC_FISHING_PIERS: readonly ScenicPierDefinition[] = [
     ],
   },
   {
+    id: 'pier_mirror_lake_west',
+    name: 'မှန်ကြည်ရေကန် အနောက်ဘက် နေဝင်ဆည်းဆာတံတား (Mirror Lake Sunset Pier)',
+    approachTrailTiles: [
+      [-18, 63],
+      [-17, 63],
+      [-16, 63],
+    ],
+    deckTiles: [
+      [-15, 63],
+      [-14, 63],
+      [-13, 63],
+      [-12, 62],
+      [-11, 62],
+      [-12, 63],
+      [-11, 63],
+      [-12, 64],
+      [-11, 64],
+    ],
+    fishSpots: [
+      [-10, 63],
+      [-11, 65],
+    ],
+  },
+  {
     id: 'pier_silverbrook_lookout',
     name: 'ငွေချောင်းတံတား ရှုခင်းသာစင် (Silverbrook River Overlook Deck)',
     approachTrailTiles: [],
@@ -1072,4 +1196,3 @@ export const SCENIC_FISHING_PIERS: readonly ScenicPierDefinition[] = [
     fishSpots: [[89, 68]],
   },
 ];
-

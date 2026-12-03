@@ -4,7 +4,7 @@
  */
 
 import * as Phaser from 'phaser';
-import { isStarterTool } from './constants';
+import { MAP_CONFIG, isStarterTool } from './constants';
 import { WorldScene } from './scenes/WorldScene';
 import { BuildingSystem } from './systems/BuildingSystem';
 import {
@@ -116,8 +116,8 @@ export class GameManager {
       const rawY = saved.position?.tileY ?? 30;
       const safePos = this.mapSystem.findNearestWalkableTile(rawX, rawY);
       this.initialPosition = {
-        tileX: safePos.snapped ? safePos.tileX : Math.max(0, Math.min(119, rawX)),
-        tileY: safePos.snapped ? safePos.tileY : Math.max(0, Math.min(119, rawY)),
+        tileX: safePos.snapped ? safePos.tileX : Math.max(MAP_CONFIG.MIN_X, Math.min(MAP_CONFIG.MAX_X, rawX)),
+        tileY: safePos.snapped ? safePos.tileY : Math.max(MAP_CONFIG.MIN_Y, Math.min(MAP_CONFIG.MAX_Y, rawY)),
         facingDirection,
       };
       this.hasHydrated = true;
@@ -311,6 +311,9 @@ export class GameManager {
     this.worldScene = new WorldScene();
     this.worldScene.joystickVector = { ...this.pendingJoystickVector };
     this.worldScene.isUiOverlayOpen = this.pendingUiOverlayOpen;
+    this.worldScene.onToggleGate = (buildingId: string) => {
+      this.toggleGate(buildingId);
+    };
     this.worldScene.onSceneReady = () => {
       this.isSceneReady = true;
       if (this.worldScene) {
@@ -446,6 +449,27 @@ export class GameManager {
       this.saveCurrentState(false);
     }
     return success;
+  }
+
+  public toggleGate(buildingId: string): boolean {
+    if (this.userId && this.networkSystem.status !== 'connected') {
+      this.worldScene?.onPlacementNotice?.(
+        'အွန်လိုင်းဆာဗာနှင့် ချိတ်ဆက်ထားမှသာ တံခါးဖွင့်/ပိတ်နိုင်ပါသည်',
+        'error'
+      );
+      return false;
+    }
+    const toggled = this.buildingSystem.toggleGate(buildingId, this.mapSystem);
+    if (!toggled) return false;
+
+    this.worldScene?.renderPlacedBuildings();
+    this.networkSystem.toggleGate(buildingId);
+    this.worldScene?.onPlacementNotice?.(
+      toggled.isOpen ? '🚪 ခြံစည်းရိုးတံခါး ဖွင့်လိုက်ပါပြီ' : '🚪 ခြံစည်းရိုးတံခါး ပိတ်လိုက်ပါပြီ',
+      'info'
+    );
+    this.saveCurrentState(false);
+    return true;
   }
 
   public zoomIn(): void {

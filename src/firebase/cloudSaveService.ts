@@ -19,8 +19,10 @@ import {
   PlayerStats,
   PlayerWorldChanges,
 } from '../game/types';
+import { MAP_CONFIG } from '../game/constants';
 import { BuildingSystem } from '../game/systems/BuildingSystem';
 import { ClothingSystem } from '../game/systems/ClothingSystem';
+import { isFenceBuildingType } from '../game/systems/FenceTopology';
 import { CURRENT_SAVE_VERSION, SavedGameState, SaveSystem } from '../game/systems/SaveSystem';
 
 export interface UserProfileDoc {
@@ -716,11 +718,11 @@ export class CloudSaveService {
 
       const safePosX =
         typeof playerDoc.positionX === 'number' && Number.isFinite(playerDoc.positionX)
-          ? Math.max(0, Math.min(119, playerDoc.positionX))
+          ? Math.max(MAP_CONFIG.MIN_X, Math.min(MAP_CONFIG.MAX_X, playerDoc.positionX))
           : 30;
       const safePosY =
         typeof playerDoc.positionY === 'number' && Number.isFinite(playerDoc.positionY)
-          ? Math.max(0, Math.min(119, playerDoc.positionY))
+          ? Math.max(MAP_CONFIG.MIN_Y, Math.min(MAP_CONFIG.MAX_Y, playerDoc.positionY))
           : 30;
       const safeGold =
         typeof playerDoc.gold === 'number' && Number.isFinite(playerDoc.gold)
@@ -761,7 +763,8 @@ export class CloudSaveService {
           ...b,
           width: b.width || fp.width,
           height: b.height || fp.height,
-          rotation: b.type === 'fence_wood' ? BuildingSystem.normalizeRotation(b.rotation) : 0,
+          rotation: isFenceBuildingType(b.type) ? BuildingSystem.normalizeRotation(b.rotation) : 0,
+          isOpen: b.type === 'fence_gate' ? Boolean(b.isOpen) : undefined,
           ownerId: b.ownerId || uid,
           storage: restoredStorage,
         };
@@ -837,11 +840,17 @@ export class CloudSaveService {
 
     const safePosX =
       typeof state.position?.tileX === 'number' && Number.isFinite(state.position.tileX)
-        ? Math.max(0, Math.min(119, Math.round(state.position.tileX * 100) / 100))
+        ? Math.max(
+            MAP_CONFIG.MIN_X,
+            Math.min(MAP_CONFIG.MAX_X, Math.round(state.position.tileX * 100) / 100)
+          )
         : 30;
     const safePosY =
       typeof state.position?.tileY === 'number' && Number.isFinite(state.position.tileY)
-        ? Math.max(0, Math.min(119, Math.round(state.position.tileY * 100) / 100))
+        ? Math.max(
+            MAP_CONFIG.MIN_Y,
+            Math.min(MAP_CONFIG.MAX_Y, Math.round(state.position.tileY * 100) / 100)
+          )
         : 30;
 
     const serializedBuildings: PlacedBuilding[] = state.buildings.slice(0, 500).map((b) => {
@@ -853,7 +862,8 @@ export class CloudSaveService {
         tileY: b.tileY,
         width: b.width || fp.width,
         height: b.height || fp.height,
-        rotation: b.type === 'fence_wood' ? BuildingSystem.normalizeRotation(b.rotation) : 0,
+        rotation: isFenceBuildingType(b.type) ? BuildingSystem.normalizeRotation(b.rotation) : 0,
+        ...(b.type === 'fence_gate' ? { isOpen: Boolean(b.isOpen) } : {}),
         ownerId: uid,
         placedBy: b.placedBy || state.player.name,
         createdAt: b.createdAt,

@@ -22,6 +22,12 @@ export const FENCE_BIT_SW = 8;
 export const FENCE_RAW_WOOD_COST = 2;
 export const FENCE_RAW_FIBER_COST = 1;
 
+export type ModularFenceType =
+  | 'fence_wood'
+  | 'fence_gate'
+  | 'fence_gate_post'
+  | 'fence_corner_post';
+
 export interface FenceVisualMaskInfo {
   mask: number;
   rawMask: number;
@@ -34,8 +40,10 @@ export interface ContinuousFenceCostPlan {
   source: 'bag' | 'raw' | 'insufficient';
   inBag: number;
   woodHave: number;
+  stoneHave: number;
   fiberHave: number;
   missingWood: number;
+  missingStone: number;
   missingFiber: number;
 }
 
@@ -44,10 +52,29 @@ export function normalizeFenceRotation(rot?: number): FenceRotation {
   return (((Math.round(rot) % 4) + 4) % 4) as FenceRotation;
 }
 
-export function buildFenceCoordSet(buildings: ReadonlyArray<Pick<PlacedBuilding, 'type' | 'tileX' | 'tileY'>>): Set<string> {
+export function isFenceBuildingType(type: BuildingType | string): type is ModularFenceType {
+  return (
+    type === 'fence_wood' ||
+    type === 'fence_gate' ||
+    type === 'fence_gate_post' ||
+    type === 'fence_corner_post'
+  );
+}
+
+export function isFenceGateType(type: BuildingType | string): boolean {
+  return type === 'fence_gate';
+}
+
+export function isFencePostType(type: BuildingType | string): boolean {
+  return type === 'fence_gate_post' || type === 'fence_corner_post';
+}
+
+export function buildFenceCoordSet(
+  buildings: ReadonlyArray<Pick<PlacedBuilding, 'type' | 'tileX' | 'tileY'>>
+): Set<string> {
   const set = new Set<string>();
   for (const b of buildings) {
-    if (b.type === 'fence_wood') {
+    if (isFenceBuildingType(b.type)) {
       set.add(`${b.tileX}_${b.tileY}`);
     }
   }
@@ -55,15 +82,16 @@ export function buildFenceCoordSet(buildings: ReadonlyArray<Pick<PlacedBuilding,
 }
 
 /**
- * Computes isometric connection bitmask for a fence at (tileX, tileY).
- * Isolated fences (no neighboring fences) fall back to straight panel mask 5 (NW-SE) or 10 (NE-SW)
- * according to rotation % 2.
+ * Computes isometric connection bitmask and visual texture key for modular fence components
+ * (`fence_wood`, `fence_gate`, `fence_gate_post`, `fence_corner_post`) at `(tileX, tileY)`.
  */
 export function computeFenceConnectionMask(
   buildingsOrSet: ReadonlyArray<Pick<PlacedBuilding, 'type' | 'tileX' | 'tileY'>> | ReadonlySet<string>,
   tileX: number,
   tileY: number,
-  rotation?: number
+  rotation?: number,
+  type: BuildingType = 'fence_wood',
+  isOpen = false
 ): FenceVisualMaskInfo {
   const fenceCoords =
     buildingsOrSet instanceof Set
@@ -78,7 +106,40 @@ export function computeFenceConnectionMask(
 
   const normRot = normalizeFenceRotation(rotation);
   const braced = normRot >= 2;
-  const mask = rawMask === 0 ? (normRot % 2 === 0 ? FENCE_BIT_NW | FENCE_BIT_SE : FENCE_BIT_NE | FENCE_BIT_SW) : rawMask;
+  const fallbackMask = normRot % 2 === 0 ? FENCE_BIT_NW | FENCE_BIT_SE : FENCE_BIT_NE | FENCE_BIT_SW;
+
+  if (type === 'fence_gate') {
+    const axis = normRot % 2 === 0 ? 'nw_se' : 'ne_sw';
+    const mask = rawMask === 0 ? fallbackMask : rawMask;
+    const textureKey = `obj_fence_gate_${isOpen ? 'open' : 'closed'}_${axis}`;
+    return {
+      mask,
+      rawMask,
+      braced: false,
+      textureKey,
+    };
+  }
+
+  if (type === 'fence_gate_post') {
+    return {
+      mask: rawMask,
+      rawMask,
+      braced: false,
+      textureKey: `obj_fence_gate_post_m${rawMask}`,
+    };
+  }
+
+  if (type === 'fence_corner_post') {
+    const mask = rawMask;
+    return {
+      mask,
+      rawMask,
+      braced: false,
+      textureKey: `obj_fence_corner_post_m${mask}`,
+    };
+  }
+
+  const mask = rawMask === 0 ? fallbackMask : rawMask;
   const textureKey = `obj_fence_wood_${braced ? 'b_' : ''}m${mask}`;
 
   return {
@@ -89,14 +150,37 @@ export function computeFenceConnectionMask(
   };
 }
 
+export function getFenceRawMaterialRequirement(fenceType: ModularFenceType = 'fence_wood'): {
+  wood: number;
+  stone: number;
+  fiber: number;
+} {
+  switch (fenceType) {
+    case 'fence_gate':
+      return { wood: 3, stone: 1, fiber: 1 };
+    case 'fence_gate_post':
+      return { wood: 2, stone: 1, fiber: 0 };
+    case 'fence_corner_post':
+      return { wood: 2, stone: 2, fiber: 0 };
+    case 'fence_wood':
+    default:
+      return { wood: FENCE_RAW_WOOD_COST, stone: 0, fiber: FENCE_RAW_FIBER_COST };
+  }
+}
+
 /**
- * Resolves exact placement resource plan for continuous fence building:
- * Consumes strictly 1 unit per fence (either 1 crafted `fence_wood` from bag, or converts 2 wood + 1 fiber -> 1 fence).
+ * Resolves exact placement resource plan for continuous fence/gate/post building:
+ * Consumes strictly 1 unit per placement (either 1 crafted piece from bag, or converts exact raw materials).
  */
-export function getContinuousFenceCostPlan(inventory: InventorySystem): ContinuousFenceCostPlan {
-  const inBag = inventory.getItemCount('fence_wood');
+export function getContinuousFenceCostPlan(
+  inventory: InventorySystem,
+  fenceType: ModularFenceType = 'fence_wood'
+): ContinuousFenceCostPlan {
+  const inBag = inventory.getItemCount(fenceType);
   const woodHave = inventory.getItemCount('wood');
+  const stoneHave = inventory.getItemCount('stone');
   const fiberHave = inventory.getItemCount('fiber');
+  const req = getFenceRawMaterialRequirement(fenceType);
 
   if (inBag >= 1) {
     return {
@@ -104,20 +188,24 @@ export function getContinuousFenceCostPlan(inventory: InventorySystem): Continuo
       source: 'bag',
       inBag,
       woodHave,
+      stoneHave,
       fiberHave,
       missingWood: 0,
+      missingStone: 0,
       missingFiber: 0,
     };
   }
 
-  if (woodHave >= FENCE_RAW_WOOD_COST && fiberHave >= FENCE_RAW_FIBER_COST) {
+  if (woodHave >= req.wood && stoneHave >= req.stone && fiberHave >= req.fiber) {
     return {
       canAfford: true,
       source: 'raw',
       inBag,
       woodHave,
+      stoneHave,
       fiberHave,
       missingWood: 0,
+      missingStone: 0,
       missingFiber: 0,
     };
   }
@@ -127,27 +215,40 @@ export function getContinuousFenceCostPlan(inventory: InventorySystem): Continuo
     source: 'insufficient',
     inBag,
     woodHave,
+    stoneHave,
     fiberHave,
-    missingWood: Math.max(0, FENCE_RAW_WOOD_COST - woodHave),
-    missingFiber: Math.max(0, FENCE_RAW_FIBER_COST - fiberHave),
+    missingWood: Math.max(0, req.wood - woodHave),
+    missingStone: Math.max(0, req.stone - stoneHave),
+    missingFiber: Math.max(0, req.fiber - fiberHave),
   };
 }
 
 /**
- * Formats concise Burmese insufficient-wood/fiber guidance message when continuous fence placement stops.
+ * Formats concise Burmese insufficient-materials guidance message when continuous fence placement stops.
  */
-export function formatFenceInsufficientMessage(plan: ContinuousFenceCostPlan): string {
+export function formatFenceInsufficientMessage(
+  plan: ContinuousFenceCostPlan,
+  fenceType: ModularFenceType = 'fence_wood'
+): string {
+  const req = getFenceRawMaterialRequirement(fenceType);
   const parts: string[] = [];
   if (plan.missingWood > 0) {
-    parts.push(`သစ်သား ${plan.missingWood} ခု ထပ်လိုသည် (စုစုပေါင်း ${FENCE_RAW_WOOD_COST} ခုလို)`);
+    parts.push(`သစ်သား ${plan.missingWood} ခု ထပ်လိုသည်`);
+  }
+  if (plan.missingStone > 0) {
+    parts.push(`ကျောက်တုံး ${plan.missingStone} ခု ထပ်လိုသည်`);
   }
   if (plan.missingFiber > 0) {
     parts.push(`အမျှင် ${plan.missingFiber} ခု ထပ်လိုသည်`);
   }
   if (parts.length === 0) {
-    return `ခြံစည်းရိုး ၁ ခုဆောက်ရန် သစ်သား ${FENCE_RAW_WOOD_COST} + အမျှင် ${FENCE_RAW_FIBER_COST} လိုအပ်ပါသည်`;
+    const reqParts: string[] = [];
+    if (req.wood > 0) reqParts.push(`သစ်သား ${req.wood}`);
+    if (req.stone > 0) reqParts.push(`ကျောက်တုံး ${req.stone}`);
+    if (req.fiber > 0) reqParts.push(`အမျှင် ${req.fiber}`);
+    return `ဆောက်လုပ်ရန် ${reqParts.join(' + ')} လိုအပ်ပါသည်`;
   }
-  return `သစ်သား/ပစ္စည်း မလုံလောက်၍ ခြံစည်းရိုးဆောက်ခြင်း ရပ်နားလိုက်ပါသည် — ${parts.join('၊ ')}`;
+  return `ပစ္စည်း မလုံလောက်၍ ဆောက်လုပ်ခြင်း ရပ်နားလိုက်ပါသည် — ${parts.join('၊ ')}`;
 }
 
 /**
@@ -179,8 +280,4 @@ export function getNextContinuousFenceTile(
   }
 
   return null;
-}
-
-export function isFenceBuildingType(type: BuildingType): boolean {
-  return type === 'fence_wood';
 }

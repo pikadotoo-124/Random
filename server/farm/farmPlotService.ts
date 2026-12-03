@@ -24,6 +24,11 @@ import {
   normalizeFarmPlotOwners,
   sanitizeOwnerName,
 } from '../../src/game/systems/FarmPlotOwnershipSystem';
+import {
+  formatFenceInsufficientMessage,
+  getFenceRawMaterialRequirement,
+  isFenceBuildingType,
+} from '../../src/game/systems/FenceTopology';
 import { canOwnerModifyBuilding } from '../../src/game/systems/LandOwnershipSystem';
 import {
   CRAFTING_RECIPE_MAP,
@@ -1422,17 +1427,38 @@ export class FarmPlotServerLedger {
 
     try {
       if (!isMove) {
-        if (buildingType === 'fence_wood' && useRawFenceMaterials) {
-          if (!hasItemInSlots(inv, 'wood', 2) || !hasItemInSlots(inv, 'fiber', 1)) {
+        if (isFenceBuildingType(buildingType) && useRawFenceMaterials) {
+          const req = getFenceRawMaterialRequirement(buildingType);
+          const woodHave = inv.filter((s) => s.item === 'wood').reduce((acc, s) => acc + s.quantity, 0);
+          const stoneHave = inv.filter((s) => s.item === 'stone').reduce((acc, s) => acc + s.quantity, 0);
+          const fiberHave = inv.filter((s) => s.item === 'fiber').reduce((acc, s) => acc + s.quantity, 0);
+          const hasWood = req.wood <= 0 || woodHave >= req.wood;
+          const hasStone = req.stone <= 0 || stoneHave >= req.stone;
+          const hasFiber = req.fiber <= 0 || fiberHave >= req.fiber;
+          if (!hasWood || !hasStone || !hasFiber) {
             return {
               ok: false,
               inventorySlots: cloneSlots(prevInv),
               code: 'INSUFFICIENT_ITEMS',
-              reason: 'ခြံစည်းရိုးဆောက်ရန် သစ်သား ၂ ခု နှင့် အမျှင် ၁ ခု လိုအပ်ပါသည်',
+              reason: formatFenceInsufficientMessage(
+                {
+                  canAfford: false,
+                  source: 'insufficient',
+                  inBag: 0,
+                  woodHave,
+                  stoneHave,
+                  fiberHave,
+                  missingWood: Math.max(0, req.wood - woodHave),
+                  missingStone: Math.max(0, req.stone - stoneHave),
+                  missingFiber: Math.max(0, req.fiber - fiberHave),
+                },
+                buildingType
+              ),
             };
           }
-          removeItemFromSlots(inv, 'wood', 2);
-          removeItemFromSlots(inv, 'fiber', 1);
+          if (req.wood > 0) removeItemFromSlots(inv, 'wood', req.wood);
+          if (req.stone > 0) removeItemFromSlots(inv, 'stone', req.stone);
+          if (req.fiber > 0) removeItemFromSlots(inv, 'fiber', req.fiber);
         } else {
           if (!hasItemInSlots(inv, buildingType, 1)) {
             return {

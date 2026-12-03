@@ -17,6 +17,7 @@ import {
   isTileInsideFarmPlot,
   validateFarmFencePlacement,
 } from './FarmPlotOwnershipSystem';
+import { isFenceBuildingType } from './FenceTopology';
 import { MapSystem } from './MapSystem';
 import {
   FARM_LANDMARK_OCCUPIED_TILES,
@@ -58,6 +59,9 @@ const VALID_BUILDING_TYPES = new Set<BuildingType>([
   'house_medium',
   'house_large',
   'fence_wood',
+  'fence_gate',
+  'fence_gate_post',
+  'fence_corner_post',
   'campfire',
   'storage_box',
   'lantern',
@@ -124,7 +128,7 @@ export function isHomesteadClaimableTile(mapSystem: MapSystem, tx: number, ty: n
   ) {
     return false;
   }
-  const tile = mapSystem.tiles[ty][tx];
+  const tile = mapSystem.getTile(tx, ty);
   if (tile !== 'grass' && tile !== 'sand') {
     return false;
   }
@@ -234,7 +238,7 @@ export function computeOwnershipClaims(
         const ty = b.tileY + dy;
         addClaim(ownerKey, tx, ty, isLegacy);
         if (
-          (isHouseBuildingType(b.type) || b.type === 'fence_wood') &&
+          (isHouseBuildingType(b.type) || isFenceBuildingType(b.type)) &&
           !isTileInsideFarmPlot(tx, ty)
         ) {
           barriers.add(`${tx}_${ty}`);
@@ -246,7 +250,7 @@ export function computeOwnershipClaims(
       const list = ownerHouses.get(ownerKey) || [];
       list.push(b);
       ownerHouses.set(ownerKey, list);
-    } else if (b.type === 'fence_wood' && !isTileInsideFarmPlot(b.tileX, b.tileY)) {
+    } else if (isFenceBuildingType(b.type) && !isTileInsideFarmPlot(b.tileX, b.tileY)) {
       const list = ownerFences.get(ownerKey) || [];
       list.push(b);
       ownerFences.set(ownerKey, list);
@@ -499,7 +503,7 @@ export function validateServerOrClientBuild(
   }
 
   // 4. Simulate post-build claims to enforce fair per-player max claim cap
-  if (isHouseBuildingType(candidate.type) || candidate.type === 'fence_wood') {
+  if (isHouseBuildingType(candidate.type) || isFenceBuildingType(candidate.type)) {
     const simulated: PlacedBuilding[] = [
       ...filteredExisting,
       {

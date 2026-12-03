@@ -4,6 +4,7 @@
  */
 
 import { User } from 'firebase/auth';
+import { MAP_CONFIG } from '../game/constants';
 import { CloudSaveService, UserProfileDoc } from './cloudSaveService';
 import { SavedGameState } from '../game/systems/SaveSystem';
 
@@ -114,10 +115,10 @@ export function validateSharedWorldBackupObject(parsed: any): SharedWorldBackupP
       typeof b.tileY !== 'number' ||
       !Number.isFinite(b.tileX) ||
       !Number.isFinite(b.tileY) ||
-      b.tileX < 0 ||
-      b.tileX > 119 ||
-      b.tileY < 0 ||
-      b.tileY > 119
+      b.tileX < MAP_CONFIG.MIN_X ||
+      b.tileX > MAP_CONFIG.MAX_X ||
+      b.tileY < MAP_CONFIG.MIN_Y ||
+      b.tileY > MAP_CONFIG.MAX_Y
     ) {
       throw new Error(`Backup ဖိုင်ရှိ Building #${i + 1} အချက်အလက် မပြည့်စုံပါ။`);
     }

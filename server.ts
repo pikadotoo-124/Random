@@ -19,7 +19,7 @@ import {
 import { PlacedBuilding } from './src/game/types';
 import { ClothingSystem } from './src/game/systems/ClothingSystem';
 import { LAKESIDE_DOUBLE_BENCHES, getLakesideBenchById } from './src/game/data/LakesideBenches';
-import { normalizeFenceRotation } from './src/game/systems/FenceTopology';
+import { isFenceBuildingType, normalizeFenceRotation } from './src/game/systems/FenceTopology';
 import {
   createAuthoritativeServerMap,
   getAuthoritativeFootprint,
@@ -779,7 +779,10 @@ export async function createServer(options?: {
               tileY: Math.round(building.tileY),
               ownerId: playerId,
               placedBy: building.placedBy || player?.playerName || playerId,
-              rotation: building.type === 'fence_wood' ? normalizeFenceRotation(building.rotation) : 0,
+              rotation: isFenceBuildingType(building.type) ? normalizeFenceRotation(building.rotation) : 0,
+              ...(building.type === 'fence_gate'
+                ? { isOpen: isMove ? Boolean(prevBuilding?.isOpen) : Boolean(building.isOpen) }
+                : {}),
               storage:
                 building.type === 'storage_box'
                   ? isMove
@@ -1228,6 +1231,40 @@ export async function createServer(options?: {
             const playerId = sockets.get(ws);
             if (!playerId) return;
             releasePlayerBenchSeat(playerId, true);
+            break;
+          }
+
+          case 'c:toggle_gate': {
+            const playerId = sockets.get(ws);
+            if (!playerId) return;
+            const player = players.get(playerId);
+            if (!player) return;
+
+            const buildingId = typeof msg.payload?.buildingId === 'string' ? msg.payload.buildingId : '';
+            if (!buildingId) return;
+
+            const target = placedBuildings.find((b) => b.id === buildingId);
+            if (!target || target.type !== 'fence_gate') return;
+
+            if (Math.hypot(player.positionX - target.tileX, player.positionY - target.tileY) > 4.2) {
+              ws.send(JSON.stringify({
+                type: 's:error',
+                payload: { code: 'GATE_TOO_FAR', message: 'တံခါးနှင့် အနီးကပ်သွားပြီးမှ ဖွင့်/ပိတ်ပါ' },
+              }));
+              return;
+            }
+
+            target.isOpen = !Boolean(target.isOpen);
+            if (options?.persistEconomy) {
+              await options.persistEconomy(farmLedger.getEconomyPersistPayload());
+            }
+            broadcast({
+              type: 's:gate_toggled',
+              payload: {
+                buildingId: target.id,
+                isOpen: Boolean(target.isOpen),
+              },
+            });
             break;
           }
 

@@ -4,7 +4,8 @@
  */
 
 import React, { useState } from 'react';
-import { Trash2, Move, Package, X, AlertTriangle, MapPin } from 'lucide-react';
+import { Trash2, Move, Package, X, AlertTriangle, MapPin, DoorOpen } from 'lucide-react';
+import { isFenceBuildingType } from '../game/systems/FenceTopology';
 import { PlacedBuilding } from '../game/types';
 import { UI_THEME } from './uiTheme';
 
@@ -13,6 +14,7 @@ interface BuildingManageModalProps {
   onMove: (building: PlacedBuilding) => void;
   onDemolish: (building: PlacedBuilding) => void;
   onOpenStorage?: (building: PlacedBuilding) => void;
+  onToggleGate?: (building: PlacedBuilding) => void;
   onClose: () => void;
 }
 
@@ -21,6 +23,7 @@ export const BuildingManageModal: React.FC<BuildingManageModalProps> = ({
   onMove,
   onDemolish,
   onOpenStorage,
+  onToggleGate,
   onClose,
 }) => {
   const [isConfirmingDemolish, setIsConfirmingDemolish] = useState(false);
@@ -54,6 +57,27 @@ export const BuildingManageModal: React.FC<BuildingManageModalProps> = ({
           size: '၁x၁ ကွက်',
           icon: '🪵',
           desc: 'အိမ်ခြံဝင်း ကာရံထားသော သစ်သားစည်းရိုး',
+        };
+      case 'fence_gate':
+        return {
+          name: 'ခြံစည်းရိုးတံခါး (Fence Gate)',
+          size: '၁x၁ ကွက်',
+          icon: '🚪',
+          desc: '[E] ဖြင့် ဖွင့်/ပိတ် ဖြတ်သန်းနိုင်သော ခြံစည်းရိုးတံခါး',
+        };
+      case 'fence_gate_post':
+        return {
+          name: 'ခြံတံခါးတိုင် (Gate Post)',
+          size: '၁x၁ ကွက်',
+          icon: '🪵',
+          desc: 'တံခါးပေါက်ဘေးတွင် အလှဆင်ခိုင်ခံ့စေသော မီးအိမ်ထိပ်တိုင်',
+        };
+      case 'fence_corner_post':
+        return {
+          name: 'ခြံထောင့်တိုင် (Corner Post)',
+          size: '၁x၁ ကွက်',
+          icon: '🧱',
+          desc: 'ခြံစည်းရိုးထောင့်ချိုးများတွင် ကျောက်ခြေခံတိုင်ဖြင့် ချိတ်ဆက်ပေးသည်',
         };
       case 'campfire':
         return {
@@ -139,11 +163,19 @@ export const BuildingManageModal: React.FC<BuildingManageModalProps> = ({
                 </span>
                 <span>•</span>
                 <span>{info.size}</span>
-                {building.type === 'fence_wood' && (
+                {isFenceBuildingType(building.type) && (
                   <>
                     <span>•</span>
                     <span className="text-amber-300">
                       {(building.rotation ?? 0) % 2 === 0 ? '↖↘ တန်းလျက်' : '↗↙ ၉၀° လှည့်'}
+                    </span>
+                  </>
+                )}
+                {building.type === 'fence_gate' && (
+                  <>
+                    <span>•</span>
+                    <span className={building.isOpen ? 'text-emerald-300 font-semibold' : 'text-stone-300'}>
+                      {building.isOpen ? 'ဖွင့်ထားသည်' : 'ပိတ်ထားသည်'}
                     </span>
                   </>
                 )}
@@ -170,6 +202,20 @@ export const BuildingManageModal: React.FC<BuildingManageModalProps> = ({
 
               {/* Action Buttons */}
               <div className="space-y-2.5 pt-1">
+                {building.type === 'fence_gate' && onToggleGate && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onToggleGate(building);
+                      onClose();
+                    }}
+                    className="w-full py-3 px-4 rounded-xl bg-emerald-500/18 border border-emerald-500/45 hover:bg-emerald-500/28 text-emerald-200 font-bold text-xs flex items-center justify-center gap-2 transition cursor-pointer active:scale-[0.98]"
+                  >
+                    <DoorOpen size={16} />
+                    <span>{building.isOpen ? '🚪 တံခါးပိတ်မည်' : '🚪 တံခါးဖွင့်မည်'}</span>
+                  </button>
+                )}
+
                 {building.type === 'storage_box' && onOpenStorage && (
                   <button
                     type="button"
@@ -194,7 +240,7 @@ export const BuildingManageModal: React.FC<BuildingManageModalProps> = ({
                 >
                   <Move size={16} className="text-sky-400" />
                   <span>
-                    {building.type === 'fence_wood'
+                    {isFenceBuildingType(building.type)
                       ? 'နေရာရွှေ့ / လှည့်မည်'
                       : 'အဆောက်အအုံ နေရာရွှေ့ပြောင်းမည်'}
                   </span>

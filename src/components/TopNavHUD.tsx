@@ -12,7 +12,6 @@ import {
   Sunset,
   Backpack,
   Hammer,
-  Home,
   Map as MapIcon,
   MessageSquare,
   Minus,
@@ -20,6 +19,7 @@ import {
   Settings,
   Shield,
   RefreshCw,
+  UtensilsCrossed,
 } from 'lucide-react';
 import { PlayerProfile } from '../game/types';
 import { ConnectionStatus } from '../game/multiplayer/types';
@@ -32,7 +32,7 @@ interface TopNavHUDProps {
   coins: number;
   currentZone: string;
   coords: { x: number; y: number };
-  onOpenModal: (modal: 'inventory' | 'crafting' | 'shop' | 'building' | 'map' | 'settings' | 'admin') => void;
+  onOpenModal: (modal: 'inventory' | 'food' | 'building' | 'map' | 'shop' | 'shop_info' | 'settings' | 'admin') => void;
   onZoomIn: () => void;
   onZoomOut: () => void;
   isBuildMode: boolean;
@@ -291,38 +291,8 @@ export const TopNavHUD: React.FC<TopNavHUDProps> = ({
           </button>
         </div>
 
-        {/* Primary Menu Buttons */}
+        {/* Primary Menu Buttons (Strictly 4 Primary Icons: Map, Food, Build & Craft, Bag) */}
         <div className={`flex items-center gap-0.5 sm:gap-1 ${UI_THEME.hudPill} p-1`}>
-          <button
-            type="button"
-            onClick={() => onOpenModal('inventory')}
-            title="ခရီးသွားလွယ်အိတ် [I]"
-            className="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-stone-200 hover:text-white hover:bg-[#2a241c] transition cursor-pointer"
-          >
-            <Backpack size={15} className="text-amber-400 shrink-0" />
-            <span className="hidden lg:inline">ပစ္စည်းအိတ် [I]</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onOpenModal('crafting')}
-            title="ပစ္စည်းဖန်တီးခြင်း [C]"
-            className="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-stone-200 hover:text-white hover:bg-[#2a241c] transition cursor-pointer"
-          >
-            <Hammer size={15} className="text-sky-400 shrink-0" />
-            <span className="hidden lg:inline">ဖန်တီးခြင်း [C]</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onOpenModal('building')}
-            title="အဆောက်အအုံဆောက်လုပ်ခြင်း [B]"
-            className="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-stone-200 hover:text-white hover:bg-[#2a241c] transition cursor-pointer"
-          >
-            <Home size={15} className="text-emerald-400 shrink-0" />
-            <span className="hidden lg:inline">ဆောက်လုပ်ခြင်း [B]</span>
-          </button>
-
           <button
             type="button"
             onClick={() => onOpenModal('map')}
@@ -331,6 +301,36 @@ export const TopNavHUD: React.FC<TopNavHUDProps> = ({
           >
             <MapIcon size={15} className="text-indigo-400 shrink-0" />
             <span className="hidden lg:inline">မြေပုံ [M]</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onOpenModal('food')}
+            title="အစားအသောက်နှင့် ချက်ပြုတ်ခြင်း [F]"
+            className="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-stone-200 hover:text-white hover:bg-[#2a241c] transition cursor-pointer"
+          >
+            <UtensilsCrossed size={15} className="text-orange-400 shrink-0" />
+            <span className="hidden lg:inline">အစားအသောက် [F]</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onOpenModal('building')}
+            title="ဆောက်လုပ် & ဖန်တီးခြင်း [B / C]"
+            className="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-stone-200 hover:text-white hover:bg-[#2a241c] transition cursor-pointer"
+          >
+            <Hammer size={15} className="text-emerald-400 shrink-0" />
+            <span className="hidden lg:inline">ဆောက်လုပ် &amp; ဖန်တီး [B]</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onOpenModal('inventory')}
+            title="ခရီးသွားလွယ်အိတ် [I]"
+            className="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-stone-200 hover:text-white hover:bg-[#2a241c] transition cursor-pointer"
+          >
+            <Backpack size={15} className="text-amber-400 shrink-0" />
+            <span className="hidden lg:inline">ပစ္စည်းအိတ် [I]</span>
           </button>
 
           {onToggleChat && (

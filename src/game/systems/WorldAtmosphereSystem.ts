@@ -289,10 +289,12 @@ export function getBuildingLightAnchors(
     | 'house_florist'
     | 'house_clothing'
     | 'town_house'
+    | 'house_town_hall'
+    | 'house_inn'
 ): BuildingGlowAnchor {
   let tileW = 2;
   let tileH = 2;
-  let wallH = 46;
+  let wallH = 56;
   let upperH = 0;
   const doorSide: 'left' | 'right' = 'left';
   let footprintScale = 0.94;
@@ -300,32 +302,38 @@ export function getBuildingLightAnchors(
 
   switch (buildingKind) {
     case 'house_small':
-      tileW = 2; tileH = 2; wallH = 46; upperH = 0; footprintScale = 0.94;
+      tileW = 2; tileH = 2; wallH = 56; upperH = 0; footprintScale = 0.94;
       break;
     case 'house_medium':
-      tileW = 3; tileH = 2; wallH = 44; upperH = 30; footprintScale = 0.94;
+      tileW = 3; tileH = 2; wallH = 54; upperH = 36; footprintScale = 0.94;
       break;
     case 'house_large':
-      tileW = 3; tileH = 3; wallH = 48; upperH = 34; footprintScale = 0.95;
+      tileW = 3; tileH = 3; wallH = 58; upperH = 40; footprintScale = 0.95;
       break;
     case 'house_bakery':
-      tileW = 3; tileH = 2; wallH = 48; upperH = 0; footprintScale = 0.94;
+      tileW = 3; tileH = 2; wallH = 56; upperH = 0; footprintScale = 0.94;
       break;
     case 'house_general':
-      tileW = 3; tileH = 2; wallH = 44; upperH = 24; footprintScale = 0.94;
+      tileW = 3; tileH = 2; wallH = 52; upperH = 30; footprintScale = 0.94;
       break;
     case 'house_grocery':
-      tileW = 3; tileH = 2; wallH = 48; upperH = 0; footprintScale = 0.94;
+      tileW = 3; tileH = 2; wallH = 56; upperH = 0; footprintScale = 0.94;
       break;
     case 'house_blacksmith':
-      tileW = 3; tileH = 2; wallH = 48; upperH = 0; footprintScale = 0.94; hasForgeHearth = true;
+      tileW = 3; tileH = 2; wallH = 56; upperH = 0; footprintScale = 0.94; hasForgeHearth = true;
       break;
     case 'house_florist':
     case 'house_clothing':
-      tileW = 2; tileH = 2; wallH = 46; upperH = 0; footprintScale = 0.94;
+      tileW = 2; tileH = 2; wallH = 54; upperH = 0; footprintScale = 0.94;
       break;
     case 'town_house':
-      tileW = 2; tileH = 2; wallH = 40; upperH = 26; footprintScale = 0.94;
+      tileW = 2; tileH = 2; wallH = 50; upperH = 32; footprintScale = 0.94;
+      break;
+    case 'house_town_hall':
+      tileW = 3; tileH = 2; wallH = 56; upperH = 34; footprintScale = 0.94;
+      break;
+    case 'house_inn':
+      tileW = 3; tileH = 2; wallH = 54; upperH = 36; footprintScale = 0.94;
       break;
   }
 
@@ -340,7 +348,7 @@ export function getBuildingLightAnchors(
   });
 
   const plinthH = 11;
-  const winH = Math.min(14, Math.max(10, wallH - plinthH - 16));
+  const winH = Math.min(16, Math.max(11, wallH - plinthH - 18));
   const groundCenterY = -(plinthH + 7 + winH / 2);
 
   const windows: Array<{ dx: number; dy: number; side: 'left' | 'right' }> = [];
@@ -350,7 +358,7 @@ export function getBuildingLightAnchors(
     windows.push({ dx: wL.dx, dy: wL.dy, side: 'left' });
     const wR = lerp(bottom, right, 0.405, groundCenterY);
     windows.push({ dx: wR.dx, dy: wR.dy, side: 'right' });
-    sconce = lerp(left, bottom, 0.49, -(plinthH + 22));
+    sconce = lerp(left, bottom, 0.49, -(plinthH + 25));
   }
 
   if (hasForgeHearth) {

@@ -5,6 +5,7 @@
 
 import React from 'react';
 import { Check, X, Move, AlertCircle, MapPin, RotateCw } from 'lucide-react';
+import { isFenceBuildingType } from '../game/systems/FenceTopology';
 import { BuildingType, FenceRotation } from '../game/types';
 import { UI_THEME } from './uiTheme';
 
@@ -45,6 +46,12 @@ export const BuildingPlacementHUD: React.FC<BuildingPlacementHUDProps> = ({
         return { name: 'စံအိမ်ကြီး', size: '၃×၃', icon: '🏰' };
       case 'fence_wood':
         return { name: 'သစ်သားခြံစည်းရိုး', size: '၁×၁', icon: '🪵' };
+      case 'fence_gate':
+        return { name: 'ခြံစည်းရိုးတံခါး (Gate)', size: '၁×၁', icon: '🚪' };
+      case 'fence_gate_post':
+        return { name: 'ခြံတံခါးတိုင်', size: '၁×၁', icon: '🪵' };
+      case 'fence_corner_post':
+        return { name: 'ခြံထောင့်တိုင်', size: '၁×၁', icon: '🧱' };
       case 'campfire':
         return { name: 'မီးဖို', size: '၁×၁', icon: '🔥' };
       case 'storage_box':
@@ -80,7 +87,7 @@ export const BuildingPlacementHUD: React.FC<BuildingPlacementHUDProps> = ({
   };
 
   const info = getBuildingLabel(buildingType);
-  const isFence = buildingType === 'fence_wood';
+  const isFence = isFenceBuildingType(buildingType);
 
   const stopProp = (e: React.SyntheticEvent) => {
     e.stopPropagation();

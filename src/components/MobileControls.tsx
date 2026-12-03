@@ -4,12 +4,12 @@
  */
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Backpack, Hammer, Home, Map as MapIcon } from 'lucide-react';
+import { Backpack, Hammer, Map as MapIcon, UtensilsCrossed } from 'lucide-react';
 
 interface MobileControlsProps {
   onJoystickMove: (x: number, y: number) => void;
   onInteract: () => void;
-  onOpenModal: (modal: 'inventory' | 'crafting' | 'building' | 'map') => void;
+  onOpenModal: (modal: 'inventory' | 'food' | 'building' | 'map') => void;
   hasNearbyInteraction?: boolean;
   isBuildMode?: boolean;
   isModalOpen?: boolean;
@@ -284,32 +284,32 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
             </button>
             <button
               type="button"
-              aria-label="ပစ္စည်းဖန်တီးခြင်း"
-              title="ပစ္စည်းဖန်တီးခြင်း"
+              aria-label="အစားအသောက်နှင့် ချက်ပြုတ်ခြင်း"
+              title="အစားအသောက်"
               onClick={(e) => {
                 e.stopPropagation();
-                onOpenModal('crafting');
+                onOpenModal('food');
               }}
-              className="w-11 h-11 rounded-full bg-[#1a1713]/92 border border-[#4a4134] hover:border-[#6a5c4a] flex items-center justify-center text-sky-400 active:scale-90 transition shadow-lg cursor-pointer"
+              className="w-11 h-11 rounded-full bg-[#1a1713]/92 border border-[#4a4134] hover:border-[#6a5c4a] flex items-center justify-center text-orange-400 active:scale-90 transition shadow-lg cursor-pointer"
             >
-              <Hammer size={18} />
+              <UtensilsCrossed size={18} />
             </button>
             <button
               type="button"
-              aria-label="ဆောက်လုပ်ခြင်း"
-              title="ဆောက်လုပ်ခြင်း"
+              aria-label="ဆောက်လုပ် & ဖန်တီးခြင်း"
+              title="ဆောက်လုပ် & ဖန်တီး"
               onClick={(e) => {
                 e.stopPropagation();
                 onOpenModal('building');
               }}
               className="w-11 h-11 rounded-full bg-[#1a1713]/92 border border-[#4a4134] hover:border-[#6a5c4a] flex items-center justify-center text-emerald-400 active:scale-90 transition shadow-lg cursor-pointer"
             >
-              <Home size={18} />
+              <Hammer size={18} />
             </button>
             <button
               type="button"
               aria-label="ခရီးသွားလွယ်အိတ်"
-              title="ခရီးသွားလွယ်အိတ်"
+              title="ပစ္စည်းအိတ်"
               onClick={(e) => {
                 e.stopPropagation();
                 onOpenModal('inventory');

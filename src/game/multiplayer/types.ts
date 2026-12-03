@@ -160,6 +160,12 @@ export type ClientMessage =
       payload: Record<string, never>;
     }
   | {
+      type: 'c:toggle_gate';
+      payload: {
+        buildingId: string;
+      };
+    }
+  | {
       type: 'c:discard_item';
       payload: {
         txId?: string;
@@ -291,6 +297,13 @@ export type ServerMessage =
       type: 's:bench_state';
       payload: {
         benchSeats: Record<string, [string | null, string | null]>;
+      };
+    }
+  | {
+      type: 's:gate_toggled';
+      payload: {
+        buildingId: string;
+        isOpen: boolean;
       };
     }
   | {

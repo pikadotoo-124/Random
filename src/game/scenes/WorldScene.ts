@@ -33,11 +33,12 @@ import { BuildingSystem } from '../systems/BuildingSystem';
 import { ClothingSystem } from '../systems/ClothingSystem';
 import { CraftingSystem } from '../systems/CraftingSystem';
 import {
-  buildFenceCoordSet,
   computeFenceConnectionMask,
   formatFenceInsufficientMessage,
   getContinuousFenceCostPlan,
+  getFenceRawMaterialRequirement,
   getNextContinuousFenceTile,
+  isFenceBuildingType,
 } from '../systems/FenceTopology';
 import {
   formatFarmSignboardText,
@@ -95,6 +96,7 @@ import {
   ZoneDefinition,
 } from '../types';
 import { SoundSynth } from '../utils/SoundSynth';
+import { createCrispWorldText } from '../utils/WorldText';
 
 export interface FishingHudState {
   active: boolean;
@@ -140,6 +142,7 @@ export class WorldScene extends Phaser.Scene {
   private keyS!: Phaser.Input.Keyboard.Key;
   private keyD!: Phaser.Input.Keyboard.Key;
   private keyE!: Phaser.Input.Keyboard.Key;
+  private keyF!: Phaser.Input.Keyboard.Key;
   private keyI!: Phaser.Input.Keyboard.Key;
   private keyB!: Phaser.Input.Keyboard.Key;
   private keyC!: Phaser.Input.Keyboard.Key;
@@ -724,7 +727,7 @@ export class WorldScene extends Phaser.Scene {
   public onFishingStateChange?: (state: FishingHudState | null) => void;
   public onAtmosphereChange?: (snapshot: AtmosphereSnapshot) => void;
   public onMerchantGuideChange?: (guide: MerchantGuideInfo | null) => void;
-  public onOpenUIModal?: (modal: 'inventory' | 'crafting' | 'shop' | 'clothing_shop' | 'building' | 'map' | 'storage', data?: any) => void;
+  public onOpenUIModal?: (modal: 'inventory' | 'crafting' | 'food' | 'shop' | 'clothing_shop' | 'building' | 'map' | 'storage', data?: any) => void;
   public onStateChanged?: () => void;
   public onMovementCheckpoint?: (immediate: boolean) => void;
   public onResourceGathered?: () => void;
@@ -742,6 +745,7 @@ export class WorldScene extends Phaser.Scene {
   }) => void;
   public onPlacementNotice?: (message: string, tone?: 'info' | 'warning' | 'error') => void;
   public onSelectPlacedBuilding?: (building: PlacedBuilding) => void;
+  public onToggleGate?: (buildingId: string) => void;
   public onSelectFarmPlot?: (plot: FarmPlotDefinition) => void;
   public isSceneReady = false;
   public onSceneReady?: () => void;
@@ -775,6 +779,7 @@ export class WorldScene extends Phaser.Scene {
   public isNearCampfire = false;
   public nearbyStorageChest: PlacedBuilding | null = null;
   public nearbyPlacedBuilding: PlacedBuilding | null = null;
+  public nearbyGateBuilding: PlacedBuilding | null = null;
   public nearbyDoubleBench: LakesideDoubleBenchDef | null = null;
   public nearbyVillageNpc: { role: string; title: string; subtitle: string; message: string } | null = null;
   public nearbySignpost: ZoneSignpostDef | null = null;
@@ -1121,17 +1126,16 @@ export class WorldScene extends Phaser.Scene {
           }
         };
 
-        const endLy = Math.min(size, this.mapSystem.height - chunk.ty0);
-        const endLx = Math.min(size, this.mapSystem.width - chunk.tx0);
-
-        for (let ly = 0; ly < endLy; ly++) {
+        for (let ly = 0; ly < size; ly++) {
           const ty = chunk.ty0 + ly;
-          for (let lx = 0; lx < endLx; lx++) {
+          if (ty < this.mapSystem.minY || ty > this.mapSystem.maxY) continue;
+          for (let lx = 0; lx < size; lx++) {
             const tx = chunk.tx0 + lx;
+            if (tx < this.mapSystem.minX || tx > this.mapSystem.maxX) continue;
             const px = 288 + (lx - ly) * 32;
             const py = (lx + ly) * 16;
 
-            const tileType = this.mapSystem.tiles[ty][tx];
+            const tileType = this.mapSystem.getTile(tx, ty);
             const textureKey = this.getTerrainVariantKey(tileType, tx, ty);
             drawTileTex(textureKey, px, py);
 
@@ -1245,16 +1249,20 @@ export class WorldScene extends Phaser.Scene {
       else this.bridgeApproachLookup.set(k, [ap.key]);
     }
 
-    // 0. Partition 120x120 terrain/roads/transitions into 10x10 isometric chunks (144 chunks total),
+    // 0. Partition terrain/roads/transitions into 10x10 isometric chunks (supporting minX..maxX),
     // baking ONLY chunks near initial camera/player spawn synchronously so startup completes in milliseconds.
     const chunkSize = WorldScene.GROUND_CHUNK_SIZE;
-    const chunksX = Math.ceil(this.mapSystem.width / chunkSize);
-    const chunksY = Math.ceil(this.mapSystem.height / chunkSize);
-    const spawnCx = Math.floor(Math.max(0, Math.min(this.mapSystem.width - 1, this.playerTileX)) / chunkSize);
-    const spawnCy = Math.floor(Math.max(0, Math.min(this.mapSystem.height - 1, this.playerTileY)) / chunkSize);
+    const minCx = Math.floor(this.mapSystem.minX / chunkSize);
+    const maxCx = Math.floor(this.mapSystem.maxX / chunkSize);
+    const minCy = Math.floor(this.mapSystem.minY / chunkSize);
+    const maxCy = Math.floor(this.mapSystem.maxY / chunkSize);
+    const clampedSpawnX = Math.max(this.mapSystem.minX, Math.min(this.mapSystem.maxX, this.playerTileX));
+    const clampedSpawnY = Math.max(this.mapSystem.minY, Math.min(this.mapSystem.maxY, this.playerTileY));
+    const spawnCx = Math.floor(clampedSpawnX / chunkSize);
+    const spawnCy = Math.floor(clampedSpawnY / chunkSize);
 
-    for (let cy = 0; cy < chunksY; cy++) {
-      for (let cx = 0; cx < chunksX; cx++) {
+    for (let cy = minCy; cy <= maxCy; cy++) {
+      for (let cx = minCx; cx <= maxCx; cx++) {
         const tx0 = cx * chunkSize;
         const ty0 = cy * chunkSize;
         const anchor = MapSystem.tileToWorld(tx0, ty0);
@@ -1278,9 +1286,9 @@ export class WorldScene extends Phaser.Scene {
 
     const resourceCoordSet = new Set(this.resourceSystem.nodes.map((n) => `${n.tileX}_${n.tileY}`));
 
-    for (let ty = 0; ty < this.mapSystem.height; ty++) {
-      for (let tx = 0; tx < this.mapSystem.width; tx++) {
-        const tileType = this.mapSystem.tiles[ty][tx];
+    for (let ty = this.mapSystem.minY; ty <= this.mapSystem.maxY; ty++) {
+      for (let tx = this.mapSystem.minX; tx <= this.mapSystem.maxX; tx++) {
+        const tileType = this.mapSystem.getTile(tx, ty);
         const { x, y } = MapSystem.tileToWorld(tx, ty);
 
         // 0C. Elevated Wooden Bridge & Scenic Pier Decks (sorted cleanly below player shadows & above water effects)
@@ -1326,11 +1334,15 @@ export class WorldScene extends Phaser.Scene {
 
         // 1. Towering Mountain Silhouettes, Cliff Boulders & Foothill Shadows
         if (tileType === 'cliff') {
-          if ((tx % 4 === 0 && ty <= 4) || (tx >= 85 && ty % 4 === 0 && ty <= 10)) {
+          if (
+            (Math.abs(tx) % 4 === 0 && ty <= 4) ||
+            (tx >= 85 && ty % 4 === 0 && ty <= 10) ||
+            (tx <= this.mapSystem.minX + 2 && ty % 5 === 0 && ty <= 106)
+          ) {
             const ridge = this.add.sprite(x, y + 10, 'obj_mountain_ridge');
             ridge.setOrigin(0.5, 0.85);
             ridge.setDepth((tx + ty) * 100 + 40);
-          } else if ((tx * 7 + ty * 11) % 5 === 0) {
+          } else if (Math.abs(tx * 7 + ty * 11) % 5 === 0) {
             const boulder = this.add.sprite(x, y + 14, 'obj_cliff_rock');
             boulder.setOrigin(0.5, 0.8);
             boulder.setDepth((tx + ty) * 100 + 35);
@@ -1338,8 +1350,8 @@ export class WorldScene extends Phaser.Scene {
 
           if (
             this.mapSystem.isTileInBounds(tx, ty + 1) &&
-            this.mapSystem.tiles[ty + 1][tx] !== 'cliff' &&
-            this.mapSystem.tiles[ty + 1][tx] !== 'water'
+            this.mapSystem.getTile(tx, ty + 1) !== 'cliff' &&
+            this.mapSystem.getTile(tx, ty + 1) !== 'water'
           ) {
             this.add
               .image(x + 4, y + 26, 'shadow_round')
@@ -1517,7 +1529,7 @@ export class WorldScene extends Phaser.Scene {
         }
 
         // 2B. Biome-Aware Natural Ground Details (never placed inside Town Plaza, Homestead lots, or Harvestable Resource tiles)
-        if (tileType === 'grass' && !this.mapSystem.collisionMap[ty][tx] && !resourceCoordSet.has(`${tx}_${ty}`)) {
+        if (tileType === 'grass' && !this.mapSystem.hasCollision(tx, ty) && !resourceCoordSet.has(`${tx}_${ty}`)) {
           const inTown =
             tx >= TOWN_PROTECTED_BOUNDS.minX &&
             tx <= TOWN_PROTECTED_BOUNDS.maxX &&
@@ -1683,21 +1695,22 @@ export class WorldScene extends Phaser.Scene {
 
       let badge = this.farmPlotLabels.get(plot.id);
       if (!badge) {
-        badge = this.add
-          .text(badgePos.x, badgePos.y + badgeOffsetY, labelText, {
-            fontSize: '10px',
-            fontFamily: 'sans-serif',
-            fontStyle: 'bold',
+        badge = createCrispWorldText(
+          this,
+          badgePos.x,
+          badgePos.y + badgeOffsetY,
+          labelText,
+          'farmPlot',
+          {
             color: textColor,
             backgroundColor: bgColor,
-            padding: { x: 6, y: 3 },
-          })
+          }
+        )
           .setOrigin(0.5, 1)
-          .setDepth(25034)
-          .setResolution(2);
+          .setDepth(25034);
         this.farmPlotLabels.set(plot.id, badge);
       } else {
-        badge.setPosition(badgePos.x, badgePos.y + badgeOffsetY);
+        badge.setPosition(Math.round(badgePos.x), Math.round(badgePos.y + badgeOffsetY));
         badge.setText(labelText);
         badge.setColor(textColor);
         badge.setBackgroundColor(bgColor);
@@ -1735,7 +1748,7 @@ export class WorldScene extends Phaser.Scene {
     for (let i = 0; i < preferredSeeds.length; i++) {
       const [sx, sy, vx, vy] = preferredSeeds[i];
       let waterTile: { tx: number; ty: number } | null = null;
-      if (this.mapSystem.isTileInBounds(sx, sy) && this.mapSystem.tiles[sy][sx] === 'water') {
+      if (this.mapSystem.isTileInBounds(sx, sy) && this.mapSystem.getTile(sx, sy) === 'water') {
         waterTile = { tx: sx, ty: sy };
       } else {
         for (let r = 1; r <= 4 && !waterTile; r++) {
@@ -1743,7 +1756,7 @@ export class WorldScene extends Phaser.Scene {
             for (let dx = -r; dx <= r && !waterTile; dx++) {
               const cx = sx + dx;
               const cy = sy + dy;
-              if (this.mapSystem.isTileInBounds(cx, cy) && this.mapSystem.tiles[cy][cx] === 'water') {
+              if (this.mapSystem.isTileInBounds(cx, cy) && this.mapSystem.getTile(cx, cy) === 'water') {
                 waterTile = { tx: cx, ty: cy };
               }
             }
@@ -1777,9 +1790,9 @@ export class WorldScene extends Phaser.Scene {
     const spotSet = new Set(
       this.resourceSystem.nodes.filter((n) => n.type === 'lake_fish').map((n) => `${n.tileX}_${n.tileY}`)
     );
-    for (let ty = 4; ty < this.mapSystem.height - 4; ty++) {
-      for (let tx = 4; tx < this.mapSystem.width - 4; tx++) {
-        if (this.mapSystem.tiles[ty][tx] !== 'water') continue;
+    for (let ty = this.mapSystem.minY + 4; ty <= this.mapSystem.maxY - 4; ty++) {
+      for (let tx = this.mapSystem.minX + 4; tx <= this.mapSystem.maxX - 4; tx++) {
+        if (this.mapSystem.getTile(tx, ty) !== 'water') continue;
         if (spotSet.has(`${tx}_${ty}`)) continue;
         const depth = this.mapSystem.getWaterDepth(tx, ty);
         if (depth < 0.44) continue;
@@ -1836,26 +1849,47 @@ export class WorldScene extends Phaser.Scene {
     rotation: FenceRotation = 0,
     tileX?: number,
     tileY?: number,
-    fenceCoords?: ReadonlySet<string>
+    fenceSource?: ReadonlyArray<PlacedBuilding> | ReadonlySet<string>,
+    isOpen = false
   ): { tex: string; originY: number } {
+    if (isFenceBuildingType(type)) {
+      const rot = BuildingSystem.normalizeRotation(rotation);
+      if (tileX !== undefined && tileY !== undefined) {
+        const info = computeFenceConnectionMask(
+          fenceSource ?? this.buildingSystem.buildings,
+          tileX,
+          tileY,
+          rot,
+          type,
+          isOpen
+        );
+        return { tex: info.textureKey, originY: 38 / 56 };
+      }
+      if (type === 'fence_gate') {
+        const axis = rot % 2 === 0 ? 'nw_se' : 'ne_sw';
+        return {
+          tex: `obj_fence_gate_${isOpen ? 'open' : 'closed'}_${axis}`,
+          originY: 38 / 56,
+        };
+      }
+      const baseMask = rot % 2 === 0 ? 5 : 10;
+      if (type === 'fence_gate_post') {
+        return { tex: `obj_fence_gate_post_m${baseMask}`, originY: 38 / 56 };
+      }
+      if (type === 'fence_corner_post') {
+        return { tex: `obj_fence_corner_post_m${baseMask}`, originY: 38 / 56 };
+      }
+      const braced = rot >= 2;
+      return { tex: `obj_fence_wood_${braced ? 'b_' : ''}m${baseMask}`, originY: 38 / 56 };
+    }
+
     switch (type) {
       case 'house_small':
-        return { tex: 'obj_house_small', originY: 132 / 176 };
+        return { tex: 'obj_house_small', originY: 158 / 204 };
       case 'house_medium':
-        return { tex: 'obj_house_medium', originY: 158 / 212 };
+        return { tex: 'obj_house_medium', originY: 186 / 244 };
       case 'house_large':
-        return { tex: 'obj_house_large', originY: 178 / 242 };
-      case 'fence_wood': {
-        const rot = BuildingSystem.normalizeRotation(rotation);
-        if (tileX !== undefined && tileY !== undefined) {
-          const coords = fenceCoords ?? buildFenceCoordSet(this.buildingSystem.buildings);
-          const info = computeFenceConnectionMask(coords, tileX, tileY, rot);
-          return { tex: info.textureKey, originY: 38 / 56 };
-        }
-        const baseMask = rot % 2 === 0 ? 5 : 10;
-        const braced = rot >= 2;
-        return { tex: `obj_fence_wood_${braced ? 'b_' : ''}m${baseMask}`, originY: 38 / 56 };
-      }
+        return { tex: 'obj_house_large', originY: 208 / 276 };
       case 'campfire':
         return { tex: 'obj_campfire', originY: 0.75 };
       case 'storage_box':
@@ -1871,7 +1905,7 @@ export class WorldScene extends Phaser.Scene {
       case 'decor_flower_stand':
         return { tex: 'obj_flower_stand', originY: 0.84 };
       default:
-        return { tex: 'obj_house_small', originY: 132 / 176 };
+        return { tex: 'obj_house_small', originY: 158 / 204 };
     }
   }
 
@@ -1888,7 +1922,16 @@ export class WorldScene extends Phaser.Scene {
       x: number,
       y: number,
       buildingDepth: number,
-      kind: 'house_bakery' | 'house_general' | 'house_grocery' | 'house_blacksmith' | 'house_florist' | 'house_clothing' | 'town_house',
+      kind:
+        | 'house_bakery'
+        | 'house_general'
+        | 'house_grocery'
+        | 'house_blacksmith'
+        | 'house_florist'
+        | 'house_clothing'
+        | 'town_house'
+        | 'house_town_hall'
+        | 'house_inn',
       parentBuilding: Phaser.GameObjects.Sprite
     ) => {
       const anchors = getBuildingLightAnchors(kind);
@@ -1977,15 +2020,15 @@ export class WorldScene extends Phaser.Scene {
       else if (tex === 'obj_house_florist') addTownBuildingGlow(x, y, depth, 'house_florist', bld);
       else if (tex === 'obj_house_aunty_gyi') addTownBuildingGlow(x, y, depth, 'house_clothing', bld);
       else if (tex === 'obj_town_house') addTownBuildingGlow(x, y, depth, 'town_house', bld);
+      else if (tex === 'obj_house_town_hall') addTownBuildingGlow(x, y, depth, 'house_town_hall', bld);
+      else if (tex === 'obj_house_inn') addTownBuildingGlow(x, y, depth, 'house_inn', bld);
 
       if (label) {
-        this.add.text(x, y - labelOffsetY, label, {
-          fontSize: '10px',
+        createCrispWorldText(this, x, y - labelOffsetY, label, 'building', {
           color: labelColor,
-          fontStyle: 'bold',
-          backgroundColor: 'rgba(20, 18, 16, 0.86)',
-          padding: { x: 5, y: 2 },
-        }).setOrigin(0.5).setDepth(depth + 6);
+        })
+          .setOrigin(0.5)
+          .setDepth(depth + 6);
       }
     };
 
@@ -2028,13 +2071,11 @@ export class WorldScene extends Phaser.Scene {
       this.mapSystem.setProtectedProp(tileX, tileY, true);
       this.mapSystem.setCollision(tileX, tileY, true);
 
-      const nameText = this.add.text(sx, sy - 44, label, {
-        fontSize: '10px',
+      const nameText = createCrispWorldText(this, sx, sy - 44, label, 'npc', {
         color: labelColor,
-        fontStyle: 'bold',
-        backgroundColor: 'rgba(20, 18, 16, 0.88)',
-        padding: { x: 5, y: 2 },
-      }).setOrigin(0.5).setDepth(25048);
+      })
+        .setOrigin(0.5)
+        .setDepth(25048);
 
       const idx = this.townNpcs.length;
       this.townNpcs.push({
@@ -2065,13 +2106,16 @@ export class WorldScene extends Phaser.Scene {
     fountain.setDepth(59 * 100 + 35);
     this.tallLandmarkSprites.push(fountain);
     this.mapSystem.setCollision(30, 29, true);
-    this.add.text(fountainPos.x, fountainPos.y - 44, 'မြို့လယ်ရေပန်း (Town Fountain)', {
-      fontSize: '10px',
-      color: '#e0f2fe',
-      fontStyle: 'bold',
-      backgroundColor: 'rgba(15,23,42,0.86)',
-      padding: { x: 5, y: 2 },
-    }).setOrigin(0.5).setDepth(59 * 100 + 40);
+    createCrispWorldText(
+      this,
+      fountainPos.x,
+      fountainPos.y - 44,
+      'မြို့လယ်ရေပန်း (Town Fountain)',
+      'building',
+      { color: '#e0f2fe', backgroundColor: 'rgba(15,23,42,0.90)' }
+    )
+      .setOrigin(0.5)
+      .setDepth(59 * 100 + 40);
 
     // Town Fountain Plaza Night Soft Glow
     const plazaGlow = this.add
@@ -2115,50 +2159,82 @@ export class WorldScene extends Phaser.Scene {
     placeTownProp(28, 29, 'obj_bench', 0.83, true, [1.1, 0.72]);
     spawnTownNpc(29, 29, 'npc_elder', 'အာသာ (ရွာလူကြီး)', '#a7f3d0', 'down', 'elder', -4, 0);
 
-    // === 2. NORTH-WEST QUARTER: BAKERY HOUSE & GENERAL STORE ===
+    // === 2. NORTH-WEST QUARTER: BAKERY HOUSE, GENERAL STORE & CLOTHING BOUTIQUE ===
     // Bakery House (3x2 at 23..25, 22..23)
-    placeTownBuilding(23, 22, 3, 2, 'obj_house_bakery', 158 / 212, 'မုန့်ဖိုအိမ် (Bakery House)', '#fed7aa', 126);
+    placeTownBuilding(23, 22, 3, 2, 'obj_house_bakery', 176 / 232, 'မုန့်ဖိုအိမ် (Bakery House)', '#fed7aa', 136);
     placeTownProp(25, 24, 'obj_shelf_bakery', 0.86, true, [0.95, 0.65]);
     spawnTownNpc(24, 24, 'npc_baker', 'ကလာရာ (မုန့်ဖုတ်သမား)', '#fcd34d', 'down', 'baker', 0, 2);
 
     // General Store (3x2 at 22..24, 26..27)
-    placeTownBuilding(22, 26, 3, 2, 'obj_house_general', 164 / 220, 'အထွေထွေကုန်စုံဆိုင် (General Store)', '#fef08a', 136);
+    placeTownBuilding(22, 26, 3, 2, 'obj_house_general', 182 / 240, 'အထွေထွေကုန်စုံဆိုင် (General Store)', '#fef08a', 148);
     placeTownProp(25, 27, 'obj_crate_fruit', 0.83, true, [0.8, 0.55]);
     placeTownProp(22, 28, 'obj_barrel', 0.87, true, [0.75, 0.52]);
     spawnTownNpc(24, 28, 'npc_merchant', 'ဘားနဘီ (ကုန်သည်)', '#fef08a', 'down', 'merchant', 0, 2);
 
     // Aunty Gyi Clothing Boutique (2x2 at 27..28, 23..24) — Coming Soon Preparation
-    placeTownBuilding(27, 23, 2, 2, 'obj_house_aunty_gyi', 132 / 176, '👗 Aunty Gyi Clothing', '#f9a8d4', 112);
+    placeTownBuilding(27, 23, 2, 2, 'obj_house_aunty_gyi', 154 / 200, '👗 Aunty Gyi Clothing', '#f9a8d4', 122);
+
+    // === 2B. EXPANDED WEST TOWN CIVIC DISTRICT (Town Hall, Cozy Inn, Residence, Market & SW Pocket Park) ===
+    // Civic Town Hall (3x2 at 12..14, 22..23)
+    placeTownBuilding(12, 22, 3, 2, 'obj_house_town_hall', 196 / 256, 'မြို့တော်ခန်းမ (Town Hall)', '#bae6fd', 156);
+    placeTownProp(11, 23, 'obj_flower_pot', 0.85, true, [0.75, 0.52]);
+    spawnTownNpc(14, 24, 'npc_elder', 'ဦးကျော် (မြို့တော်စာရေး)', '#bae6fd', 'down', 'elder', 0, 0);
+
+    // Cozy Travelers Inn (3x2 at 11..13, 26..27)
+    placeTownBuilding(11, 26, 3, 2, 'obj_house_inn', 186 / 244, 'ခရီးသွားတည်းခိုခန်း (Cozy Inn)', '#fde68a', 148);
+    spawnTownNpc(13, 28, 'npc_settler', 'မေသဇင် (တည်းခိုခန်းရှင်)', '#fde68a', 'down', 'settler', 0, 2);
+
+    // West Town Two-Story Residence (2x2 at 19..20, 23..24)
+    placeTownBuilding(19, 23, 2, 2, 'obj_town_house', 170 / 220);
+    placeTownProp(18, 24, 'obj_flower_pot', 0.85, true, [0.75, 0.52]);
+    placeTownProp(20, 27, 'obj_bench', 0.83, true, [1.1, 0.72]);
+
+    // West Market Stalls & SW Pocket Park (tx 11..20, ty 33..38)
+    placeTownProp(12, 33, 'obj_bakery_stall', 0.86, true, [1.25, 0.82]);
+    placeTownProp(14, 33, 'obj_shop_stall', 0.84, true, [1.35, 0.88]);
+    placeTownProp(11, 34, 'obj_crate_fruit', 0.83, true, [0.8, 0.55]);
+    placeTownProp(15, 34, 'obj_barrel', 0.87, true, [0.75, 0.52]);
+    spawnTownNpc(13, 34, 'npc_merchant', 'သီဟ (အနောက်ဈေးသည်)', '#fdba74', 'down', 'merchant', 0, 0);
+
+    placeTownProp(18, 35, 'obj_bench', 0.83, true, [1.1, 0.72]);
+    placeTownProp(14, 37, 'obj_bench', 0.83, true, [1.1, 0.72]);
+    placeTownProp(19, 38, 'obj_picnic_table', 0.81, true, [1.2, 0.78]);
+    for (const [fx, fy] of [[18, 34], [11, 38]]) {
+      placeTownProp(fx, fy, 'obj_flower_pot', 0.85, true, [0.75, 0.52]);
+    }
 
     // === 3. NORTH-EAST QUARTER: BLACKSMITH SHOP & VILLAGE COTTAGE ===
     // Blacksmith Forge (3x2 at 33..35, 23..24)
-    placeTownBuilding(33, 23, 3, 2, 'obj_house_blacksmith', 158 / 212, 'ပန်းပဲဖို (Blacksmith Forge)', '#fca5a5', 126);
+    placeTownBuilding(33, 23, 3, 2, 'obj_house_blacksmith', 176 / 232, 'ပန်းပဲဖို (Blacksmith Forge)', '#fca5a5', 136);
     // Interactive Workbench & Anvil at (33, 25)
     placeTownProp(33, 25, 'obj_craft_bench', 0.80, true, [1.25, 0.82]);
     const wbPos = MapSystem.tileToWorld(33, 25);
-    this.add.text(wbPos.x, wbPos.y - 36, 'လက်မှုလုပ်ငန်းခုံ (Workbench)', {
-      fontSize: '10px',
-      color: '#93c5fd',
-      fontStyle: 'bold',
-      backgroundColor: 'rgba(20,18,16,0.88)',
-      padding: { x: 5, y: 2 },
-    }).setOrigin(0.5).setDepth((33 + 25) * 100 + 42);
+    createCrispWorldText(
+      this,
+      wbPos.x,
+      wbPos.y - 36,
+      'လက်မှုလုပ်ငန်းခုံ (Workbench)',
+      'building',
+      { color: '#93c5fd' }
+    )
+      .setOrigin(0.5)
+      .setDepth((33 + 25) * 100 + 42);
     placeTownProp(35, 25, 'obj_rack_blacksmith', 0.86, true, [0.95, 0.65]);
     spawnTownNpc(34, 25, 'npc_blacksmith', 'ဒေါ်နယ် (ပန်းပဲဆရာ)', '#f87171', 'down', 'blacksmith', 0, 2);
 
     // Village Two-Story Residence (2x2 at 36..37, 26..27)
-    placeTownBuilding(36, 26, 2, 2, 'obj_town_house', 146 / 192);
+    placeTownBuilding(36, 26, 2, 2, 'obj_town_house', 170 / 220);
     placeTownProp(35, 27, 'obj_flower_pot', 0.85, true, [0.75, 0.52]);
 
     // === 4. SOUTH-WEST QUARTER: GROCERY SHOP & FLOWER SHOP ===
     // Fresh Grocery Shop (3x2 at 23..25, 33..34)
-    placeTownBuilding(23, 33, 3, 2, 'obj_house_grocery', 158 / 212, 'ကုန်စိမ်းနှင့်သစ်သီးဆိုင် (Grocery)', '#86efac', 126);
+    placeTownBuilding(23, 33, 3, 2, 'obj_house_grocery', 176 / 232, 'ကုန်စိမ်းနှင့်သစ်သီးဆိုင် (Grocery)', '#86efac', 136);
     placeTownProp(23, 35, 'obj_shelf_grocery', 0.86, true, [0.95, 0.65]);
     placeTownProp(25, 35, 'obj_crate_fruit', 0.83, true, [0.8, 0.55]);
     spawnTownNpc(24, 35, 'npc_grocer', 'မာယာ (ကုန်စိမ်းသည်)', '#86efac', 'down', 'grocer', 0, 2);
 
     // Flower Shop (2x2 at 26..27, 35..36)
-    placeTownBuilding(26, 35, 2, 2, 'obj_house_florist', 132 / 176, 'ပန်းဆိုင်လေး (Flower Shop)', '#f9a8d4', 112);
+    placeTownBuilding(26, 35, 2, 2, 'obj_house_florist', 154 / 200, 'ပန်းဆိုင်လေး (Flower Shop)', '#f9a8d4', 122);
     placeTownProp(28, 35, 'obj_flower_stand', 0.84, true, [0.95, 0.65]);
     placeTownProp(26, 37, 'obj_flower_pot', 0.85, true, [0.75, 0.52]);
     spawnTownNpc(28, 36, 'npc_florist', 'ဒေစီ (ပန်းသည်မလေး)', '#f472b6', 'down', 'florist', 2, 0);
@@ -2179,8 +2255,38 @@ export class WorldScene extends Phaser.Scene {
       placeTownProp(fx, fy, 'obj_flower_pot', 0.85, true, [0.75, 0.52]);
     }
 
-    // === 6. VILLAGE ENTRANCE DIRECTIONAL SIGNPOSTS ===
-    for (const [sx, sy] of [[32, 39], [21, 29], [39, 32]]) {
+    // === 6. VILLAGE ENTRANCE ARCHWAYS & DIRECTIONAL SIGNPOSTS ===
+    const gateSpecs: Array<{ tx: number; ty: number; tex: 'obj_town_gate_ns' | 'obj_town_gate_ew' }> = [
+      { tx: 30.5, ty: 20, tex: 'obj_town_gate_ns' },
+      { tx: 30.5, ty: 40, tex: 'obj_town_gate_ns' },
+      { tx: 10, ty: 30.5, tex: 'obj_town_gate_ew' },
+      { tx: 39, ty: 30.5, tex: 'obj_town_gate_ew' },
+    ];
+    for (const gate of gateSpecs) {
+      const gp = MapSystem.tileToWorld(gate.tx, gate.ty);
+      const gateSprite = this.add.sprite(gp.x, gp.y + 16, gate.tex);
+      gateSprite.setOrigin(0.5, 83 / 98);
+      // Higher than player depth (tx+ty)*100+52 on that tile so player passes cleanly under the archway beam
+      gateSprite.setDepth((gate.tx + gate.ty) * 100 + 78);
+      this.tallLandmarkSprites.push(gateSprite);
+      const gateGlow = this.add
+        .image(gp.x, gp.y - 22, 'fx_glow_warm')
+        .setOrigin(0.5)
+        .setDepth(24512)
+        .setBlendMode(Phaser.BlendModes.ADD)
+        .setScale(0.95)
+        .setAlpha(0);
+      this.townLights.push({
+        sprite: gateGlow,
+        baseAlpha: 0.62,
+        baseScale: 0.95,
+        flicker: true,
+        alwaysWarmMin: 0,
+        phase: gate.tx * 0.5 + gate.ty * 0.8,
+      });
+    }
+
+    for (const [sx, sy] of [[32, 39], [10, 32], [39, 32]]) {
       placeTownProp(sx, sy, 'obj_signpost', 0.91, true, [0.75, 0.48]);
     }
 
@@ -2188,15 +2294,9 @@ export class WorldScene extends Phaser.Scene {
     for (const sign of ZONE_SIGNPOSTS) {
       const p = MapSystem.tileToWorld(sign.tileX, sign.tileY);
       placeTownProp(sign.tileX, sign.tileY, `obj_signpost_zone_${sign.facing}`, 0.89, true, [0.85, 0.52]);
-      this.add
-        .text(p.x, p.y - 40, sign.label, {
-          fontSize: '10px',
-          color: sign.color,
-          fontStyle: 'bold',
-          backgroundColor: 'rgba(15, 23, 42, 0.9)',
-          padding: { x: 6, y: 2 },
-          shadow: { offsetX: 0, offsetY: 1, color: '#000000', blur: 2, fill: true },
-        })
+      createCrispWorldText(this, p.x, p.y - 40, sign.label, 'signpost', {
+        color: sign.color,
+      })
         .setOrigin(0.5)
         .setDepth(25046);
     }
@@ -2204,13 +2304,11 @@ export class WorldScene extends Phaser.Scene {
     // === 7. HOMESTEAD AGRICULTURAL CENTER (South-East Farmland District) ===
     const wellPos = MapSystem.tileToWorld(49, 74);
     placeTownProp(49, 74, 'obj_water_well', 0.84, true, [1.2, 0.82]);
-    this.add.text(wellPos.x, wellPos.y - 36, 'ရွာရေတွင်း (Stone Well)', {
-      fontSize: '10px',
+    createCrispWorldText(this, wellPos.x, wellPos.y - 36, 'ရွာရေတွင်း (Stone Well)', 'building', {
       color: '#7dd3fc',
-      fontStyle: 'bold',
-      backgroundColor: 'rgba(28,25,23,0.88)',
-      padding: { x: 5, y: 2 },
-    }).setOrigin(0.5).setDepth((49 + 74) * 100 + 38);
+    })
+      .setOrigin(0.5)
+      .setDepth((49 + 74) * 100 + 38);
 
     spawnTownNpc(50, 74, 'npc_farmer', 'သောမတ်စ် (လယ်သမားကြီး)', '#86efac', 'down', 'farmer', 4, 2);
 
@@ -2663,8 +2761,6 @@ export class WorldScene extends Phaser.Scene {
       }
     }
 
-    const fenceCoords = buildFenceCoordSet(this.buildingSystem.buildings);
-
     // Render placed buildings centered accurately on their isometric footprints
     for (const b of this.buildingSystem.buildings) {
       const fp = BuildingSystem.getFootprint(b.type);
@@ -2673,7 +2769,14 @@ export class WorldScene extends Phaser.Scene {
       const { x, y, depth } = this.getFootprintWorldPos(b.tileX, b.tileY, w, h);
       const renderDepth = b.type === 'campfire' ? (b.tileX + b.tileY) * 100 + 35 : depth;
       const rot = BuildingSystem.normalizeRotation(b.rotation);
-      const { tex, originY } = this.getBuildingVisualConfig(b.type, rot, b.tileX, b.tileY, fenceCoords);
+      const { tex, originY } = this.getBuildingVisualConfig(
+        b.type,
+        rot,
+        b.tileX,
+        b.tileY,
+        this.buildingSystem.buildings,
+        Boolean(b.isOpen)
+      );
 
       const existing = this.buildingSprites.get(b.id);
       if (existing) {
@@ -2726,8 +2829,8 @@ export class WorldScene extends Phaser.Scene {
         : Number.isFinite(this.playerTileY)
         ? this.playerTileY
         : this.lastValidWalkableY;
-    const clampedX = Math.max(0, Math.min(this.mapSystem.width - 1, Math.round(rawX * 100) / 100));
-    const clampedY = Math.max(0, Math.min(this.mapSystem.height - 1, Math.round(rawY * 100) / 100));
+    const clampedX = Math.max(this.mapSystem.minX, Math.min(this.mapSystem.maxX, Math.round(rawX * 100) / 100));
+    const clampedY = Math.max(this.mapSystem.minY, Math.min(this.mapSystem.maxY, Math.round(rawY * 100) / 100));
 
     if (this.isPositionWalkable(clampedX, clampedY)) {
       return {
@@ -2770,8 +2873,8 @@ export class WorldScene extends Phaser.Scene {
       this.playerTileX = safeSpawn.tileX;
       this.playerTileY = safeSpawn.tileY;
     } else {
-      this.playerTileX = Math.max(0, Math.min(this.mapSystem.width - 1, this.playerTileX));
-      this.playerTileY = Math.max(0, Math.min(this.mapSystem.height - 1, this.playerTileY));
+      this.playerTileX = Math.max(this.mapSystem.minX, Math.min(this.mapSystem.maxX, this.playerTileX));
+      this.playerTileY = Math.max(this.mapSystem.minY, Math.min(this.mapSystem.maxY, this.playerTileY));
     }
     this.lastValidWalkableX = this.playerTileX;
     this.lastValidWalkableY = this.playerTileY;
@@ -2798,13 +2901,15 @@ export class WorldScene extends Phaser.Scene {
     this.playerToolSprite.setVisible(false);
 
     // Player floating name tag (kept crisp above atmosphere overlay)
-    this.playerNameText = this.add.text(x, y - 32, this.playerProfile.name || 'ကစားသမား', {
-      fontSize: '11px',
-      color: '#ffffff',
-      fontStyle: 'bold',
-      backgroundColor: 'rgba(15, 23, 42, 0.85)',
-      padding: { x: 5, y: 2 },
-    }).setOrigin(0.5).setDepth(25050);
+    this.playerNameText = createCrispWorldText(
+      this,
+      x,
+      y - 32,
+      this.playerProfile.name || 'ကစားသမား',
+      'player'
+    )
+      .setOrigin(0.5)
+      .setDepth(25050);
 
     // Gathering progress bar graphics & fishing rod/line overlays
     this.gatherProgressBarBg = this.add.graphics().setDepth(25055).setVisible(false);
@@ -2940,13 +3045,9 @@ export class WorldScene extends Phaser.Scene {
       toolSprite.setDepth((tileX + tileY) * 100 + 54);
       toolSprite.setVisible(false);
 
-      const nameText = this.add.text(x, y - 30, displayName, {
-        fontSize: '10px',
-        color: '#67e8f9',
-        fontStyle: 'bold',
-        backgroundColor: 'rgba(15, 23, 42, 0.85)',
-        padding: { x: 4, y: 1 },
-      }).setOrigin(0.5).setDepth(25049);
+      const nameText = createCrispWorldText(this, x, y - 30, displayName, 'remotePlayer')
+        .setOrigin(0.5)
+        .setDepth(25049);
 
       const clothingLayers: Partial<Record<ClothingEquipmentSlot, Phaser.GameObjects.Sprite>> = {};
       this.syncOutfitLayerSprites(
@@ -3178,7 +3279,8 @@ export class WorldScene extends Phaser.Scene {
         ...incoming,
         width: incoming.width || fp.width,
         height: incoming.height || fp.height,
-        rotation: incoming.type === 'fence_wood' ? BuildingSystem.normalizeRotation(incoming.rotation) : 0,
+        rotation: isFenceBuildingType(incoming.type) ? BuildingSystem.normalizeRotation(incoming.rotation) : 0,
+        ...(incoming.type === 'fence_gate' ? { isOpen: Boolean(incoming.isOpen) } : {}),
       };
       const existingIdx = this.buildingSystem.buildings.findIndex((b) => b.id === building.id);
       if (existingIdx !== -1) {
@@ -3186,7 +3288,8 @@ export class WorldScene extends Phaser.Scene {
         const posOrRotChanged =
           prev.tileX !== building.tileX ||
           prev.tileY !== building.tileY ||
-          BuildingSystem.normalizeRotation(prev.rotation) !== BuildingSystem.normalizeRotation(building.rotation);
+          BuildingSystem.normalizeRotation(prev.rotation) !== BuildingSystem.normalizeRotation(building.rotation) ||
+          Boolean(prev.isOpen) !== Boolean(building.isOpen);
         if (posOrRotChanged) {
           for (let dy = 0; dy < prev.height; dy++) {
             for (let dx = 0; dx < prev.width; dx++) {
@@ -3197,7 +3300,7 @@ export class WorldScene extends Phaser.Scene {
             ...building,
             storage: prev.storage || building.storage,
           };
-          if (!BuildingSystem.isNonSolidBuilding(building.type)) {
+          if (BuildingSystem.isBuildingSolid(building)) {
             for (let dy = 0; dy < building.height; dy++) {
               for (let dx = 0; dx < building.width; dx++) {
                 this.mapSystem.setCollision(building.tileX + dx, building.tileY + dy, true);
@@ -3209,7 +3312,7 @@ export class WorldScene extends Phaser.Scene {
         }
       } else {
         this.buildingSystem.buildings.push(building);
-        if (!BuildingSystem.isNonSolidBuilding(building.type)) {
+        if (BuildingSystem.isBuildingSolid(building)) {
           for (let dy = 0; dy < building.height; dy++) {
             for (let dx = 0; dx < building.width; dx++) {
               this.mapSystem.setCollision(building.tileX + dx, building.tileY + dy, true);
@@ -3252,7 +3355,7 @@ export class WorldScene extends Phaser.Scene {
               }
             }
             this.buildingSystem.buildings[idx] = { ...pending.prevBuilding };
-            if (!BuildingSystem.isNonSolidBuilding(pending.prevBuilding.type)) {
+            if (BuildingSystem.isBuildingSolid(pending.prevBuilding)) {
               for (let dy = 0; dy < pending.prevBuilding.height; dy++) {
                 for (let dx = 0; dx < pending.prevBuilding.width; dx++) {
                   this.mapSystem.setCollision(pending.prevBuilding.tileX + dx, pending.prevBuilding.tileY + dy, true);
@@ -3272,9 +3375,11 @@ export class WorldScene extends Phaser.Scene {
             this.buildingSystem.buildings.splice(idx, 1);
           }
           if (!Array.isArray(inventorySlots)) {
-            if (pending.usedRawFence) {
-              this.inventorySystem.addItem('wood', 2);
-              this.inventorySystem.addItem('fiber', 1);
+            if (pending.usedRawFence && isFenceBuildingType(pending.building.type)) {
+              const req = getFenceRawMaterialRequirement(pending.building.type);
+              if (req.wood > 0) this.inventorySystem.addItem('wood', req.wood);
+              if (req.stone > 0) this.inventorySystem.addItem('stone', req.stone);
+              if (req.fiber > 0) this.inventorySystem.addItem('fiber', req.fiber);
             } else {
               this.inventorySystem.addItem(pending.building.type, 1);
             }
@@ -3313,6 +3418,30 @@ export class WorldScene extends Phaser.Scene {
       syncLocalBenchSeat(evt.payload?.benchSeats);
     });
 
+    // 5D. Modular Fence Gate Toggle Sync & Server Bench/Action Errors
+    this.networkSystem.on('gate_toggled', (evt) => {
+      const { buildingId, isOpen } = evt.payload || {};
+      if (!buildingId) return;
+      const target = this.buildingSystem.buildings.find((b) => b.id === buildingId);
+      if (!target || target.type !== 'fence_gate') return;
+      if (Boolean(target.isOpen) !== Boolean(isOpen)) {
+        this.buildingSystem.toggleGate(buildingId, this.mapSystem, Boolean(isOpen));
+        this.renderPlacedBuildings();
+      }
+    });
+
+    this.networkSystem.on('server_error', (evt) => {
+      const payload = evt.payload as { code?: string; message?: string };
+      if (!payload) return;
+      if (payload.code === 'BENCH_FULL') {
+        this.standUpFromBench(false);
+        const msg = payload.message || 'ဤထိုင်ခုံ ၂ နေရာစလုံး ပြည့်နေပါပြီ';
+        SoundSynth.playRustle();
+        this.spawnFloatingText(this.playerTileX, this.playerTileY, msg, '#fbbf24');
+        this.onPlacementNotice?.(msg, 'warning');
+      }
+    });
+
     // 6. Shared Building Dismantled
     this.networkSystem.on('building_dismantled', (evt) => {
       const { buildingId } = evt.payload;
@@ -3349,14 +3478,14 @@ export class WorldScene extends Phaser.Scene {
           ...restoreSource,
           width: restoreSource.width || fp.width,
           height: restoreSource.height || fp.height,
-          rotation:
-            restoreSource.type === 'fence_wood'
-              ? BuildingSystem.normalizeRotation(restoreSource.rotation)
-              : 0,
+          rotation: isFenceBuildingType(restoreSource.type)
+            ? BuildingSystem.normalizeRotation(restoreSource.rotation)
+            : 0,
+          ...(restoreSource.type === 'fence_gate' ? { isOpen: Boolean(restoreSource.isOpen) } : {}),
         };
         if (!this.buildingSystem.buildings.some((b) => b.id === restored.id)) {
           this.buildingSystem.buildings.push(restored);
-          if (!BuildingSystem.isNonSolidBuilding(restored.type)) {
+          if (BuildingSystem.isBuildingSolid(restored)) {
             for (let dy = 0; dy < restored.height; dy++) {
               for (let dx = 0; dx < restored.width; dx++) {
                 this.mapSystem.setCollision(restored.tileX + dx, restored.tileY + dy, true);
@@ -3423,12 +3552,13 @@ export class WorldScene extends Phaser.Scene {
             ...rawB,
             width: rawB.width || fp.width,
             height: rawB.height || fp.height,
-            rotation: rawB.type === 'fence_wood' ? BuildingSystem.normalizeRotation(rawB.rotation) : 0,
+            rotation: isFenceBuildingType(rawB.type) ? BuildingSystem.normalizeRotation(rawB.rotation) : 0,
+            ...(rawB.type === 'fence_gate' ? { isOpen: Boolean(rawB.isOpen) } : {}),
           };
           const existingBox = this.buildingSystem.buildings.find((existing) => existing.id === b.id);
           if (!existingBox) {
             this.buildingSystem.buildings.push(b);
-            if (!BuildingSystem.isNonSolidBuilding(b.type)) {
+            if (BuildingSystem.isBuildingSolid(b)) {
               for (let dy = 0; dy < b.height; dy++) {
                 for (let dx = 0; dx < b.width; dx++) {
                   this.mapSystem.setCollision(b.tileX + dx, b.tileY + dy, true);
@@ -3492,6 +3622,7 @@ export class WorldScene extends Phaser.Scene {
       this.keyS = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.S);
       this.keyD = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.D);
       this.keyE = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.E);
+      this.keyF = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.F);
       this.keyI = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.I);
       this.keyB = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.B);
       this.keyC = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.C);
@@ -3505,22 +3636,28 @@ export class WorldScene extends Phaser.Scene {
         this.triggerInteraction();
       });
 
+      // F: Open Food & Cooking
+      this.keyF.on('down', () => {
+        if (this.isShortcutBlocked()) return;
+        if (this.onOpenUIModal) this.onOpenUIModal('food');
+      });
+
       // I: Open Inventory
       this.keyI.on('down', () => {
         if (this.isShortcutBlocked()) return;
         if (this.onOpenUIModal) this.onOpenUIModal('inventory');
       });
 
-      // B: Toggle Build Mode
+      // B: Toggle Build & Craft Menu
       this.keyB.on('down', () => {
         if (this.isShortcutBlocked()) return;
         if (this.onOpenUIModal) this.onOpenUIModal('building');
       });
 
-      // C: Open Crafting
+      // C: Open Building & Crafting
       this.keyC.on('down', () => {
         if (this.isShortcutBlocked()) return;
-        if (this.onOpenUIModal) this.onOpenUIModal('crafting');
+        if (this.onOpenUIModal) this.onOpenUIModal('building');
       });
 
       // M: Open Map
@@ -3529,10 +3666,10 @@ export class WorldScene extends Phaser.Scene {
         if (this.onOpenUIModal) this.onOpenUIModal('map');
       });
 
-      // R: Rotate fence preview when building/moving fence
+      // R: Rotate modular fence/gate/post preview
       this.keyR.on('down', () => {
         if (this.isShortcutBlocked()) return;
-        if (this.buildModeType === 'fence_wood') {
+        if (this.buildModeType && isFenceBuildingType(this.buildModeType)) {
           this.rotateBuildPreview();
         }
       });
@@ -3729,11 +3866,18 @@ export class WorldScene extends Phaser.Scene {
   }
 
   private setupCamera(): void {
-    const totalW = MAP_CONFIG.WIDTH * MAP_CONFIG.TILE_WIDTH + 600;
-    const totalH = MAP_CONFIG.HEIGHT * MAP_CONFIG.TILE_HEIGHT + 400;
+    const leftCorner = MapSystem.tileToWorld(MAP_CONFIG.MIN_X, MAP_CONFIG.MAX_Y);
+    const rightCorner = MapSystem.tileToWorld(MAP_CONFIG.MAX_X, MAP_CONFIG.MIN_Y);
+    const topCorner = MapSystem.tileToWorld(MAP_CONFIG.MIN_X, MAP_CONFIG.MIN_Y);
+    const bottomCorner = MapSystem.tileToWorld(MAP_CONFIG.MAX_X, MAP_CONFIG.MAX_Y);
+
+    const boundX = leftCorner.x - 420;
+    const boundY = topCorner.y - 360;
+    const totalW = (rightCorner.x + 420) - boundX;
+    const totalH = (bottomCorner.y + 340) - boundY;
 
     const cam = this.cameras.main;
-    cam.setBounds(0, 0, totalW, totalH);
+    cam.setBounds(boundX, boundY, totalW, totalH);
     cam.setRoundPixels(true);
 
     this.hasManualZoom = false;
@@ -3847,7 +3991,7 @@ export class WorldScene extends Phaser.Scene {
     g.closePath();
     g.strokePath();
 
-    if (this.buildModeType === 'fence_wood') {
+    if (this.buildModeType && isFenceBuildingType(this.buildModeType)) {
       const effectiveUid = this.networkSystem?.localPlayerId || this.playerProfile?.name;
       const owners = this.buildingSystem?.farmPlotOwners || {};
       for (const plot of FARM_PLOTS) {
@@ -4033,7 +4177,7 @@ export class WorldScene extends Phaser.Scene {
           const wy = camView.y + Math.random() * camView.height;
           const { tx, ty } = MapSystem.worldToTile(wx, wy);
           if (this.mapSystem.isTileInBounds(tx, ty)) {
-            const tile = this.mapSystem.tiles[ty][tx];
+            const tile = this.mapSystem.getTile(tx, ty);
             if (tile !== 'cliff') {
               const isWater = tile === 'water';
               sp.active = true;
@@ -4281,7 +4425,7 @@ export class WorldScene extends Phaser.Scene {
       for (let dx = -2; dx <= 2; dx++) {
         const nx = ptx + dx;
         const ny = pty + dy;
-        if (this.mapSystem.isTileInBounds(nx, ny) && this.mapSystem.tiles[ny][nx] === 'water') {
+        if (this.mapSystem.isTileInBounds(nx, ny) && this.mapSystem.getTile(nx, ny) === 'water') {
           nearWater = true;
           if (Math.abs(dx) <= 1 && Math.abs(dy) <= 1) {
             adjWaterX = nx;
@@ -4424,7 +4568,7 @@ export class WorldScene extends Phaser.Scene {
   }
 
   public rotateBuildPreview(): void {
-    if (this.buildModeType !== 'fence_wood') return;
+    if (!this.buildModeType || !isFenceBuildingType(this.buildModeType)) return;
     this.buildRotation = ((this.buildRotation + 1) % 4) as FenceRotation;
     SoundSynth.playRustle();
     this.updateBuildPreview(this.selectedPlacementTile.tx, this.selectedPlacementTile.ty);
@@ -4495,13 +4639,32 @@ export class WorldScene extends Phaser.Scene {
     this.selectedPlacementTile = { tx, ty };
 
     let previewVisual: { tex: string; originY: number };
-    if (this.buildModeType === 'fence_wood') {
-      const existingFences = this.movingBuildingId
-        ? this.buildingSystem.buildings.filter((b) => b.id !== this.movingBuildingId)
-        : this.buildingSystem.buildings;
-      const previewCoords = buildFenceCoordSet(existingFences);
-      previewCoords.add(`${tx}_${ty}`);
-      previewVisual = this.getBuildingVisualConfig(this.buildModeType, this.buildRotation, tx, ty, previewCoords);
+    if (isFenceBuildingType(this.buildModeType)) {
+      const existingFences = (
+        this.movingBuildingId
+          ? this.buildingSystem.buildings.filter((b) => b.id !== this.movingBuildingId)
+          : this.buildingSystem.buildings
+      ).filter((b) => !(b.tileX === tx && b.tileY === ty));
+      const previewBuilding: PlacedBuilding = {
+        id: '__preview__',
+        type: this.buildModeType,
+        tileX: tx,
+        tileY: ty,
+        width: 1,
+        height: 1,
+        rotation: this.buildRotation,
+        isOpen: false,
+        placedBy: this.playerProfile?.name || '',
+        createdAt: 0,
+      };
+      previewVisual = this.getBuildingVisualConfig(
+        this.buildModeType,
+        this.buildRotation,
+        tx,
+        ty,
+        [...existingFences, previewBuilding],
+        false
+      );
     } else {
       previewVisual = this.getBuildingVisualConfig(this.buildModeType, this.buildRotation);
     }
@@ -4543,10 +4706,15 @@ export class WorldScene extends Phaser.Scene {
     let insufficientReason: string | undefined;
     let stockLabel: string | undefined;
 
-    if (this.buildModeType === 'fence_wood' && !this.movingBuildingId) {
-      const plan = getContinuousFenceCostPlan(this.inventorySystem);
+    if (isFenceBuildingType(this.buildModeType) && !this.movingBuildingId) {
+      const plan = getContinuousFenceCostPlan(this.inventorySystem, this.buildModeType);
+      const req = getFenceRawMaterialRequirement(this.buildModeType);
       hasItemOrMoving = plan.canAfford;
-      stockLabel = `အိတ်: ${plan.inBag} | 🪵 ${plan.woodHave} | 🌾 ${plan.fiberHave}`;
+      const parts = [`အိတ်: ${plan.inBag}`];
+      if (req.wood > 0) parts.push(`🪵 ${plan.woodHave}`);
+      if (req.stone > 0) parts.push(`🪨 ${plan.stoneHave}`);
+      if (req.fiber > 0) parts.push(`🌾 ${plan.fiberHave}`);
+      stockLabel = parts.join(' | ');
       if (!plan.canAfford) {
         insufficientReason = formatFenceInsufficientMessage(plan);
       }
@@ -4665,12 +4833,12 @@ export class WorldScene extends Phaser.Scene {
       return;
     }
 
-    // 2. New Placement Execution (with single-unit continuous fence deduction)
+    // 2. New Placement Execution (with single-unit continuous fence/post/gate deduction)
     let usedRawFence = false;
-    if (this.buildModeType === 'fence_wood') {
-      const plan = getContinuousFenceCostPlan(this.inventorySystem);
+    if (isFenceBuildingType(this.buildModeType)) {
+      const plan = getContinuousFenceCostPlan(this.inventorySystem, this.buildModeType);
       if (!plan.canAfford) {
-        const msg = formatFenceInsufficientMessage(plan);
+        const msg = formatFenceInsufficientMessage(plan, this.buildModeType);
         SoundSynth.playRustle();
         this.spawnFloatingText(tx, ty, msg, '#fbbf24');
         this.onPlacementNotice?.(msg, 'warning');
@@ -4679,7 +4847,7 @@ export class WorldScene extends Phaser.Scene {
       }
 
       const preCheck = this.buildingSystem.canPlaceBuilding(
-        'fence_wood',
+        this.buildModeType,
         tx,
         ty,
         this.mapSystem,
@@ -4699,9 +4867,11 @@ export class WorldScene extends Phaser.Scene {
       }
 
       if (plan.source === 'raw') {
-        this.inventorySystem.removeItem('wood', 2);
-        this.inventorySystem.removeItem('fiber', 1);
-        this.inventorySystem.addItem('fence_wood', 1);
+        const req = getFenceRawMaterialRequirement(this.buildModeType);
+        if (req.wood > 0) this.inventorySystem.removeItem('wood', req.wood);
+        if (req.stone > 0) this.inventorySystem.removeItem('stone', req.stone);
+        if (req.fiber > 0) this.inventorySystem.removeItem('fiber', req.fiber);
+        this.inventorySystem.addItem(this.buildModeType, 1);
         usedRawFence = true;
       }
     }
@@ -4736,14 +4906,15 @@ export class WorldScene extends Phaser.Scene {
       if (this.onBuildingBuilt) this.onBuildingBuilt(false);
       if (this.onStateChanged) this.onStateChanged();
 
-      if (this.buildModeType === 'fence_wood') {
-        const nextPlan = getContinuousFenceCostPlan(this.inventorySystem);
+      if (isFenceBuildingType(this.buildModeType)) {
+        const nextPlan = getContinuousFenceCostPlan(this.inventorySystem, this.buildModeType);
         if (!nextPlan.canAfford) {
-          const msg = formatFenceInsufficientMessage(nextPlan);
+          const msg = formatFenceInsufficientMessage(nextPlan, this.buildModeType);
           this.setBuildMode(null);
           this.spawnFloatingText(tx, ty, msg, '#fbbf24');
           this.onPlacementNotice?.(msg, 'warning');
         } else {
+          const placedType = this.buildModeType;
           const nextTile = getNextContinuousFenceTile(
             this.mapSystem,
             tx,
@@ -4751,7 +4922,7 @@ export class WorldScene extends Phaser.Scene {
             this.buildRotation,
             (nx, ny) =>
               this.buildingSystem.canPlaceBuilding(
-                'fence_wood',
+                placedType,
                 nx,
                 ny,
                 this.mapSystem,
@@ -4775,10 +4946,12 @@ export class WorldScene extends Phaser.Scene {
         this.updateBuildPreview(tx, ty);
       }
     } else {
-      if (usedRawFence) {
-        this.inventorySystem.removeItem('fence_wood', 1);
-        this.inventorySystem.addItem('wood', 2);
-        this.inventorySystem.addItem('fiber', 1);
+      if (usedRawFence && isFenceBuildingType(this.buildModeType)) {
+        const req = getFenceRawMaterialRequirement(this.buildModeType);
+        this.inventorySystem.removeItem(this.buildModeType, 1);
+        if (req.wood > 0) this.inventorySystem.addItem('wood', req.wood);
+        if (req.stone > 0) this.inventorySystem.addItem('stone', req.stone);
+        if (req.fiber > 0) this.inventorySystem.addItem('fiber', req.fiber);
       }
       SoundSynth.playRustle();
       if (this.lastPlacementCheck.reason) {
@@ -4973,14 +5146,31 @@ export class WorldScene extends Phaser.Scene {
       return;
     }
 
-    // 2. Crafting Station check
+    // 2. Crafting Station check -> Building & Crafting (Tools tab)
     if (this.isNearCraftStation) {
       SoundSynth.playBuild();
       if (this.onOpenUIModal) this.onOpenUIModal('crafting');
       return;
     }
 
-    // 3. Placed Building check (Storage, Cottage, Fence, Lantern, Campfire)
+    // 3. Modular Fence Gate Toggle (Open/Close via [E] for smooth walk-through)
+    if (this.nearbyGateBuilding) {
+      if (this.onToggleGate) {
+        SoundSynth.playRustle();
+        this.onToggleGate(this.nearbyGateBuilding.id);
+      } else {
+        const toggled = this.buildingSystem.toggleGate(this.nearbyGateBuilding.id, this.mapSystem);
+        if (toggled) {
+          SoundSynth.playRustle();
+          this.renderPlacedBuildings();
+          this.networkSystem.toggleGate(this.nearbyGateBuilding.id);
+          this.onStateChanged?.();
+        }
+      }
+      return;
+    }
+
+    // 3B. Placed Building check (Storage, Cottage, Fence, Lantern, Campfire)
     if (this.nearbyPlacedBuilding) {
       if (this.nearbyPlacedBuilding.type === 'storage_box') {
         SoundSynth.playSuccess();
@@ -5017,9 +5207,9 @@ export class WorldScene extends Phaser.Scene {
       return;
     }
 
-    // 5. Campfire cooking check
+    // 5. Campfire cooking check -> Dedicated Food & Cooking UI
     if (this.isNearCampfire) {
-      if (this.onOpenUIModal) this.onOpenUIModal('crafting', { filter: 'campfire' });
+      if (this.onOpenUIModal) this.onOpenUIModal('food', { filter: 'campfire' });
       return;
     }
 
@@ -5576,13 +5766,11 @@ export class WorldScene extends Phaser.Scene {
 
   public spawnFloatingText(tileX: number, tileY: number, message: string, color = '#ffffff'): void {
     const { x, y } = MapSystem.tileToWorld(tileX, tileY);
-    const txt = this.add.text(x, y - 20, message, {
-      fontSize: '12px',
+    const txt = createCrispWorldText(this, x, y - 20, message, 'floating', {
       color,
-      fontStyle: 'bold',
-      backgroundColor: 'rgba(0,0,0,0.7)',
-      padding: { x: 5, y: 3 },
-    }).setOrigin(0.5).setDepth(25060);
+    })
+      .setOrigin(0.5)
+      .setDepth(25060);
 
     this.tweens.add({
       targets: txt,
@@ -5611,7 +5799,7 @@ export class WorldScene extends Phaser.Scene {
       const glide = 0.78 + 0.28 * Math.sin(time * 0.0028 + fish.phase);
       const lookX = Math.round(fish.tileX + fish.vx * 0.55);
       const lookY = Math.round(fish.tileY + fish.vy * 0.55);
-      const lookClear = this.mapSystem.isTileInBounds(lookX, lookY) && this.mapSystem.tiles[lookY][lookX] === 'water';
+      const lookClear = this.mapSystem.isTileInBounds(lookX, lookY) && this.mapSystem.getTile(lookX, lookY) === 'water';
 
       if (!lookClear) {
         const turnAngle = (fish.phase % 2 > 1 ? 1 : -1) * 1.35 * dt;
@@ -5630,7 +5818,7 @@ export class WorldScene extends Phaser.Scene {
 
       if (
         this.mapSystem.isTileInBounds(checkX, checkY) &&
-        this.mapSystem.tiles[checkY][checkX] === 'water'
+        this.mapSystem.getTile(checkX, checkY) === 'water'
       ) {
         fish.tileX = nextX;
         fish.tileY = nextY;
@@ -5995,7 +6183,7 @@ export class WorldScene extends Phaser.Scene {
       const targetIntX = Math.round(nextX);
       const targetIntY = Math.round(nextY);
       const targetTile = this.mapSystem.isTileInBounds(targetIntX, targetIntY)
-        ? this.mapSystem.tiles[targetIntY][targetIntX]
+        ? this.mapSystem.getTile(targetIntX, targetIntY)
         : null;
       const isCurrentlyStuck = !this.isPositionWalkable(this.playerTileX, this.playerTileY);
 
@@ -6015,16 +6203,16 @@ export class WorldScene extends Phaser.Scene {
 
         const isNarrowBridgeOrBank = (tx: number, ty: number, axis: 'x' | 'y'): boolean => {
           if (!this.mapSystem.isTileInBounds(tx, ty) || !this.mapSystem.isWalkable(tx, ty)) return false;
-          const t = this.mapSystem.tiles[ty][tx];
+          const t = this.mapSystem.getTile(tx, ty);
           if (t === 'bridge') return true;
           if (t !== 'dirt' && t !== 'cobble') return false;
           if (axis === 'x') {
-            const topW = this.mapSystem.isTileInBounds(tx, ty - 1) && this.mapSystem.tiles[ty - 1][tx] === 'water';
-            const botW = this.mapSystem.isTileInBounds(tx, ty + 1) && this.mapSystem.tiles[ty + 1][tx] === 'water';
+            const topW = this.mapSystem.isTileInBounds(tx, ty - 1) && this.mapSystem.getTile(tx, ty - 1) === 'water';
+            const botW = this.mapSystem.isTileInBounds(tx, ty + 1) && this.mapSystem.getTile(tx, ty + 1) === 'water';
             return topW || botW;
           }
-          const leftW = this.mapSystem.isTileInBounds(tx - 1, ty) && this.mapSystem.tiles[ty][tx - 1] === 'water';
-          const rightW = this.mapSystem.isTileInBounds(tx + 1, ty) && this.mapSystem.tiles[ty][tx + 1] === 'water';
+          const leftW = this.mapSystem.isTileInBounds(tx - 1, ty) && this.mapSystem.getTile(tx - 1, ty) === 'water';
+          const rightW = this.mapSystem.isTileInBounds(tx + 1, ty) && this.mapSystem.getTile(tx + 1, ty) === 'water';
           return leftW || rightW;
         };
 
@@ -6156,9 +6344,9 @@ export class WorldScene extends Phaser.Scene {
       this.playerDirection = seatedBench.facing;
       this.playerSprite.setPosition(pScreenX, pScreenY + 16);
       this.playerSprite.setDepth(playerDepth);
-      this.playerSprite.setScale(0.5, 0.46);
+      this.playerSprite.setScale(0.5, 0.5);
       this.playerSprite.setAngle(0);
-      this.playerSprite.setFrame(this.getDirectionRowOffset(seatedBench.facing));
+      this.playerSprite.setFrame(16 + Math.floor(this.getDirectionRowOffset(seatedBench.facing) / 4));
       this.syncLayerTransformsToBase(this.playerClothingLayerSlots, this.playerSprite, playerDepth);
 
       if (this.playerShadow) {
@@ -6168,7 +6356,7 @@ export class WorldScene extends Phaser.Scene {
         this.playerShadow.setAlpha(0.24);
       }
 
-      this.playerNameText.setPosition(pScreenX, pScreenY - 30);
+      this.playerNameText.setPosition(Math.round(pScreenX), Math.round(pScreenY - 30));
     } else {
       const wp = MapSystem.tileToWorld(this.playerTileX, this.playerTileY);
       pScreenX = wp.x;
@@ -6187,7 +6375,7 @@ export class WorldScene extends Phaser.Scene {
         this.playerShadow.setAlpha(isPlayerStride ? 0.44 : 0.5);
       }
 
-      this.playerNameText.setPosition(pScreenX, pScreenY - 32);
+      this.playerNameText.setPosition(Math.round(pScreenX), Math.round(pScreenY - 32));
     }
 
     // 3A. Roof, Tall Tree Canopy & Tall Landmark Occlusion Peek-Through
@@ -6260,9 +6448,9 @@ export class WorldScene extends Phaser.Scene {
         entry.sprite.setPosition(sx, sy + 16);
         entry.sprite.setDepth(rSeatedDepth);
         entry.sprite.setAngle(0);
-        entry.sprite.setScale(0.5, 0.46);
-        entry.sprite.setFrame(this.getDirectionRowOffset(rBench.facing));
-        entry.nameText.setPosition(sx, sy - 30);
+        entry.sprite.setScale(0.5, 0.5);
+        entry.sprite.setFrame(16 + Math.floor(this.getDirectionRowOffset(rBench.facing) / 4));
+        entry.nameText.setPosition(Math.round(sx), Math.round(sy - 30));
 
         this.syncLayerTransformsToBase(entry.clothingLayers, entry.sprite, rSeatedDepth);
 
@@ -6278,7 +6466,7 @@ export class WorldScene extends Phaser.Scene {
 
       entry.sprite.setPosition(rx, ry + 16);
       entry.sprite.setDepth((peer.tileX + peer.tileY) * 100 + 52);
-      entry.nameText.setPosition(rx, ry - 30);
+      entry.nameText.setPosition(Math.round(rx), Math.round(ry - 30));
 
       const rRow = this.getDirectionRowOffset(peer.direction);
       let rStrideActive = false;
@@ -6431,7 +6619,7 @@ export class WorldScene extends Phaser.Scene {
       npc.sprite.setPosition(nx, ny);
       npc.sprite.setDepth(npcDepthSum * 100 + 52);
       npc.sprite.setFrame(this.getDirectionRowOffset(facing) + step);
-      npc.nameText.setPosition(nx, ny - 44);
+      npc.nameText.setPosition(Math.round(nx), Math.round(ny - 44));
 
       const isNpcStride = step === 1 || step === 2;
       npc.shadow.setPosition(nx + 1.5, ny + 0.5);
@@ -6588,12 +6776,35 @@ export class WorldScene extends Phaser.Scene {
         subtitle: 'စကားပြောရန် [E] နှိပ်ပါ',
         message: 'ဒီနှစ် ဂျုံနဲ့ ဖရုံသီးတွေ အထွက်တိုးနေပါတယ် 🌾',
       };
+    } else if (Math.hypot(ptx - 14, pty - 24) <= 1.9) {
+      this.nearbyVillageNpc = {
+        role: 'elder',
+        title: 'မြို့တော်စာရေး ဦးကျော် (Town Hall)',
+        subtitle: 'စကားပြောရန် [E] နှိပ်ပါ',
+        message: 'မြို့တော်ခန်းမအသစ်နဲ့ အနောက်ဘက်လမ်းသစ်တွေက ရွာလေးကို ပိုစည်ကားစေတယ်ဗျ! 🏛️',
+      };
+    } else if (Math.hypot(ptx - 13, pty - 28) <= 1.9) {
+      this.nearbyVillageNpc = {
+        role: 'settler',
+        title: 'တည်းခိုခန်းရှင် မေသဇင် (Cozy Inn)',
+        subtitle: 'စကားပြောရန် [E] နှိပ်ပါ',
+        message: 'ခရီးပန်းလာရင် တည်းခိုခန်းရှေ့ ပန်းခြံခုံလေးမှာ ခဏနားသွားနိုင်ပါတယ်နော် ☕',
+      };
+    } else if (Math.hypot(ptx - 13, pty - 34) <= 1.9) {
+      this.nearbyVillageNpc = {
+        role: 'merchant',
+        title: 'အနောက်ဈေးသည် သီဟ (West Market)',
+        subtitle: 'စကားပြောရန် [E] နှိပ်ပါ',
+        message: 'အနောက်ဘက် ရေကန်တံတားအသစ်နဲ့ အနောက်မြက်ခင်းပြင်ဘက်ကို သွားလည်ကြည့်ပြီးပြီလား? 🧺',
+      };
     }
 
-    // D. Nearby Personal Placed Buildings (Cottage, Manor, Villa, Fence, Campfire, Storage Chest, Lantern)
+    // D. Nearby Personal Placed Buildings & Nearby Interactive Fence Gates
     this.isNearCampfire = false;
     this.nearbyStorageChest = null;
     this.nearbyPlacedBuilding = null;
+    this.nearbyGateBuilding = null;
+    let closestGateDist = Number.POSITIVE_INFINITY;
     for (const b of this.buildingSystem.buildings) {
       const centerX = b.tileX + b.width / 2;
       const centerY = b.tileY + b.height / 2;
@@ -6607,6 +6818,10 @@ export class WorldScene extends Phaser.Scene {
         );
         if (b.type === 'campfire') {
           this.isNearCampfire = true;
+        }
+        if (b.type === 'fence_gate' && dist < closestGateDist) {
+          closestGateDist = dist;
+          this.nearbyGateBuilding = b;
         }
         if (isMine) {
           this.nearbyPlacedBuilding = b;
@@ -6690,6 +6905,15 @@ export class WorldScene extends Phaser.Scene {
         actionKey: 'E',
         targetId: 'craft_station',
       });
+    } else if (this.nearbyGateBuilding) {
+      const gate = this.nearbyGateBuilding;
+      this.emitInteractionPrompt({
+        type: 'gate_toggle',
+        title: gate.isOpen ? 'ခြံစည်းရိုးတံခါး ပိတ်မည်' : 'ခြံစည်းရိုးတံခါး ဖွင့်မည်',
+        subtitle: gate.isOpen ? 'ပိတ်ရန် [E] နှိပ်ပါ' : 'ဖွင့်ရန် [E] နှိပ်ပါ',
+        actionKey: 'E',
+        targetId: `gate_${gate.id}_${gate.isOpen ? 'open' : 'closed'}`,
+      });
     } else if (this.nearbyPlacedBuilding) {
       const b = this.nearbyPlacedBuilding;
       const bName =
@@ -6701,6 +6925,10 @@ export class WorldScene extends Phaser.Scene {
           ? 'စံအိမ်ကြီး'
           : b.type === 'fence_wood'
           ? 'သစ်သားခြံစည်းရိုး'
+          : b.type === 'fence_gate_post'
+          ? 'ခြံစည်းရိုးတံခါးတိုင်'
+          : b.type === 'fence_corner_post'
+          ? 'ခြံစည်းရိုးထောင့်တိုင်'
           : b.type === 'storage_box'
           ? 'သိုလှောင်သေတ္တာ'
           : b.type === 'campfire'

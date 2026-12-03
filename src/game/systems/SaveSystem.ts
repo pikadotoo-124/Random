@@ -10,7 +10,7 @@ import {
   CloudSaveService,
   CloudSaveWriteResult,
 } from '../../firebase/cloudSaveService';
-import { STARTER_TOOLS, isStarterTool } from '../constants';
+import { MAP_CONFIG, STARTER_TOOLS, isStarterTool } from '../constants';
 import {
   FacingDirection,
   InventorySlot,
@@ -21,6 +21,7 @@ import {
 } from '../types';
 import { BuildingSystem } from './BuildingSystem';
 import { ClothingSystem } from './ClothingSystem';
+import { isFenceBuildingType } from './FenceTopology';
 
 export const CURRENT_SAVE_VERSION = 2;
 
@@ -332,7 +333,8 @@ export class SaveSystem {
               ...b,
               width: b.width || fp.width,
               height: b.height || fp.height,
-              rotation: b.type === 'fence_wood' ? BuildingSystem.normalizeRotation(b.rotation) : 0,
+              rotation: isFenceBuildingType(b.type) ? BuildingSystem.normalizeRotation(b.rotation) : 0,
+              ...(b.type === 'fence_gate' ? { isOpen: Boolean(b.isOpen) } : {}),
               storage: Array.isArray(b.storage)
                 ? b.storage
                     .filter((s) => s && s.item && typeof s.quantity === 'number' && Math.floor(s.quantity) > 0)
@@ -384,11 +386,11 @@ export class SaveSystem {
 
     const safeTileX =
       typeof raw.position?.tileX === 'number' && Number.isFinite(raw.position.tileX)
-        ? Math.max(0, Math.min(119, Math.round(raw.position.tileX * 100) / 100))
+        ? Math.max(MAP_CONFIG.MIN_X, Math.min(MAP_CONFIG.MAX_X, Math.round(raw.position.tileX * 100) / 100))
         : base.position.tileX;
     const safeTileY =
       typeof raw.position?.tileY === 'number' && Number.isFinite(raw.position.tileY)
-        ? Math.max(0, Math.min(119, Math.round(raw.position.tileY * 100) / 100))
+        ? Math.max(MAP_CONFIG.MIN_Y, Math.min(MAP_CONFIG.MAX_Y, Math.round(raw.position.tileY * 100) / 100))
         : base.position.tileY;
 
     return {

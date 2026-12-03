@@ -92,6 +92,20 @@ export const LAKESIDE_DOUBLE_BENCHES: readonly LakesideDoubleBenchDef[] = [
       { dx: 8, dy: 2 },
     ],
   },
+  {
+    id: 'bench_mirror_west_pier',
+    name: 'မှန်ကြည်ကန် အနောက်တံတား ၂ ဦးထိုင်ခုံ',
+    tileX: -12,
+    tileY: 64,
+    orientation: 'nw_se',
+    facing: 'down',
+    textureKey: 'obj_double_bench_nw_se',
+    originY: 0.78,
+    seatOffsets: [
+      { dx: -9, dy: -6 },
+      { dx: 8, dy: 2 },
+    ],
+  },
 ];
 
 export const LAKESIDE_DOUBLE_BENCH_BY_ID = new Map<string, LakesideDoubleBenchDef>(

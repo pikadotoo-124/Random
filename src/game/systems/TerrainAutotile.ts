@@ -68,7 +68,7 @@ export function getWaterVariantKey(tx: number, ty: number, mapSystem?: MapSystem
   if (mapSystem) {
     const isWaterTile = (nx: number, ny: number): boolean => {
       if (!mapSystem.isTileInBounds(nx, ny)) return true;
-      const t = mapSystem.tiles[ny][nx];
+      const t = mapSystem.getTile(nx, ny);
       return t === 'water' || t === 'bridge';
     };
 
@@ -127,7 +127,7 @@ export function getWaterVariantKey(tx: number, ty: number, mapSystem?: MapSystem
 export function getRoadConnectionMask(mapSystem: MapSystem, tx: number, ty: number): number {
   const isRoadNeighbor = (nx: number, ny: number): boolean => {
     if (!mapSystem.isTileInBounds(nx, ny)) return false;
-    const nt = mapSystem.tiles[ny][nx];
+    const nt = mapSystem.getTile(nx, ny);
     return nt === 'dirt' || nt === 'bridge' || nt === 'cobble' || nt === 'farmland';
   };
 
@@ -144,12 +144,12 @@ export function getRoadConnectionMask(mapSystem: MapSystem, tx: number, ty: numb
  * for tile (tx, ty) so terrain boundaries curve organically instead of forming square diamonds.
  */
 export function getTileTransitionOverlays(mapSystem: MapSystem, tx: number, ty: number): OverlayInstruction[] {
-  const tileType = mapSystem.tiles[ty][tx];
+  const tileType = mapSystem.getTile(tx, ty);
   const overlays: OverlayInstruction[] = [];
 
   const getTile = (nx: number, ny: number): TileType | null => {
     if (!mapSystem.isTileInBounds(nx, ny)) return null;
-    return mapSystem.tiles[ny][nx];
+    return mapSystem.getTile(nx, ny);
   };
 
   // Water & Bridge share flowing water beneath; Land excludes both water and bridge
@@ -368,7 +368,7 @@ export function getNatureDecorForTile(
   tx: number,
   ty: number
 ): { key: string; flipX: boolean; alpha: number } | null {
-  if (mapSystem.tiles[ty][tx] !== 'grass') return null;
+  if (mapSystem.getTile(tx, ty) !== 'grass') return null;
 
   // Anti-clumping grid jitter check (keeps ground breathing and avoids adjacent duplicates)
   const h = hash2D(tx, ty, 211);
@@ -379,7 +379,7 @@ export function getNatureDecorForTile(
     for (let dx = -2; dx <= 2; dx++) {
       const nx = tx + dx;
       const ny = ty + dy;
-      if (mapSystem.isTileInBounds(nx, ny) && mapSystem.tiles[ny][nx] === 'cliff') {
+      if (mapSystem.isTileInBounds(nx, ny) && mapSystem.getTile(nx, ny) === 'cliff') {
         nearCliff = true;
         break;
       }

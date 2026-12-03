@@ -3908,7 +3908,7 @@ export class PixelArtGenerator {
     chimneySide?: 'back' | 'right' | 'none';
     chimneyStyle?: 'brick' | 'stone' | 'forge_stack';
     footprintScale?: number;
-    signType?: 'bakery' | 'general' | 'grocery' | 'blacksmith' | 'florist' | 'clothing' | 'none';
+    signType?: 'bakery' | 'general' | 'grocery' | 'blacksmith' | 'florist' | 'clothing' | 'town_hall' | 'inn' | 'none';
     roofStyle?:
       | 'gable_shingle'
       | 'hip_manor'
@@ -3920,6 +3920,7 @@ export class PixelArtGenerator {
       | 'market_eave';
     wallStyle?: 'log_timber' | 'tudor_brick' | 'dressed_stone' | 'soot_masonry' | 'painted_clapboard';
     hasPorchSconce?: boolean;
+    hasPorch?: boolean;
   }): HTMLCanvasElement {
     const {
       canvasW,
@@ -3951,6 +3952,7 @@ export class PixelArtGenerator {
       roofStyle = 'gable_shingle',
       wallStyle = 'log_timber',
       hasPorchSconce = true,
+      hasPorch = false,
     } = opts;
 
     const canvas = document.createElement('canvas');
@@ -4454,9 +4456,9 @@ export class PixelArtGenerator {
       }
     };
 
-    // Isometric Front Door Helper with Glass Transom, Iron Hinges, Bracketed Hood & Stepped Stoop
+    // Isometric Front Door Helper with Proportional Height (30-35px), Glass Transom, Iron Hinges & Porch/Stoop
     const drawIsoDoor = (pA: { x: number; y: number }, pB: { x: number; y: number }, t0: number, t1: number) => {
-      const doorH = Math.min(26, wallH - 12);
+      const doorH = Math.min(35, Math.max(30, wallH - plinthH - 9));
       const d0 = lerpPt(pA, pB, t0, -plinthH);
       const d1 = lerpPt(pA, pB, t1, -plinthH);
       const u1 = lerpPt(pA, pB, t1, -(plinthH + doorH));
@@ -4514,26 +4516,8 @@ export class PixelArtGenerator {
         ctx.fillRect(hPt.x - 1, hPt.y - 0.8, 3.5, 1.6);
       }
 
-      // Under-hood door shadow
+      // Under-hood / porch shadow
       fillIsoQuad(pA, pB, t0 - 0.02, t1 + 0.02, plinthH + doorH - 2, plinthH + doorH + 1, 'rgba(15, 23, 42, 0.28)');
-
-      // Bracketed porch lintel hood above door
-      const hoodL = lerpPt(pA, pB, t0 - 0.035, -(plinthH + doorH + 1));
-      const hoodR = lerpPt(pA, pB, t1 + 0.035, -(plinthH + doorH + 1));
-      ctx.fillStyle = roofDarkColor;
-      ctx.beginPath();
-      ctx.moveTo(hoodL.x, hoodL.y - 3.5);
-      ctx.lineTo(hoodR.x, hoodR.y - 3.5);
-      ctx.lineTo(hoodR.x - 4.5, hoodR.y + 3.2);
-      ctx.lineTo(hoodL.x - 4.5, hoodL.y + 3.2);
-      ctx.closePath();
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(hoodL.x, hoodL.y - 3.2);
-      ctx.lineTo(hoodR.x, hoodR.y - 3.2);
-      ctx.stroke();
 
       // Brass knob
       const knob = lerpPt(i0, i1, 0.78, -doorH * 0.40);
@@ -4542,39 +4526,162 @@ export class PixelArtGenerator {
       ctx.arc(knob.x, knob.y, 1.6, 0, Math.PI * 2);
       ctx.fill();
 
-      // Two-stepped stone porch stoop extending out + welcome mat
-      const stepExt = 5.5;
-      ctx.fillStyle = '#57534e';
-      ctx.beginPath();
-      ctx.moveTo(d0.x, d0.y + 10);
-      ctx.lineTo(d1.x, d1.y + 10);
-      ctx.lineTo(d1.x - stepExt, d1.y + 14.5);
-      ctx.lineTo(d0.x - stepExt, d0.y + 14.5);
-      ctx.closePath();
-      ctx.fill();
+      if (hasPorch) {
+        // Raised Timber Veranda Porch Deck, Stone Steps, Cedar Columns & Pitched Porch Canopy
+        const p0 = lerpPt(pA, pB, Math.max(0.49, t0 - 0.06), -plinthH + 1.5);
+        const p1 = lerpPt(pA, pB, Math.min(0.86, t1 + 0.07), -plinthH + 1.5);
+        const outX = -8.5;
+        const outY = 5.0;
 
-      ctx.fillStyle = '#a8a29e';
-      ctx.beginPath();
-      ctx.moveTo(d0.x, d0.y + 8);
-      ctx.lineTo(d1.x, d1.y + 8);
-      ctx.lineTo(d1.x - 3.2, d1.y + 11.2);
-      ctx.lineTo(d0.x - 3.2, d0.y + 11.2);
-      ctx.closePath();
-      ctx.fill();
+        // Porch cast shadow on ground
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.26)';
+        ctx.beginPath();
+        ctx.moveTo(p0.x + outX, p0.y + plinthH + outY);
+        ctx.lineTo(p1.x + outX, p1.y + plinthH + outY);
+        ctx.lineTo(p1.x + outX - 3, p1.y + plinthH + outY + 4.5);
+        ctx.lineTo(p0.x + outX - 3, p0.y + plinthH + outY + 4.5);
+        ctx.closePath();
+        ctx.fill();
 
-      // Coir welcome mat strip
-      const mat0 = lerpPt(d0, d1, 0.22, 9.2);
-      const mat1 = lerpPt(d0, d1, 0.78, 9.2);
-      ctx.strokeStyle = '#92400e';
-      ctx.lineWidth = 2.0;
-      ctx.beginPath();
-      ctx.moveTo(mat0.x - 1.5, mat0.y);
-      ctx.lineTo(mat1.x - 1.5, mat1.y);
-      ctx.stroke();
+        // Stone/timber under-deck skirting
+        ctx.fillStyle = '#57534e';
+        ctx.beginPath();
+        ctx.moveTo(p0.x + outX, p0.y + outY);
+        ctx.lineTo(p1.x + outX, p1.y + outY);
+        ctx.lineTo(p1.x + outX, p1.y + outY + plinthH - 1.5);
+        ctx.lineTo(p0.x + outX, p0.y + outY + plinthH - 1.5);
+        ctx.closePath();
+        ctx.fill();
+
+        // Warm sunlit oak veranda deck boards
+        ctx.fillStyle = '#b45309';
+        ctx.beginPath();
+        ctx.moveTo(p0.x, p0.y);
+        ctx.lineTo(p1.x, p1.y);
+        ctx.lineTo(p1.x + outX, p1.y + outY);
+        ctx.lineTo(p0.x + outX, p0.y + outY);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = '#78350f';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+
+        // Front stone steps descending off the veranda center
+        const s0 = lerpPt(p0, p1, 0.28);
+        const s1 = lerpPt(p0, p1, 0.74);
+        ctx.fillStyle = '#78716c';
+        ctx.beginPath();
+        ctx.moveTo(s0.x + outX, s0.y + outY + 2);
+        ctx.lineTo(s1.x + outX, s1.y + outY + 2);
+        ctx.lineTo(s1.x + outX - 5.5, s1.y + outY + plinthH + 2.5);
+        ctx.lineTo(s0.x + outX - 5.5, s0.y + outY + plinthH + 2.5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#d6d3d1';
+        ctx.beginPath();
+        ctx.moveTo(s0.x + outX - 1.5, s0.y + outY + 3.5);
+        ctx.lineTo(s1.x + outX - 1.5, s1.y + outY + 3.5);
+        ctx.lineTo(s1.x + outX - 3.5, s1.y + outY + 6.5);
+        ctx.lineTo(s0.x + outX - 3.5, s0.y + outY + 6.5);
+        ctx.closePath();
+        ctx.fill();
+
+        // Twin carved cedar veranda columns supporting porch rooflet
+        const postH = doorH + 2;
+        const postL = { x: p0.x + outX + 1.5, y: p0.y + outY };
+        const postR = { x: p1.x + outX - 1.5, y: p1.y + outY };
+        ctx.fillStyle = '#78350f';
+        ctx.fillRect(postL.x - 1.4, postL.y - postH, 2.8, postH);
+        ctx.fillRect(postR.x - 1.4, postR.y - postH, 2.8, postH);
+        ctx.fillStyle = '#d97706';
+        ctx.fillRect(postL.x - 1.1, postL.y - postH + 1, 1.0, postH - 2);
+        ctx.fillRect(postR.x - 1.1, postR.y - postH + 1, 1.0, postH - 2);
+
+        // Porch balustrade side rail on right veranda wing
+        const railA = lerpPt(postR, { x: p1.x, y: p1.y }, 0.05);
+        const railB = { x: p1.x, y: p1.y };
+        ctx.strokeStyle = '#92400e';
+        ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        ctx.moveTo(railA.x, railA.y - 8);
+        ctx.lineTo(railB.x, railB.y - 8);
+        ctx.stroke();
+
+        // Pitched porch canopy rooflet anchored to wall above door
+        const wallTopL = lerpPt(pA, pB, Math.max(0.49, t0 - 0.06), -(plinthH + doorH + 4));
+        const wallTopR = lerpPt(pA, pB, Math.min(0.86, t1 + 0.07), -(plinthH + doorH + 4));
+        const eaveP0 = { x: postL.x - 2, y: postL.y - postH + 2 };
+        const eaveP1 = { x: postR.x + 2, y: postR.y - postH + 2 };
+        ctx.fillStyle = roofLightColor;
+        ctx.beginPath();
+        ctx.moveTo(wallTopL.x, wallTopL.y);
+        ctx.lineTo(wallTopR.x, wallTopR.y);
+        ctx.lineTo(eaveP1.x, eaveP1.y);
+        ctx.lineTo(eaveP0.x, eaveP0.y);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = trimColor;
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+
+        // Fascia highlight along porch rooflet front edge
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(eaveP0.x, eaveP0.y - 0.8);
+        ctx.lineTo(eaveP1.x, eaveP1.y - 0.8);
+        ctx.stroke();
+      } else {
+        // Bracketed porch lintel hood above door + two-stepped stone stoop
+        const hoodL = lerpPt(pA, pB, t0 - 0.035, -(plinthH + doorH + 1));
+        const hoodR = lerpPt(pA, pB, t1 + 0.035, -(plinthH + doorH + 1));
+        ctx.fillStyle = roofDarkColor;
+        ctx.beginPath();
+        ctx.moveTo(hoodL.x, hoodL.y - 3.5);
+        ctx.lineTo(hoodR.x, hoodR.y - 3.5);
+        ctx.lineTo(hoodR.x - 4.5, hoodR.y + 3.2);
+        ctx.lineTo(hoodL.x - 4.5, hoodL.y + 3.2);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(hoodL.x, hoodL.y - 3.2);
+        ctx.lineTo(hoodR.x, hoodR.y - 3.2);
+        ctx.stroke();
+
+        const stepExt = 5.5;
+        ctx.fillStyle = '#57534e';
+        ctx.beginPath();
+        ctx.moveTo(d0.x, d0.y + 10);
+        ctx.lineTo(d1.x, d1.y + 10);
+        ctx.lineTo(d1.x - stepExt, d1.y + 14.5);
+        ctx.lineTo(d0.x - stepExt, d0.y + 14.5);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = '#a8a29e';
+        ctx.beginPath();
+        ctx.moveTo(d0.x, d0.y + 8);
+        ctx.lineTo(d1.x, d1.y + 8);
+        ctx.lineTo(d1.x - 3.2, d1.y + 11.2);
+        ctx.lineTo(d0.x - 3.2, d0.y + 11.2);
+        ctx.closePath();
+        ctx.fill();
+
+        const mat0 = lerpPt(d0, d1, 0.22, 9.2);
+        const mat1 = lerpPt(d0, d1, 0.78, 9.2);
+        ctx.strokeStyle = '#92400e';
+        ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        ctx.moveTo(mat0.x - 1.5, mat0.y);
+        ctx.lineTo(mat1.x - 1.5, mat1.y);
+        ctx.stroke();
+      }
     };
 
     // Door & Windows on Ground Floor
-    const winH = Math.min(14, Math.max(10, wallH - plinthH - 16));
+    const winH = Math.min(16, Math.max(11, wallH - plinthH - 18));
     if (doorSide === 'left') {
       drawIsoDoor(left, bottom, 0.56, 0.78);
       drawIsoWindow(left, bottom, 0.16, 0.42, plinthH + 7, winH, hasFlowerBoxes);
@@ -4834,11 +4941,11 @@ export class PixelArtGenerator {
       }
     }
 
-    // 6. Distinct Roof Shapes & Layered Pixel-Art Shingles
-    const eaveOver = 6;
-    const eaveLeft = { x: left.x - eaveOver, y: left.y - eaveBase + 3 };
-    const eaveBot = { x: bottom.x, y: bottom.y - eaveBase + 5 };
-    const eaveRight = { x: right.x + eaveOver, y: right.y - eaveBase + 3 };
+    // 6. Distinct Roof Shapes & Layered Pixel-Art Shingles (generous overhanging eaves)
+    const eaveOver = 7.5;
+    const eaveLeft = { x: left.x - eaveOver, y: left.y - eaveBase + 3.5 };
+    const eaveBot = { x: bottom.x, y: bottom.y - eaveBase + 5.5 };
+    const eaveRight = { x: right.x + eaveOver, y: right.y - eaveBase + 3.5 };
     const eaveTop = { x: top.x, y: top.y - eaveBase - 1 };
 
     const isHipped = roofStyle === 'hip_manor' || roofStyle === 'villa_cupola';
@@ -5159,7 +5266,7 @@ export class PixelArtGenerator {
 
     // 7. Porch Wall Lantern Sconce (all houses & shops matching WorldAtmosphereSystem.getBuildingLightAnchors)
     if (hasPorchSconce && doorSide === 'left') {
-      const sconcePos = lerpPt(left, bottom, 0.49, -(plinthH + 22));
+      const sconcePos = lerpPt(left, bottom, 0.49, -(plinthH + 25));
       // Wrought iron wall arm & cap
       ctx.fillStyle = '#1c1917';
       ctx.fillRect(sconcePos.x - 2, sconcePos.y - 4, 4, 6);
@@ -5245,6 +5352,31 @@ export class PixelArtGenerator {
         ctx.fill();
         ctx.fillStyle = '#fbcfe8';
         ctx.fillRect(sp.x - 1.2, sp.y + 4.8, 2.4, 1);
+      } else if (signType === 'town_hall') {
+        // Golden civic crest & tower bell emblem
+        ctx.fillStyle = '#b45309';
+        ctx.fillRect(sp.x - 3.5, sp.y + 2.5, 7, 1.2);
+        ctx.fillStyle = '#f59e0b';
+        ctx.beginPath();
+        ctx.moveTo(sp.x - 2.8, sp.y + 7.5);
+        ctx.lineTo(sp.x + 2.8, sp.y + 7.5);
+        ctx.lineTo(sp.x + 1.8, sp.y + 3.7);
+        ctx.lineTo(sp.x - 1.8, sp.y + 3.7);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#fef08a';
+        ctx.fillRect(sp.x - 0.8, sp.y + 7.5, 1.6, 1.5);
+      } else if (signType === 'inn') {
+        // Cozy Inn golden key & warm amber mug emblem
+        ctx.fillStyle = '#d97706';
+        ctx.beginPath();
+        ctx.arc(sp.x - 2, sp.y + 5.2, 2.0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#fef3c7';
+        ctx.fillRect(sp.x - 2.7, sp.y + 4.5, 1.4, 1.4);
+        ctx.fillStyle = '#b45309';
+        ctx.fillRect(sp.x - 0.2, sp.y + 4.6, 4.4, 1.4);
+        ctx.fillRect(sp.x + 2.5, sp.y + 5.6, 1.4, 1.8);
       }
     }
 
@@ -5255,13 +5387,13 @@ export class PixelArtGenerator {
   private static createHouseSprite(textures: Phaser.Textures.TextureManager) {
     if (textures.exists('bld_house_small')) return;
     const canvas = this.drawIsoBuildingCanvas({
-      canvasW: 164,
-      canvasH: 176,
-      baseCenterY: 132,
+      canvasW: 176,
+      canvasH: 204,
+      baseCenterY: 158,
       tileW: 2,
       tileH: 2,
-      wallH: 46,
-      roofH: 38,
+      wallH: 56,
+      roofH: 44,
       wallLeftColor: '#b4742a',
       wallRightColor: '#8c5319',
       roofLightColor: '#c2571a',
@@ -5269,6 +5401,8 @@ export class PixelArtGenerator {
       roofGableColor: '#9c6121',
       doorSide: 'left',
       hasFlowerBoxes: true,
+      hasDormer: true,
+      hasPorch: true,
       chimneySide: 'back',
       chimneyStyle: 'brick',
       roofStyle: 'gable_shingle',
@@ -5284,14 +5418,14 @@ export class PixelArtGenerator {
   private static createMediumHouseSprite(textures: Phaser.Textures.TextureManager) {
     if (textures.exists('bld_house_medium')) return;
     const canvas = this.drawIsoBuildingCanvas({
-      canvasW: 208,
-      canvasH: 212,
-      baseCenterY: 158,
+      canvasW: 224,
+      canvasH: 244,
+      baseCenterY: 186,
       tileW: 3,
       tileH: 2,
-      wallH: 44,
-      upperH: 30,
-      roofH: 40,
+      wallH: 54,
+      upperH: 36,
+      roofH: 46,
       wallLeftColor: '#9a5b25',
       wallRightColor: '#754116',
       upperLeftColor: '#fef3c7',
@@ -5302,6 +5436,7 @@ export class PixelArtGenerator {
       doorSide: 'left',
       hasFlowerBoxes: true,
       hasDormer: true,
+      hasPorch: true,
       hasTimberBeams: true,
       chimneySide: 'back',
       chimneyStyle: 'brick',
@@ -5318,14 +5453,14 @@ export class PixelArtGenerator {
   private static createLargeHouseSprite(textures: Phaser.Textures.TextureManager) {
     if (textures.exists('bld_house_large')) return;
     const canvas = this.drawIsoBuildingCanvas({
-      canvasW: 248,
-      canvasH: 242,
-      baseCenterY: 178,
+      canvasW: 264,
+      canvasH: 276,
+      baseCenterY: 208,
       tileW: 3,
       tileH: 3,
-      wallH: 48,
-      upperH: 34,
-      roofH: 46,
+      wallH: 58,
+      upperH: 40,
+      roofH: 52,
       wallLeftColor: '#d6cfc2',
       wallRightColor: '#b5ada0',
       upperLeftColor: '#fef9c3',
@@ -5336,6 +5471,7 @@ export class PixelArtGenerator {
       doorSide: 'left',
       hasFlowerBoxes: true,
       hasDormer: true,
+      hasPorch: true,
       hasTimberBeams: true,
       chimneySide: 'back',
       chimneyStyle: 'stone',
@@ -5496,6 +5632,247 @@ export class PixelArtGenerator {
     textures.addCanvas('obj_fence_wood_3', textures.get('obj_fence_wood_b_m10').getSourceImage() as HTMLCanvasElement);
     textures.addCanvas('bld_fence_wood', textures.get('obj_fence_wood_m5').getSourceImage() as HTMLCanvasElement);
     textures.addCanvas('obj_fence_wood', textures.get('obj_fence_wood_m5').getSourceImage() as HTMLCanvasElement);
+
+    // Modular Fence Gate Post & Corner Post (16 neighbor bitmasks each, matching exact (32, 38) diamond alignment)
+    const drawModularPostCanvas = (mask: number, variant: 'gate_post' | 'corner_post') => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 64;
+      canvas.height = 56;
+      const ctx = canvas.getContext('2d')!;
+      const midX = 32;
+      const midY = 38;
+      const endpoints = {
+        nw: { x: 16, y: 30 },
+        ne: { x: 48, y: 30 },
+        se: { x: 48, y: 46 },
+        sw: { x: 16, y: 46 },
+      };
+      const hasNW = (mask & 1) !== 0;
+      const hasNE = (mask & 2) !== 0;
+      const hasSE = (mask & 4) !== 0;
+      const hasSW = (mask & 8) !== 0;
+
+      // Ground shadows
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.34)';
+      ctx.beginPath();
+      ctx.ellipse(midX, midY + 2, 8.5, 4.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      const drawRailArm = (sx: number, sy: number, ex: number, ey: number) => {
+        for (const [oy, th, col, hl] of [
+          [6, 3.5, '#78350f', '#b45309'],
+          [13, 3.5, '#92400e', '#d97706'],
+        ] as const) {
+          ctx.strokeStyle = 'rgba(28, 25, 23, 0.45)';
+          ctx.lineWidth = th + 1.2;
+          ctx.beginPath();
+          ctx.moveTo(sx, sy - oy + 0.5);
+          ctx.lineTo(ex, ey - oy + 0.5);
+          ctx.stroke();
+
+          ctx.strokeStyle = col;
+          ctx.lineWidth = th;
+          ctx.beginPath();
+          ctx.moveTo(sx, sy - oy);
+          ctx.lineTo(ex, ey - oy);
+          ctx.stroke();
+
+          ctx.strokeStyle = hl;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(sx, sy - oy - th / 2);
+          ctx.lineTo(ex, ey - oy - th / 2);
+          ctx.stroke();
+        }
+        if (variant === 'corner_post') {
+          // Diagonal timber corner knee brace
+          ctx.strokeStyle = '#92400e';
+          ctx.lineWidth = 2.1;
+          ctx.beginPath();
+          ctx.moveTo(sx + (ex - sx) * 0.25, sy + (ey - sy) * 0.25 - 12);
+          ctx.lineTo(ex - (ex - sx) * 0.25, ey - (ey - sy) * 0.25 - 4);
+          ctx.stroke();
+        }
+      };
+
+      const drawSidePost = (px: number, py: number) => {
+        ctx.fillStyle = '#451a03';
+        ctx.fillRect(px - 2.5, py - 16, 5, 16);
+        ctx.fillStyle = '#854d0e';
+        ctx.fillRect(px - 2, py - 16, 3, 16);
+        ctx.fillStyle = '#d97706';
+        ctx.fillRect(px - 2.5, py - 18, 5, 2);
+      };
+
+      if (hasNW) drawSidePost(endpoints.nw.x, endpoints.nw.y);
+      if (hasNE) drawSidePost(endpoints.ne.x, endpoints.ne.y);
+      if (hasNW) drawRailArm(endpoints.nw.x, endpoints.nw.y, midX, midY);
+      if (hasNE) drawRailArm(endpoints.ne.x, endpoints.ne.y, midX, midY);
+
+      // Center reinforced pillar
+      const postW = variant === 'gate_post' ? 8 : 7;
+      const postH = variant === 'gate_post' ? 24 : 21;
+      const halfW = Math.floor(postW / 2);
+
+      // Stone plinth footing
+      ctx.fillStyle = '#475569';
+      ctx.fillRect(midX - halfW - 1.5, midY - 4, postW + 3, 5);
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillRect(midX - halfW - 1.5, midY - 4, postW + 1, 1.5);
+
+      // Heavy timber body
+      ctx.fillStyle = '#3b1504';
+      ctx.fillRect(midX - halfW - 0.6, midY - postH, postW + 1.2, postH - 2);
+      ctx.fillStyle = '#5c2808';
+      ctx.fillRect(midX - halfW, midY - postH, postW, postH - 2);
+      ctx.fillStyle = '#92400e';
+      ctx.fillRect(midX - halfW, midY - postH, Math.max(3, postW - 3), postH - 2);
+      ctx.fillStyle = '#b45309';
+      ctx.fillRect(midX - halfW + 1, midY - postH + 3, 1.4, postH - 7);
+
+      if (variant === 'gate_post') {
+        // Forged iron gate hinge strap & brass lantern-hook cap
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(midX - halfW - 1, midY - 16, postW + 2, 2.5);
+        ctx.fillRect(midX - halfW - 1, midY - 8, postW + 2, 2.5);
+        ctx.fillStyle = '#f59e0b';
+        ctx.fillRect(midX - halfW - 1.5, midY - postH - 3, postW + 3, 3.5);
+        ctx.fillStyle = '#fde68a';
+        ctx.fillRect(midX - 2, midY - postH - 5, 4, 2.5);
+      } else {
+        // Iron corner band & carved acorn pyramid cap
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(midX - halfW - 0.8, midY - 14, postW + 1.6, 2.0);
+        ctx.fillStyle = '#d97706';
+        ctx.fillRect(midX - halfW - 1.5, midY - postH - 2.5, postW + 3, 3);
+        ctx.fillStyle = '#fde68a';
+        ctx.fillRect(midX - halfW, midY - postH - 4, postW - 1, 2);
+      }
+
+      if (hasSE) drawRailArm(midX, midY, endpoints.se.x, endpoints.se.y);
+      if (hasSW) drawRailArm(midX, midY, endpoints.sw.x, endpoints.sw.y);
+      if (hasSE) drawSidePost(endpoints.se.x, endpoints.se.y);
+      if (hasSW) drawSidePost(endpoints.sw.x, endpoints.sw.y);
+
+      return canvas;
+    };
+
+    for (let mask = 0; mask < 16; mask++) {
+      textures.addCanvas(`obj_fence_gate_post_m${mask}`, drawModularPostCanvas(mask, 'gate_post'));
+      textures.addCanvas(`obj_fence_corner_post_m${mask}`, drawModularPostCanvas(mask, 'corner_post'));
+    }
+    textures.addCanvas('bld_fence_gate_post', textures.get('obj_fence_gate_post_m0').getSourceImage() as HTMLCanvasElement);
+    textures.addCanvas('obj_fence_gate_post', textures.get('obj_fence_gate_post_m0').getSourceImage() as HTMLCanvasElement);
+    textures.addCanvas('bld_fence_corner_post', textures.get('obj_fence_corner_post_m0').getSourceImage() as HTMLCanvasElement);
+    textures.addCanvas('obj_fence_corner_post', textures.get('obj_fence_corner_post_m0').getSourceImage() as HTMLCanvasElement);
+
+    // Modular Swing Fence Gate (Closed & Open states along NW-SE or NE-SW isometric axis)
+    const drawFenceGateCanvas = (axis: 'nw_se' | 'ne_sw', isOpen: boolean) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 64;
+      canvas.height = 56;
+      const ctx = canvas.getContext('2d')!;
+      const p1 = axis === 'nw_se' ? { x: 16, y: 30 } : { x: 48, y: 30 };
+      const p2 = axis === 'nw_se' ? { x: 48, y: 46 } : { x: 16, y: 46 };
+
+      const drawHingePost = (px: number, py: number) => {
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.30)';
+        ctx.beginPath();
+        ctx.ellipse(px, py + 2, 5, 2.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#3b1504';
+        ctx.fillRect(px - 3, py - 21, 6, 21);
+        ctx.fillStyle = '#92400e';
+        ctx.fillRect(px - 2.5, py - 21, 3.5, 21);
+        ctx.fillStyle = '#f59e0b';
+        ctx.fillRect(px - 3.5, py - 23, 7, 2.5);
+        ctx.fillStyle = '#fde68a';
+        ctx.fillRect(px - 2, py - 24, 4, 1.2);
+        // Iron hinge collar
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(px - 3.2, py - 15, 6.4, 2);
+        ctx.fillRect(px - 3.2, py - 7, 6.4, 2);
+      };
+
+      const drawGateLeaf = (sx: number, sy: number, ex: number, ey: number) => {
+        // Gate leaf shadow
+        ctx.strokeStyle = 'rgba(15, 23, 42, 0.28)';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(sx, sy + 2);
+        ctx.lineTo(ex, ey + 2);
+        ctx.stroke();
+
+        // Vertical pickets along leaf
+        for (const t of [0.22, 0.41, 0.60, 0.79]) {
+          const vx = sx + (ex - sx) * t;
+          const vy = sy + (ey - sy) * t;
+          ctx.fillStyle = '#451a03';
+          ctx.fillRect(vx - 1.5, vy - 16, 3, 13);
+          ctx.fillStyle = '#b45309';
+          ctx.fillRect(vx - 1, vy - 16, 2, 13);
+        }
+
+        // Top & bottom iron-studded crossbars
+        for (const [oy, col, hl] of [
+          [5, '#78350f', '#b45309'],
+          [14, '#92400e', '#d97706'],
+        ] as const) {
+          ctx.strokeStyle = '#3b1504';
+          ctx.lineWidth = 4.2;
+          ctx.beginPath();
+          ctx.moveTo(sx, sy - oy);
+          ctx.lineTo(ex, ey - oy);
+          ctx.stroke();
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.moveTo(sx, sy - oy);
+          ctx.lineTo(ex, ey - oy);
+          ctx.stroke();
+          ctx.strokeStyle = hl;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(sx, sy - oy - 1.2);
+          ctx.lineTo(ex, ey - oy - 1.2);
+          ctx.stroke();
+        }
+
+        // Diagonal brace & brass latch handle
+        ctx.strokeStyle = '#d97706';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(sx + (ex - sx) * 0.15, sy + (ey - sy) * 0.15 - 13);
+        ctx.lineTo(ex - (ex - sx) * 0.15, ey - (ey - sy) * 0.15 - 5);
+        ctx.stroke();
+
+        ctx.fillStyle = '#fbbf24';
+        ctx.fillRect(ex - (ex - sx) * 0.18 - 1.5, ey - (ey - sy) * 0.18 - 11.5, 3, 2.5);
+      };
+
+      drawHingePost(p1.x, p1.y);
+      if (!isOpen) {
+        drawGateLeaf(p1.x, p1.y, p2.x, p2.y);
+      } else {
+        // Swing open 90 degrees inward toward back quadrant leaving the walkway clear
+        const swingTarget =
+          axis === 'nw_se'
+            ? { x: p1.x + 14, y: p1.y - 8 }
+            : { x: p1.x - 14, y: p1.y - 8 };
+        drawGateLeaf(p1.x, p1.y, swingTarget.x, swingTarget.y);
+      }
+      drawHingePost(p2.x, p2.y);
+
+      return canvas;
+    };
+
+    textures.addCanvas('obj_fence_gate_closed_nw_se', drawFenceGateCanvas('nw_se', false));
+    textures.addCanvas('obj_fence_gate_closed_ne_sw', drawFenceGateCanvas('ne_sw', false));
+    textures.addCanvas('obj_fence_gate_open_nw_se', drawFenceGateCanvas('nw_se', true));
+    textures.addCanvas('obj_fence_gate_open_ne_sw', drawFenceGateCanvas('ne_sw', true));
+    textures.addCanvas('bld_fence_gate', textures.get('obj_fence_gate_closed_nw_se').getSourceImage() as HTMLCanvasElement);
+    textures.addCanvas('obj_fence_gate', textures.get('obj_fence_gate_closed_nw_se').getSourceImage() as HTMLCanvasElement);
   }
 
   // 14. Campfire (Lit & Unlit)
@@ -6204,14 +6581,14 @@ export class PixelArtGenerator {
     // 1. Cozy Two-Story Town Residence / Cottage (2x2 True Isometric Architecture)
     if (!textures.exists('obj_town_house')) {
       const canvas = this.drawIsoBuildingCanvas({
-        canvasW: 164,
-        canvasH: 192,
-        baseCenterY: 146,
+        canvasW: 176,
+        canvasH: 220,
+        baseCenterY: 170,
         tileW: 2,
         tileH: 2,
-        wallH: 40,
-        upperH: 26,
-        roofH: 34,
+        wallH: 50,
+        upperH: 32,
+        roofH: 40,
         wallLeftColor: '#78716c',
         wallRightColor: '#57534e',
         upperLeftColor: '#fef3c7',
@@ -6221,6 +6598,7 @@ export class PixelArtGenerator {
         roofGableColor: '#e7d5a9',
         doorSide: 'left',
         hasFlowerBoxes: true,
+        hasPorch: true,
         hasTimberBeams: true,
         chimneySide: 'back',
         chimneyStyle: 'stone',
@@ -6643,20 +7021,252 @@ export class PixelArtGenerator {
 
       textures.addCanvas('obj_picnic_table', canvas);
     }
+
+    // 9. Walkable Isometric Timber Town Entrance Archways (N/S & E/W orientations, 136x98, originY = 83/98)
+    const drawTownGate = (key: string, flipAxis: boolean) => {
+      if (textures.exists(key)) return;
+      const canvas = document.createElement('canvas');
+      canvas.width = 136;
+      canvas.height = 98;
+      const ctx = canvas.getContext('2d')!;
+      ctx.save();
+      if (flipAxis) {
+        ctx.translate(136, 0);
+        ctx.scale(-1, 1);
+      }
+
+      // Isometric pillar ground shadows (NW-to-SE span across 3-tile boulevard)
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.32)';
+      ctx.beginPath();
+      ctx.ellipse(34, 71, 12, 5, 0.25, 0, Math.PI * 2);
+      ctx.ellipse(104, 88, 12, 5, 0.25, 0, Math.PI * 2);
+      ctx.fill();
+
+      const drawStonePillar = (px: number, py: number, postTopY: number) => {
+        // Stone plinth pedestal
+        ctx.fillStyle = '#57534e';
+        ctx.fillRect(px - 8, py - 18, 16, 18);
+        ctx.fillStyle = '#78716c';
+        ctx.fillRect(px - 8, py - 18, 8, 18);
+        ctx.fillStyle = '#a8a29e';
+        ctx.fillRect(px - 9.5, py - 21, 19, 3.5);
+        // Heavy carved oak post
+        ctx.fillStyle = '#451a03';
+        ctx.fillRect(px - 5, postTopY, 10, py - 21 - postTopY);
+        ctx.fillStyle = '#78350f';
+        ctx.fillRect(px - 4.5, postTopY, 5, py - 21 - postTopY);
+        ctx.fillStyle = '#b45309';
+        ctx.fillRect(px - 3.5, postTopY + 2, 1.5, py - 24 - postTopY);
+      };
+
+      const pLX = 32;
+      const pLY = 70;
+      const pRX = 104;
+      const pRY = 86;
+      drawStonePillar(pLX, pLY, 18);
+      drawStonePillar(pRX, pRY, 26);
+
+      // Sloped timber gate gable roof beam across span (leaves wide walkable clearance underneath!)
+      const rLX = pLX - 10;
+      const rLY = 18;
+      const rRX = pRX + 10;
+      const rRY = 27;
+      const rPeakX = (rLX + rRX) / 2;
+      const rPeakY = 7;
+
+      // Cross tie beam + diagonal knee braces
+      ctx.strokeStyle = '#5c280b';
+      ctx.lineWidth = 4.5;
+      ctx.beginPath();
+      ctx.moveTo(pLX, 25);
+      ctx.lineTo(pRX, 34);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#78350f';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(pLX + 4, 34);
+      ctx.lineTo(pLX + 16, 27);
+      ctx.moveTo(pRX - 4, 42);
+      ctx.lineTo(pRX - 16, 33);
+      ctx.stroke();
+
+      // Pitched timber shingle arch canopy
+      ctx.fillStyle = '#9a3412';
+      ctx.beginPath();
+      ctx.moveTo(rLX, rLY);
+      ctx.lineTo(rPeakX, rPeakY);
+      ctx.lineTo(rRX, rRY);
+      ctx.lineTo(rRX - 4, rRY + 5);
+      ctx.lineTo(rPeakX, rPeakY + 6);
+      ctx.lineTo(rLX + 4, rLY + 5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#451a03';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      // Sunlit ridge beam highlight
+      ctx.strokeStyle = '#f59e0b';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(rLX, rLY);
+      ctx.lineTo(rPeakX, rPeakY);
+      ctx.lineTo(rRX, rRY);
+      ctx.stroke();
+
+      // Central town crest banner hanging under ridge beam
+      const bx = (pLX + pRX) / 2;
+      const by = 29;
+      ctx.fillStyle = '#fef3c7';
+      ctx.strokeStyle = '#451a03';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(bx - 12, by - 5, 24, 10, 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#b45309';
+      ctx.fillRect(bx - 8, by - 1.5, 16, 3);
+      ctx.fillStyle = '#f59e0b';
+      ctx.fillRect(bx - 2, by - 3, 4, 6);
+
+      // Warm hanging iron lanterns on both pillars
+      for (const [lx, ly] of [[pLX + 5, 34], [pRX - 5, 42]] as const) {
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(lx - 2, ly - 3, 4, 6);
+        ctx.fillStyle = '#fbbf24';
+        ctx.fillRect(lx - 1.2, ly - 1.5, 2.4, 3);
+        ctx.fillStyle = '#fef9c3';
+        ctx.fillRect(lx - 0.6, ly - 0.8, 1.2, 1.5);
+      }
+
+      ctx.restore();
+      textures.addCanvas(key, canvas);
+    };
+
+    drawTownGate('obj_town_gate_ns', false);
+    drawTownGate('obj_town_gate_ew', true);
+
+    // 10. Horse & Wooden Market Carriage (72x52, originY = 44/52)
+    if (!textures.exists('obj_horse_cart')) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 72;
+      canvas.height = 52;
+      const ctx = canvas.getContext('2d')!;
+
+      // SE Cast shadow
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.34)';
+      ctx.beginPath();
+      ctx.ellipse(37, 44, 28, 7, 0.08, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Spoked wooden carriage wheels (back + front)
+      const drawWheel = (wx: number, wy: number, r: number) => {
+        ctx.strokeStyle = '#451a03';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.arc(wx, wy, r, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.strokeStyle = '#92400e';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(wx - r + 1, wy);
+        ctx.lineTo(wx + r - 1, wy);
+        ctx.moveTo(wx, wy - r + 1);
+        ctx.lineTo(wx, wy + r - 1);
+        ctx.stroke();
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(wx - 1.5, wy - 1.5, 3, 3);
+      };
+
+      // Wooden cargo cart bed + linen hoop canopy
+      ctx.fillStyle = '#5c280b';
+      ctx.fillRect(10, 22, 26, 14);
+      ctx.fillStyle = '#92400e';
+      ctx.fillRect(11, 23, 24, 11);
+      ctx.fillStyle = '#b45309';
+      ctx.fillRect(11, 23, 24, 2.5);
+      // Produce sacks & crates visible in cart
+      ctx.fillStyle = '#d97706';
+      ctx.fillRect(13, 18, 7, 5);
+      ctx.fillStyle = '#fef3c7';
+      ctx.beginPath();
+      ctx.arc(24, 20, 4.5, Math.PI, 0);
+      ctx.fill();
+      ctx.fillStyle = '#dc2626';
+      ctx.fillRect(29, 20, 3, 2.5);
+      ctx.fillStyle = '#16a34a';
+      ctx.fillRect(32, 20.5, 3, 2);
+
+      // Harness shafts linking cart to horse
+      ctx.strokeStyle = '#451a03';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(35, 30);
+      ctx.lineTo(49, 27);
+      ctx.stroke();
+
+      // Wheels drawn over cart lower rim
+      drawWheel(16, 37, 6.5);
+      drawWheel(31, 38, 6.5);
+
+      // Chestnut Draft Horse standing beside/pulling cart
+      // Legs
+      ctx.fillStyle = '#5c280b';
+      ctx.fillRect(46, 31, 2.8, 11);
+      ctx.fillRect(51, 31, 2.5, 11);
+      ctx.fillRect(58, 31, 2.6, 11);
+      ctx.fillRect(62, 31, 2.5, 10.5);
+      // Barrel body
+      ctx.fillStyle = '#92400e';
+      ctx.beginPath();
+      ctx.ellipse(54.5, 26.5, 10, 5.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#b45309';
+      ctx.beginPath();
+      ctx.ellipse(54, 25, 8, 3, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // Neck & head
+      ctx.fillStyle = '#78350f';
+      ctx.beginPath();
+      ctx.moveTo(58, 24);
+      ctx.lineTo(63, 14);
+      ctx.lineTo(67, 15.5);
+      ctx.lineTo(63, 26);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#92400e';
+      ctx.beginPath();
+      ctx.ellipse(66, 17, 4.2, 2.4, 0.45, 0, Math.PI * 2);
+      ctx.fill();
+      // Dark mane, tail & leather saddle/collar
+      ctx.fillStyle = '#1c1917';
+      ctx.fillRect(59, 15, 2.5, 8);
+      ctx.beginPath();
+      ctx.moveTo(45, 25);
+      ctx.quadraticCurveTo(40, 29, 41, 36);
+      ctx.lineWidth = 2.6;
+      ctx.strokeStyle = '#1c1917';
+      ctx.stroke();
+      ctx.fillStyle = '#451a03';
+      ctx.fillRect(52, 21, 5, 3);
+
+      textures.addCanvas('obj_horse_cart', canvas);
+    }
   }
 
-  // 21B. Integrated Village Shop Buildings (3x2 & 2x2) + Front Display Shelves/Racks
+  // 21B. Integrated Village Shop Buildings (3x2 & 2x2) + Civic Town Hall & Inn + Front Display Shelves/Racks
   private static createVillageShopBuildings(textures: Phaser.Textures.TextureManager) {
     // 1. Village Bakery House (3x2) — Terracotta Barrel Roof & Tudor-Brick Walls
     if (!textures.exists('obj_house_bakery')) {
       const canvas = this.drawIsoBuildingCanvas({
-        canvasW: 208,
-        canvasH: 212,
-        baseCenterY: 158,
+        canvasW: 220,
+        canvasH: 232,
+        baseCenterY: 176,
         tileW: 3,
         tileH: 2,
-        wallH: 48,
-        roofH: 40,
+        wallH: 56,
+        roofH: 44,
         wallLeftColor: '#f5deb3',
         wallRightColor: '#d9bc8c',
         roofLightColor: '#ea580c',
@@ -6679,14 +7289,14 @@ export class PixelArtGenerator {
     // 2. General Store (3x2) — Market Eave & Painted Clapboard Storefront
     if (!textures.exists('obj_house_general')) {
       const canvas = this.drawIsoBuildingCanvas({
-        canvasW: 208,
-        canvasH: 220,
-        baseCenterY: 164,
+        canvasW: 220,
+        canvasH: 240,
+        baseCenterY: 182,
         tileW: 3,
         tileH: 2,
-        wallH: 44,
-        upperH: 24,
-        roofH: 36,
+        wallH: 52,
+        upperH: 30,
+        roofH: 40,
         wallLeftColor: '#9f1239',
         wallRightColor: '#6d0d27',
         upperLeftColor: '#fde68a',
@@ -6697,6 +7307,7 @@ export class PixelArtGenerator {
         doorSide: 'left',
         hasAwning: { colors: ['#881337', '#fef08a'] },
         hasFlowerBoxes: false,
+        hasPorch: true,
         chimneySide: 'none',
         roofStyle: 'market_eave',
         wallStyle: 'painted_clapboard',
@@ -6710,13 +7321,13 @@ export class PixelArtGenerator {
     // 3. Fresh Grocery Shop (3x2) — Market Eave & Mint Painted Clapboard
     if (!textures.exists('obj_house_grocery')) {
       const canvas = this.drawIsoBuildingCanvas({
-        canvasW: 208,
-        canvasH: 212,
-        baseCenterY: 158,
+        canvasW: 220,
+        canvasH: 232,
+        baseCenterY: 176,
         tileW: 3,
         tileH: 2,
-        wallH: 48,
-        roofH: 40,
+        wallH: 56,
+        roofH: 44,
         wallLeftColor: '#dcfce7',
         wallRightColor: '#b5d9c1',
         roofLightColor: '#15803d',
@@ -6738,13 +7349,13 @@ export class PixelArtGenerator {
     // 4. Blacksmith Forge Shop (3x2) — Raised Forge Monitor Roof & Soot Quarry Masonry
     if (!textures.exists('obj_house_blacksmith')) {
       const canvas = this.drawIsoBuildingCanvas({
-        canvasW: 208,
-        canvasH: 212,
-        baseCenterY: 158,
+        canvasW: 220,
+        canvasH: 232,
+        baseCenterY: 176,
         tileW: 3,
         tileH: 2,
-        wallH: 48,
-        roofH: 40,
+        wallH: 56,
+        roofH: 44,
         wallLeftColor: '#64748b',
         wallRightColor: '#475569',
         roofLightColor: '#334155',
@@ -6768,13 +7379,13 @@ export class PixelArtGenerator {
     // 5. Charming Flower Shop (2x2) — Botanical Conservatory Glass Roof & Painted Clapboard
     if (!textures.exists('obj_house_florist')) {
       const canvas = this.drawIsoBuildingCanvas({
-        canvasW: 164,
-        canvasH: 176,
-        baseCenterY: 132,
+        canvasW: 176,
+        canvasH: 200,
+        baseCenterY: 154,
         tileW: 2,
         tileH: 2,
-        wallH: 46,
-        roofH: 38,
+        wallH: 54,
+        roofH: 42,
         wallLeftColor: '#fce7f3',
         wallRightColor: '#e2c5d4',
         roofLightColor: '#22c55e',
@@ -6796,13 +7407,13 @@ export class PixelArtGenerator {
     // 5B. Aunty Gyi Clothing Boutique (2x2) — Plum Mansard Cresting Roof & Lavender Clapboard
     if (!textures.exists('obj_house_aunty_gyi')) {
       const canvas = this.drawIsoBuildingCanvas({
-        canvasW: 164,
-        canvasH: 176,
-        baseCenterY: 132,
+        canvasW: 176,
+        canvasH: 200,
+        baseCenterY: 154,
         tileW: 2,
         tileH: 2,
-        wallH: 46,
-        roofH: 38,
+        wallH: 54,
+        roofH: 42,
         wallLeftColor: '#f5e6f8',
         wallRightColor: '#d9c2e0',
         roofLightColor: '#9d174d',
@@ -6820,6 +7431,77 @@ export class PixelArtGenerator {
         signType: 'clothing',
       });
       textures.addCanvas('obj_house_aunty_gyi', canvas);
+    }
+
+    // 5C. Civic Town Hall (3x2) — Dressed Limestone + Slate Cupola Bell Tower + Columned Veranda
+    if (!textures.exists('obj_house_town_hall')) {
+      const canvas = this.drawIsoBuildingCanvas({
+        canvasW: 224,
+        canvasH: 256,
+        baseCenterY: 196,
+        tileW: 3,
+        tileH: 2,
+        wallH: 56,
+        upperH: 34,
+        roofH: 48,
+        wallLeftColor: '#e7e5e4',
+        wallRightColor: '#c7c2bb',
+        upperLeftColor: '#fef9c3',
+        upperRightColor: '#e7dfb4',
+        roofLightColor: '#33658a',
+        roofDarkColor: '#1e425e',
+        roofGableColor: '#e7dfb4',
+        trimColor: '#451a03',
+        doorSide: 'left',
+        hasFlowerBoxes: true,
+        hasDormer: true,
+        hasPorch: true,
+        hasTimberBeams: true,
+        chimneySide: 'back',
+        chimneyStyle: 'stone',
+        roofStyle: 'villa_cupola',
+        wallStyle: 'dressed_stone',
+        hasPorchSconce: true,
+        footprintScale: 0.94,
+        signType: 'town_hall',
+      });
+      textures.addCanvas('obj_house_town_hall', canvas);
+    }
+
+    // 5D. Cozy Travelers Inn (3x2) — Tudor Brick + Terracotta Manor Roof + Striped Awning & Porch
+    if (!textures.exists('obj_house_inn')) {
+      const canvas = this.drawIsoBuildingCanvas({
+        canvasW: 224,
+        canvasH: 244,
+        baseCenterY: 186,
+        tileW: 3,
+        tileH: 2,
+        wallH: 54,
+        upperH: 36,
+        roofH: 46,
+        wallLeftColor: '#b45309',
+        wallRightColor: '#78350f',
+        upperLeftColor: '#fef3c7',
+        upperRightColor: '#fde68a',
+        roofLightColor: '#9f1239',
+        roofDarkColor: '#6b0e28',
+        roofGableColor: '#fde68a',
+        trimColor: '#451a03',
+        doorSide: 'left',
+        hasAwning: { colors: ['#9f1239', '#fef3c7'] },
+        hasFlowerBoxes: true,
+        hasDormer: true,
+        hasPorch: true,
+        hasTimberBeams: true,
+        chimneySide: 'back',
+        chimneyStyle: 'brick',
+        roofStyle: 'hip_manor',
+        wallStyle: 'tudor_brick',
+        hasPorchSconce: true,
+        footprintScale: 0.94,
+        signType: 'inn',
+      });
+      textures.addCanvas('obj_house_inn', canvas);
     }
 
     // 6. Bakery Bread & Pastry Display Shelf (48x42)
@@ -7303,7 +7985,7 @@ export class PixelArtGenerator {
   }
 
   // 23. High-Resolution 2x Stardew-Inspired 2D Character Spritesheet (64x88 per frame, rendered at scale 0.5)
-  // 16 frames (4 directions x 4 steps): [Down 0..3, Left 4..7, Right 8..11, Up 12..15]
+  // 20 frames: [Down 0..3, Left 4..7, Right 8..11, Up 12..15, Seated 16..19 (Down/Left/Right/Up)]
   // stepIndex mapping: 0 = TRUE IDLE (feet planted), 1 = LEFT STRIDE, 2 = RIGHT STRIDE, 3 = IDLE BREATH (feet planted)
   private static createCharacterSpritesheet(
     textures: Phaser.Textures.TextureManager,
@@ -7318,7 +8000,7 @@ export class PixelArtGenerator {
 
     const frameW = 64;
     const frameH = 88;
-    const totalFrames = 16;
+    const totalFrames = 20;
     const canvas = document.createElement('canvas');
     canvas.width = frameW * totalFrames;
     canvas.height = frameH;
@@ -7326,19 +8008,20 @@ export class PixelArtGenerator {
     const outline = '#1b1411';
 
     for (let f = 0; f < totalFrames; f++) {
-      const dirIndex = Math.floor(f / 4); // 0=down, 1=left, 2=right, 3=up
-      const stepIndex = f % 4; // 0=idle, 1=left stride, 2=right stride, 3=idle breath
+      const isSeated = f >= 16;
+      const dirIndex = isSeated ? f - 16 : Math.floor(f / 4); // 0=down, 1=left, 2=right, 3=up
+      const stepIndex = isSeated ? 0 : f % 4; // 0=idle, 1=left stride, 2=right stride, 3=idle breath
 
       ctx.save();
       ctx.translate(f * frameW, 0);
       ctx.scale(2, 2); // 32x44 logical sprite space rendered crisply at 2x resolution
 
-      // Feet remain firmly planted in idle (0) and idle-breath (3); body lifts naturally during strides (1, 2)
-      const isStride = stepIndex === 1 || stepIndex === 2;
+      // Feet remain firmly planted in idle (0) and idle-breath (3); seated lowers torso +2.5px onto seat cushion
+      const isStride = !isSeated && (stepIndex === 1 || stepIndex === 2);
       const strideBob = isStride ? -1.05 : 0;
-      const breathOffset = stepIndex === 3 ? -0.55 : 0;
-      const bodyBob = strideBob + breathOffset;
-      const headBob = strideBob * 0.95 + (stepIndex === 3 ? -0.65 : 0);
+      const breathOffset = !isSeated && stepIndex === 3 ? -0.55 : 0;
+      const bodyBob = isSeated ? 2.5 : strideBob + breathOffset;
+      const headBob = isSeated ? 2.4 : strideBob * 0.95 + (stepIndex === 3 ? -0.65 : 0);
 
       // --- 1. LEGS & SHADED BOOTS (ground contact aligned cleanly at y = 39.6 for originY = 0.90) ---
       const pantsColor =
@@ -7367,7 +8050,31 @@ export class PixelArtGenerator {
         ctx.fillRect(bx - 0.25, by + h - 1.25, w + 0.5, 1.25);
       };
 
-      if (dirIndex === 0 || dirIndex === 3) {
+      if (isSeated) {
+        // Seated bent thigh contour connecting hips to hanging/tucked boots
+        ctx.fillStyle = outline;
+        if (dirIndex === 1) {
+          ctx.fillRect(10.0, 33.4, 9.2, 3.0);
+          ctx.fillStyle = pantsColor;
+          ctx.fillRect(10.4, 33.8, 8.4, 2.2);
+          drawBoot(12.2, 35.1, 4.3, 4.1, true);
+          drawBoot(10.5, 35.4, 4.6, 4.2, false);
+        } else if (dirIndex === 2) {
+          ctx.fillRect(12.8, 33.4, 9.2, 3.0);
+          ctx.fillStyle = pantsColor;
+          ctx.fillRect(13.2, 33.8, 8.4, 2.2);
+          drawBoot(15.5, 35.1, 4.3, 4.1, true);
+          drawBoot(16.9, 35.4, 4.6, 4.2, false);
+        } else {
+          ctx.fillRect(9.7, 33.5, 5.2, 2.4);
+          ctx.fillRect(17.1, 33.5, 5.2, 2.4);
+          ctx.fillStyle = pantsColor;
+          ctx.fillRect(10.1, 33.8, 4.4, 1.8);
+          ctx.fillRect(17.5, 33.8, 4.4, 1.8);
+          drawBoot(10.0, 34.8, 4.6, 4.3, false);
+          drawBoot(17.4, 34.8, 4.6, 4.3, false);
+        }
+      } else if (dirIndex === 0 || dirIndex === 3) {
         // Front / Back views: left & right boots planted cleanly at y = 34.4 (+5.2 = 39.6) during idle/breath
         const leftLegY = stepIndex === 1 ? 33.0 : stepIndex === 2 ? 34.8 : 34.4;
         const rightLegY = stepIndex === 2 ? 33.0 : stepIndex === 1 ? 34.8 : 34.4;
@@ -7398,7 +8105,7 @@ export class PixelArtGenerator {
       // --- 2. TORSO, TUNIC & ROLE OUTFITS ---
       const torsoW = gender === 'female' ? 11.6 : role === 'blacksmith' ? 13.4 : 12.6;
       const torsoX = 16 - torsoW / 2;
-      const torsoH = role === 'elder' ? 13.6 : 12.2;
+      const torsoH = isSeated ? (role === 'elder' ? 12.0 : 11.0) : role === 'elder' ? 13.6 : 12.2;
 
       ctx.fillStyle = outline;
       ctx.beginPath();
@@ -7511,18 +8218,18 @@ export class PixelArtGenerator {
       // Tunic flared skirt hem for female characters
       if (gender === 'female') {
         ctx.fillStyle = clothesColor;
-        ctx.fillRect(torsoX - 0.4, 33.2 + bodyBob, torsoW + 0.8, 2.2);
+        ctx.fillRect(torsoX - 0.4, 33.0 + bodyBob, torsoW + 0.8, isSeated ? 1.5 : 2.2);
         ctx.fillStyle = 'rgba(255, 255, 255, 0.24)';
-        ctx.fillRect(torsoX - 0.4, 34.7 + bodyBob, torsoW + 0.8, 0.7);
+        ctx.fillRect(torsoX - 0.4, (isSeated ? 33.8 : 34.7) + bodyBob, torsoW + 0.8, 0.7);
       }
 
-      // --- ARMS & HANDS WITH NATURAL SWING ---
-      const armBreath = stepIndex === 3 ? 0.35 : 0;
+      // --- ARMS & HANDS WITH NATURAL SWING OR RELAXED SEATED POSE ---
+      const armBreath = !isSeated && stepIndex === 3 ? 0.35 : 0;
       if (dirIndex === 0 || dirIndex === 3) {
-        const leftArmSwing = stepIndex === 1 ? 1.7 : stepIndex === 2 ? -1.7 : 0;
-        const rightArmSwing = -leftArmSwing;
-        const armLeftX = torsoX - 2.6 - armBreath;
-        const armRightX = torsoX + torsoW - 0.4 + armBreath;
+        const leftArmSwing = isSeated ? 0.8 : stepIndex === 1 ? 1.7 : stepIndex === 2 ? -1.7 : 0;
+        const rightArmSwing = isSeated ? 0.8 : -leftArmSwing;
+        const armLeftX = torsoX - 2.6 - armBreath + (isSeated ? 0.45 : 0);
+        const armRightX = torsoX + torsoW - 0.4 + armBreath - (isSeated ? 0.45 : 0);
 
         for (const [ax, swing] of [
           [armLeftX, leftArmSwing],
@@ -7555,7 +8262,7 @@ export class PixelArtGenerator {
           ctx.fillRect(armRightX + 1.6, 19.4 + bodyBob, 2.0, 1.6);
         }
       } else if (dirIndex === 1) {
-        const armOffset = stepIndex === 1 ? 2.7 : stepIndex === 2 ? -2.7 : 0;
+        const armOffset = isSeated ? -1.4 : stepIndex === 1 ? 2.7 : stepIndex === 2 ? -2.7 : 0;
         ctx.fillStyle = outline;
         ctx.beginPath();
         ctx.roundRect(13.2 + armOffset, 23.2 + bodyBob, 4.2, 8.2, 1.25);
@@ -7565,7 +8272,7 @@ export class PixelArtGenerator {
         ctx.fillStyle = skinColor;
         ctx.fillRect(13.6 + armOffset, (role === 'blacksmith' ? 25.9 : 27.7) + bodyBob, 3.4, role === 'blacksmith' ? 5.0 : 3.2);
       } else {
-        const armOffset = stepIndex === 1 ? -2.7 : stepIndex === 2 ? 2.7 : 0;
+        const armOffset = isSeated ? 1.4 : stepIndex === 1 ? -2.7 : stepIndex === 2 ? 2.7 : 0;
         ctx.fillStyle = outline;
         ctx.beginPath();
         ctx.roundRect(14.6 + armOffset, 23.2 + bodyBob, 4.2, 8.2, 1.25);
@@ -7913,7 +8620,7 @@ export class PixelArtGenerator {
   private static createClothingSpritesheets(textures: Phaser.Textures.TextureManager): void {
     const frameW = 64;
     const frameH = 88;
-    const totalFrames = 16;
+    const totalFrames = 20;
 
     for (const item of AUNTY_GYI_CATALOG) {
       const genders = ClothingRenderer.getSupportedGendersForItem(item.itemId);

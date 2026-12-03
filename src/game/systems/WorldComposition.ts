@@ -82,6 +82,23 @@ export const STEP7_LANDMARK_PROPS: LandmarkPropSpec[] = [
   { tx: 59, ty: 24, tex: 'obj_lantern', originY: 0.9, solid: true, protectedProp: true, shadowScale: [0.75, 0.5], hasLanternGlow: true, glowOffsetY: -24 },
   { tx: 63, ty: 7, tex: 'obj_ore_cart', originY: 0.83, solid: true, protectedProp: true, shadowScale: [1.25, 0.8] },
   { tx: 64, ty: 6, tex: 'obj_quarry_blocks', originY: 0.83, solid: true, protectedProp: true, shadowScale: [1.15, 0.75] },
+
+  // Expanded West Town Civic Plaza, Carriages & SW Pocket Park (tx 10..20, ty 20..40)
+  { tx: 14, ty: 28, tex: 'obj_lantern', originY: 0.9, solid: true, protectedProp: true, shadowScale: [0.75, 0.5], hasLanternGlow: true, glowOffsetY: -24 },
+  { tx: 18, ty: 28, tex: 'obj_lantern', originY: 0.9, solid: true, protectedProp: true, shadowScale: [0.75, 0.5], hasLanternGlow: true, glowOffsetY: -24 },
+  { tx: 14, ty: 32, tex: 'obj_lantern', originY: 0.9, solid: true, protectedProp: true, shadowScale: [0.75, 0.5], hasLanternGlow: true, glowOffsetY: -24 },
+  { tx: 18, ty: 32, tex: 'obj_lantern', originY: 0.9, solid: true, protectedProp: true, shadowScale: [0.75, 0.5], hasLanternGlow: true, glowOffsetY: -24 },
+  { tx: 11, ty: 36, tex: 'obj_lantern', originY: 0.9, solid: true, protectedProp: true, shadowScale: [0.75, 0.5], hasLanternGlow: true, glowOffsetY: -24 },
+  { tx: 20, ty: 38, tex: 'obj_lantern', originY: 0.9, solid: true, protectedProp: true, shadowScale: [0.75, 0.5], hasLanternGlow: true, glowOffsetY: -24 },
+  { tx: 14, ty: 27, tex: 'obj_shop_menu_board', originY: 0.88, solid: false, protectedProp: true, shadowScale: [0.75, 0.48] },
+  { tx: 19, ty: 28, tex: 'obj_horse_cart', originY: 0.84, solid: true, protectedProp: true, shadowScale: [1.3, 0.84] },
+  { tx: 12, ty: 32, tex: 'obj_horse_cart', originY: 0.84, solid: true, protectedProp: true, shadowScale: [1.3, 0.84] },
+  { tx: 11, ty: 21, tex: 'obj_town_flowerbed', originY: 0.65, solid: false, protectedProp: true, shadowScale: [1.0, 0.65] },
+  { tx: 15, ty: 21, tex: 'obj_town_flowerbed', originY: 0.65, solid: false, protectedProp: true, shadowScale: [1.0, 0.65] },
+  { tx: 12, ty: 37, tex: 'obj_town_flowerbed', originY: 0.65, solid: false, protectedProp: true, shadowScale: [1.0, 0.65] },
+  { tx: 13, ty: 37, tex: 'obj_town_flowerbed', originY: 0.65, solid: false, protectedProp: true, shadowScale: [1.0, 0.65] },
+  { tx: 19, ty: 36, tex: 'obj_town_flowerbed', originY: 0.65, solid: false, protectedProp: true, shadowScale: [1.0, 0.65] },
+  { tx: 19, ty: 37, tex: 'obj_town_flowerbed', originY: 0.65, solid: false, protectedProp: true, shadowScale: [1.0, 0.65] },
 ];
 
 /**
@@ -107,6 +124,10 @@ export const STEP14_SCENIC_PROPS: LandmarkPropSpec[] = [
 
   // 5. Silverbrook Grand Bridge Overlook Deck (88..91, 69) — double-seater bench handled by LAKESIDE_DOUBLE_BENCHES
   { tx: 91, ty: 69, tex: 'obj_lantern', originY: 0.9, solid: true, protectedProp: true, shadowScale: [0.75, 0.5], hasLanternGlow: true, glowOffsetY: -24 },
+
+  // 6. Mirror Lake West Sunset Pier (-15..-11, 62..64) — double-seater bench handled by LAKESIDE_DOUBLE_BENCHES
+  { tx: -12, ty: 62, tex: 'obj_pier_pergola', originY: 0.88, solid: true, protectedProp: true, shadowScale: [1.2, 0.78], hasLanternGlow: true, glowOffsetY: -34 },
+  { tx: -17, ty: 62, tex: 'obj_pier_planter', originY: 0.86, solid: true, protectedProp: true, shadowScale: [0.85, 0.56] },
 ];
 
 export class WorldComposition {
@@ -123,16 +144,16 @@ export class WorldComposition {
   ): { openMask: number; frontRailMask: number; isAbutmentEnd: boolean } {
     const isConnected = (nx: number, ny: number): boolean => {
       if (!mapSystem.isTileInBounds(nx, ny)) return false;
-      const t = mapSystem.tiles[ny][nx];
+      const t = mapSystem.getTile(nx, ny);
       return t !== 'water' && t !== 'cliff';
     };
     const isWater = (nx: number, ny: number): boolean => {
       if (!mapSystem.isTileInBounds(nx, ny)) return true;
-      return mapSystem.tiles[ny][nx] === 'water';
+      return mapSystem.getTile(nx, ny) === 'water';
     };
     const isLand = (nx: number, ny: number): boolean => {
       if (!mapSystem.isTileInBounds(nx, ny)) return false;
-      const t = mapSystem.tiles[ny][nx];
+      const t = mapSystem.getTile(nx, ny);
       return t !== 'water' && t !== 'bridge' && t !== 'cliff';
     };
 
@@ -156,19 +177,19 @@ export class WorldComposition {
    */
   public static getBridgeApproachOverlays(mapSystem: MapSystem): BridgeApproachOverlay[] {
     const overlays: BridgeApproachOverlay[] = [];
-    for (let ty = 0; ty < mapSystem.height; ty++) {
-      for (let tx = 0; tx < mapSystem.width; tx++) {
-        if (mapSystem.tiles[ty][tx] !== 'dirt') continue;
-        if (mapSystem.isTileInBounds(tx - 1, ty) && mapSystem.tiles[ty][tx - 1] === 'bridge') {
+    for (let ty = mapSystem.minY; ty <= mapSystem.maxY; ty++) {
+      for (let tx = mapSystem.minX; tx <= mapSystem.maxX; tx++) {
+        if (mapSystem.getTile(tx, ty) !== 'dirt') continue;
+        if (mapSystem.isTileInBounds(tx - 1, ty) && mapSystem.getTile(tx - 1, ty) === 'bridge') {
           overlays.push({ tx, ty, key: 'fx_bridge_approach_nw' });
         }
-        if (mapSystem.isTileInBounds(tx, ty - 1) && mapSystem.tiles[ty - 1][tx] === 'bridge') {
+        if (mapSystem.isTileInBounds(tx, ty - 1) && mapSystem.getTile(tx, ty - 1) === 'bridge') {
           overlays.push({ tx, ty, key: 'fx_bridge_approach_ne' });
         }
-        if (mapSystem.isTileInBounds(tx + 1, ty) && mapSystem.tiles[ty][tx + 1] === 'bridge') {
+        if (mapSystem.isTileInBounds(tx + 1, ty) && mapSystem.getTile(tx + 1, ty) === 'bridge') {
           overlays.push({ tx, ty, key: 'fx_bridge_approach_se' });
         }
-        if (mapSystem.isTileInBounds(tx, ty + 1) && mapSystem.tiles[ty + 1][tx] === 'bridge') {
+        if (mapSystem.isTileInBounds(tx, ty + 1) && mapSystem.getTile(tx, ty + 1) === 'bridge') {
           overlays.push({ tx, ty, key: 'fx_bridge_approach_sw' });
         }
       }
@@ -216,7 +237,7 @@ export class WorldComposition {
         for (let dx = -radius; dx <= radius; dx++) {
           const nx = tx + dx;
           const ny = ty + dy;
-          if (mapSystem.isTileInBounds(nx, ny) && mapSystem.tiles[ny][nx] === 'bridge') {
+          if (mapSystem.isTileInBounds(nx, ny) && mapSystem.getTile(nx, ny) === 'bridge') {
             return true;
           }
         }
@@ -265,7 +286,7 @@ export class WorldComposition {
           const ny = ty + dy;
           if (
             mapSystem.isTileInBounds(nx, ny) &&
-            mapSystem.tiles[ny][nx] === 'water' &&
+            mapSystem.getTile(nx, ny) === 'water' &&
             occupiedNodeCoords.has(`${nx}_${ny}`)
           ) {
             return true;
@@ -294,7 +315,7 @@ export class WorldComposition {
           if (dx === 0 && dy === 0) continue;
           const nx = tx + dx;
           const ny = ty + dy;
-          if (mapSystem.isTileInBounds(nx, ny) && mapSystem.tiles[ny][nx] === 'water') {
+          if (mapSystem.isTileInBounds(nx, ny) && mapSystem.getTile(nx, ny) === 'water') {
             return true;
           }
         }
@@ -302,9 +323,9 @@ export class WorldComposition {
       return false;
     };
 
-    for (let ty = 2; ty < mapSystem.height - 2; ty++) {
-      for (let tx = 2; tx < mapSystem.width - 2; tx++) {
-        const tile = mapSystem.tiles[ty][tx];
+    for (let ty = mapSystem.minY + 2; ty <= mapSystem.maxY - 2; ty++) {
+      for (let tx = mapSystem.minX + 2; tx <= mapSystem.maxX - 2; tx++) {
+        const tile = mapSystem.getTile(tx, ty);
         const coordKey = `${tx}_${ty}`;
         const h = hash2D(tx, ty, 709);
         const h2 = hash2D(tx, ty, 919);
@@ -322,7 +343,7 @@ export class WorldComposition {
               const nx = tx + dx;
               const ny = ty + dy;
               if (!mapSystem.isTileInBounds(nx, ny)) continue;
-              const nt = mapSystem.tiles[ny][nx];
+              const nt = mapSystem.getTile(nx, ny);
               if (nt !== 'water' && nt !== 'bridge') {
                 if (Math.abs(dx) <= 1 && Math.abs(dy) <= 1) adjLand = true;
                 twoStepLand = true;
@@ -425,7 +446,7 @@ export class WorldComposition {
           tile === 'sand' &&
           !isInTown(tx, ty) &&
           !usedLandProps.has(coordKey) &&
-          !mapSystem.collisionMap[ty][tx] &&
+          !mapSystem.hasCollision(tx, ty) &&
           !isNearBridge(tx, ty, 1) &&
           !isNearRoad(tx, ty, 1) &&
           !isNearFarmPlot(tx, ty, 1) &&
@@ -441,7 +462,7 @@ export class WorldComposition {
               const ny = ty + dy;
               if (!mapSystem.isTileInBounds(nx, ny)) continue;
               if (mapSystem.isSilverbrookRiverTile(nx, ny)) nearRiver = true;
-              if (mapSystem.tiles[ny][nx] === 'grass') adjGrass = true;
+              if (mapSystem.getTile(nx, ny) === 'grass') adjGrass = true;
             }
           }
 
@@ -535,7 +556,7 @@ export class WorldComposition {
           tile !== 'grass' ||
           isInTown(tx, ty) ||
           isInHomestead(tx, ty) ||
-          mapSystem.collisionMap[ty][tx] ||
+          mapSystem.hasCollision(tx, ty) ||
           usedLandProps.has(coordKey) ||
           isNearResource(tx, ty, 0) ||
           isNearFishingSpot(tx, ty, 1) ||
@@ -564,14 +585,15 @@ export class WorldComposition {
           for (let dx = -2; dx <= 2; dx++) {
             const nx = tx + dx;
             const ny = ty + dy;
-            if (mapSystem.isTileInBounds(nx, ny) && mapSystem.tiles[ny][nx] === 'cliff') {
+            if (mapSystem.isTileInBounds(nx, ny) && mapSystem.getTile(nx, ny) === 'cliff') {
               nearCliff = true;
               break;
             }
           }
         }
 
-        const isWildMeadows = tx >= 4 && tx <= 36 && ty >= 4 && ty <= 36;
+        const isWildMeadows = tx >= -28 && tx <= 36 && ty >= 4 && ty <= 36;
+        const isWesternCommons = tx >= -29 && tx <= 9 && ty >= 36 && ty <= 112;
         const isQuarryNorth = (tx >= 52 && tx <= 117 && ty >= 3 && ty <= 22) || nearCliff;
         const isWhisperingForest = tx >= 38 && tx <= 114 && ty >= 6 && ty <= 39;
 
@@ -623,7 +645,7 @@ export class WorldComposition {
               swayAmp: 0.044,
             });
           }
-        } else if (isWildMeadows) {
+        } else if (isWildMeadows || isWesternCommons) {
           if (clusterWave > 0.32 && h % 100 < 24) {
             usedLandProps.add(coordKey);
             const pick = h2 % 100;

@@ -502,20 +502,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <span className="text-amber-300 font-mono font-bold">E / နှိပ်ပါ</span>
               </div>
               <div className="p-2.5 bg-[#1c1813] rounded-xl border border-[#342d24] flex items-center justify-between gap-2">
-                <span>ပစ္စည်းလွယ်အိတ်:</span>
-                <span className="text-amber-300 font-mono font-bold">I</span>
+                <span>ပစ္စည်းလွယ်အိတ် / မြေပုံ:</span>
+                <span className="text-amber-300 font-mono font-bold">I / M</span>
               </div>
               <div className="p-2.5 bg-[#1c1813] rounded-xl border border-[#342d24] flex items-center justify-between gap-2">
-                <span>ဆောက်လုပ်ခြင်းပုံစံ:</span>
-                <span className="text-amber-300 font-mono font-bold">B</span>
+                <span>ဆောက်လုပ် &amp; ဖန်တီးခြင်း:</span>
+                <span className="text-amber-300 font-mono font-bold">B / C</span>
               </div>
               <div className="p-2.5 bg-[#1c1813] rounded-xl border border-[#342d24] flex items-center justify-between gap-2">
                 <span>ခြံစည်းရိုးလှည့်ရန်:</span>
                 <span className="text-amber-300 font-mono font-bold">R</span>
               </div>
               <div className="p-2.5 bg-[#1c1813] rounded-xl border border-[#342d24] flex items-center justify-between gap-2">
-                <span>ဖန်တီးခုံ / မြေပုံ:</span>
-                <span className="text-amber-300 font-mono font-bold">C / M</span>
+                <span>အစားအသောက် / စကားပြော:</span>
+                <span className="text-amber-300 font-mono font-bold">F / T</span>
               </div>
               <div className="p-2.5 bg-[#1c1813] rounded-xl border border-[#342d24] flex items-center justify-between gap-2 sm:col-span-2">
                 <span>မြင်ကွင်း ချဲ့ / ချုံ့ / ပုံမှန်:</span>

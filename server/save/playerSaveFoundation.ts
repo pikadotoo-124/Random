@@ -4,6 +4,7 @@
  */
 
 import firebaseAppletConfig from '../../firebase-applet-config.json';
+import { MAP_CONFIG } from '../../src/game/constants';
 import { ClothingSystem } from '../../src/game/systems/ClothingSystem';
 import {
   EquippedClothingState,
@@ -271,9 +272,11 @@ export function doesPlayerSaveMatchResetEpoch(
   return (record.playerWorldChanges?.resetEpoch || null) === officialResetEpoch;
 }
 
-function clampCoord(val: unknown, fallback = 30): number {
+function clampCoord(val: unknown, axis: 'x' | 'y', fallback = 30): number {
   if (typeof val !== 'number' || !Number.isFinite(val)) return fallback;
-  return Math.max(0, Math.min(119, Math.round(val * 100) / 100));
+  const minVal = axis === 'x' ? MAP_CONFIG.MIN_X : MAP_CONFIG.MIN_Y;
+  const maxVal = axis === 'x' ? MAP_CONFIG.MAX_X : MAP_CONFIG.MAX_Y;
+  return Math.max(minVal, Math.min(maxVal, Math.round(val * 100) / 100));
 }
 
 function clampStat(val: unknown, fallback: number, max = 100_000_000): number {
@@ -566,8 +569,8 @@ export async function fetchLegacyFirestorePlayerSaveReadOnly(params: {
     const rawGold = topGold ?? nestedGold ?? 25;
 
     playerState = {
-      positionX: clampCoord(psDoc.positionX, 30),
-      positionY: clampCoord(psDoc.positionY, 30),
+      positionX: clampCoord(psDoc.positionX, 'x', 30),
+      positionY: clampCoord(psDoc.positionY, 'y', 30),
       currentZone:
         typeof psDoc.currentZone === 'string' && psDoc.currentZone.trim()
           ? psDoc.currentZone.trim().slice(0, 128)
@@ -1100,8 +1103,8 @@ export class PlayerSaveFoundationService {
             equippedClothing,
           },
           position: {
-            tileX: clampCoord(params.input.positionX, existing?.position.tileX ?? 30),
-            tileY: clampCoord(params.input.positionY, existing?.position.tileY ?? 30),
+            tileX: clampCoord(params.input.positionX, 'x', existing?.position.tileX ?? 30),
+            tileY: clampCoord(params.input.positionY, 'y', existing?.position.tileY ?? 30),
             facingDirection,
           },
           playerStats: normalizeStats({

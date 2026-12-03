@@ -11,10 +11,11 @@ import {
   WorldSyncState,
   ChatMessage,
 } from '../../src/game/multiplayer/types';
+import { MAP_CONFIG } from '../../src/game/constants';
 import { PlacedBuilding } from '../../src/game/types';
 import { ClothingSystem } from '../../src/game/systems/ClothingSystem';
 import { LAKESIDE_DOUBLE_BENCHES, getLakesideBenchById } from '../../src/game/data/LakesideBenches';
-import { normalizeFenceRotation } from '../../src/game/systems/FenceTopology';
+import { isFenceBuildingType, normalizeFenceRotation } from '../../src/game/systems/FenceTopology';
 import {
   createAuthoritativeServerMap,
   getAuthoritativeFootprint,
@@ -1851,8 +1852,8 @@ export class GameRoomDO {
           playerId: verifiedUid,
           playerName,
           gender,
-          positionX: Math.max(0, Math.min(119, profile?.positionX ?? 30)),
-          positionY: Math.max(0, Math.min(119, profile?.positionY ?? 30)),
+          positionX: Math.max(MAP_CONFIG.MIN_X, Math.min(MAP_CONFIG.MAX_X, profile?.positionX ?? 30)),
+          positionY: Math.max(MAP_CONFIG.MIN_Y, Math.min(MAP_CONFIG.MAX_Y, profile?.positionY ?? 30)),
           facingDirection,
           movementState: 'idle',
           equippedClothing,
@@ -1919,9 +1920,9 @@ export class GameRoomDO {
         const player = this.players.get(playerId);
         if (!player) return;
 
-        // Validate movement bounds (120x120 map: 0..119)
-        const targetX = Math.max(0, Math.min(119, msg.payload.x));
-        const targetY = Math.max(0, Math.min(119, msg.payload.y));
+        // Validate movement bounds (expanded 152x120 map: X -32..119, Y 0..119)
+        const targetX = Math.max(MAP_CONFIG.MIN_X, Math.min(MAP_CONFIG.MAX_X, msg.payload.x));
+        const targetY = Math.max(MAP_CONFIG.MIN_Y, Math.min(MAP_CONFIG.MAX_Y, msg.payload.y));
         const action = msg.payload.action || 'idle';
         const actionTool = action === 'gathering' ? msg.payload.actionTool : undefined;
 
@@ -2168,7 +2169,10 @@ export class GameRoomDO {
           tileY: Math.round(building.tileY),
           ownerId: playerId,
           placedBy: building.placedBy || player?.playerName || playerId,
-          rotation: building.type === 'fence_wood' ? normalizeFenceRotation(building.rotation) : 0,
+          rotation: isFenceBuildingType(building.type) ? normalizeFenceRotation(building.rotation) : 0,
+          ...(building.type === 'fence_gate'
+            ? { isOpen: isMove ? Boolean(prevBuilding?.isOpen) : Boolean(building.isOpen) }
+            : {}),
           storage:
             building.type === 'storage_box'
               ? isMove
@@ -2695,6 +2699,40 @@ export class GameRoomDO {
         const playerId = this.sockets.get(ws);
         if (!playerId) return;
         this.releasePlayerBenchSeat(playerId, true);
+        break;
+      }
+
+      case 'c:toggle_gate': {
+        const playerId = this.sockets.get(ws);
+        if (!playerId) return;
+        const player = this.players.get(playerId);
+        if (!player) return;
+
+        const buildingId = typeof msg.payload?.buildingId === 'string' ? msg.payload.buildingId : '';
+        if (!buildingId) return;
+
+        const target = this.placedBuildings.find((b) => b.id === buildingId);
+        if (!target || target.type !== 'fence_gate') return;
+
+        if (Math.hypot(player.positionX - target.tileX, player.positionY - target.tileY) > 4.2) {
+          ws.send(
+            JSON.stringify({
+              type: 's:error',
+              payload: { code: 'GATE_TOO_FAR', message: 'တံခါးနှင့် အနီးကပ်သွားပြီးမှ ဖွင့်/ပိတ်ပါ' },
+            })
+          );
+          return;
+        }
+
+        target.isOpen = !Boolean(target.isOpen);
+        await this.state.storage.put('placedBuildings', this.placedBuildings);
+        this.broadcast({
+          type: 's:gate_toggled',
+          payload: {
+            buildingId: target.id,
+            isOpen: Boolean(target.isOpen),
+          },
+        });
         break;
       }
 

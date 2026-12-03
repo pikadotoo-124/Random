@@ -61,6 +61,8 @@ export type NetworkEventType =
   | 'storage_transfer_result'
   | 'discard_result'
   | 'bench_state'
+  | 'gate_toggled'
+  | 'server_error'
   | 'resource_harvested'
   | 'resource_respawned'
   | 'chat_message'
@@ -462,6 +464,11 @@ export class NetworkSystem {
         break;
       }
 
+      case 's:gate_toggled': {
+        this.emit('gate_toggled', msg.payload);
+        break;
+      }
+
       case 's:build_rejected': {
         this.emit('build_rejected', msg.payload);
         break;
@@ -557,6 +564,7 @@ export class NetworkSystem {
           this.errorMessage = msg.payload.message;
         }
         console.warn('Multiplayer Server error:', msg.payload.message);
+        this.emit('server_error', msg.payload);
         break;
       }
     }
@@ -1108,6 +1116,16 @@ export class NetworkSystem {
     this.send({
       type: 'c:bench_stand',
       payload: {},
+    });
+  }
+
+  /**
+   * Toggle open/closed state of a placed fence gate
+   */
+  public toggleGate(buildingId: string): void {
+    this.send({
+      type: 'c:toggle_gate',
+      payload: { buildingId },
     });
   }
 

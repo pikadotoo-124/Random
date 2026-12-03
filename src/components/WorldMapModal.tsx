@@ -5,7 +5,8 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { Compass, RotateCcw, X, ZoomIn, ZoomOut } from 'lucide-react';
-import { FARM_PLOTS, ZONE_SIGNPOSTS } from '../game/constants';
+import { FARM_PLOTS, TOWN_PROTECTED_BOUNDS, WORLD_COMPASS, ZONE_SIGNPOSTS } from '../game/constants';
+import { isFenceBuildingType } from '../game/systems/FenceTopology';
 import { MapSystem } from '../game/systems/MapSystem';
 import { FarmPlotOwnersMap, PlacedBuilding, ResourceNode } from '../game/types';
 import { UI_THEME } from './uiTheme';
@@ -21,8 +22,6 @@ interface WorldMapModalProps {
   onlinePlayers?: Array<{ id: string; name: string; tileX: number; tileY: number }>;
   onClose: () => void;
 }
-
-const MAP_SIZE = 120;
 
 export const WorldMapModal: React.FC<WorldMapModalProps> = ({
   playerCoords,
@@ -46,27 +45,41 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
     origY: 0,
   });
 
-  // Render accurate 120x120 terrain, roads, trails, bridges, lakes, buildings & fishing pins onto crisp canvas
+  const mapW = mapSystem.width;
+  const mapH = mapSystem.height;
+  const minX = mapSystem.minX;
+  const maxX = mapSystem.maxX;
+  const minY = mapSystem.minY;
+  const maxY = mapSystem.maxY;
+
+  const toPctX = (tx: number) => ((tx - minX) / mapW) * 100;
+  const toPctY = (ty: number) => ((ty - minY) / mapH) * 100;
+
+  // Render accurate 152x120 terrain, roads, trails, bridges, lakes, buildings & fishing pins onto crisp canvas
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const scale = 4; // 480x480 crisp logical pixel buffer
-    canvas.width = MAP_SIZE * scale;
-    canvas.height = MAP_SIZE * scale;
+    const scale = 4; // 608x480 crisp logical pixel buffer
+    canvas.width = mapW * scale;
+    canvas.height = mapH * scale;
     ctx.imageSmoothingEnabled = false;
 
-    for (let ty = 0; ty < MAP_SIZE; ty++) {
-      for (let tx = 0; tx < MAP_SIZE; tx++) {
-        const tile = mapSystem.tiles[ty]?.[tx] || 'grass';
+    const cxOf = (tx: number) => (tx - minX) * scale;
+    const cyOf = (ty: number) => (ty - minY) * scale;
+
+    for (let ty = minY; ty <= maxY; ty++) {
+      for (let tx = minX; tx <= maxX; tx++) {
+        const tile = mapSystem.getTile(tx, ty);
         const roadTier = mapSystem.getRoadTier(tx, ty);
         let col = '#4f8530';
 
         if (tile === 'grass') {
-          if (tx < 38 && ty < 38) col = '#65a30d';
+          if (tx >= 10 && tx < 38 && ty >= 18 && ty < 40) col = '#65a30d';
           else if (tx >= 38 && ty < 48) col = '#15803d';
+          else if (tx < 10) col = (Math.abs(tx + ty)) % 2 === 0 ? '#5c9335' : '#528730';
           else col = (tx + ty) % 2 === 0 ? '#528732' : '#4d802f';
         } else if (tile === 'water') {
           col = tx >= 74 && tx <= 98 && ty >= 14 && ty <= 30 ? '#0d9488' : '#0284c7';
@@ -75,7 +88,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
         } else if (tile === 'cobble') {
           col = '#78716c';
         } else if (tile === 'cliff') {
-          col = ty <= 4 ? '#44403c' : '#57534e';
+          col = ty <= 4 || tx <= minX + 2 ? '#44403c' : '#57534e';
         } else if (tile === 'farmland') {
           col = '#784421';
         } else if (tile === 'bridge') {
@@ -84,24 +97,31 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
           col = roadTier === 'main' ? '#d4a373' : '#9c6644';
         }
 
+        const px = cxOf(tx);
+        const py = cyOf(ty);
         ctx.fillStyle = col;
-        ctx.fillRect(tx * scale, ty * scale, scale, scale);
+        ctx.fillRect(px, py, scale, scale);
 
         if (tile === 'farmland' && ty % 2 === 0) {
           ctx.fillStyle = '#522d14';
-          ctx.fillRect(tx * scale, ty * scale, scale, 1.5);
+          ctx.fillRect(px, py, scale, 1.5);
         }
       }
     }
 
-    // Town Plaza & Homestead District markers
-    ctx.strokeStyle = 'rgba(251, 191, 36, 0.75)';
+    // Expanded Town Center & Homestead District markers
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.8)';
     ctx.lineWidth = 1.5;
-    ctx.strokeRect(21 * scale, 21 * scale, 19 * scale, 19 * scale);
+    ctx.strokeRect(
+      cxOf(TOWN_PROTECTED_BOUNDS.minX),
+      cyOf(TOWN_PROTECTED_BOUNDS.minY),
+      (TOWN_PROTECTED_BOUNDS.maxX - TOWN_PROTECTED_BOUNDS.minX + 1) * scale,
+      (TOWN_PROTECTED_BOUNDS.maxY - TOWN_PROTECTED_BOUNDS.minY + 1) * scale
+    );
 
     ctx.strokeStyle = 'rgba(52, 211, 153, 0.45)';
     ctx.setLineDash([4, 4]);
-    ctx.strokeRect(40 * scale, 40 * scale, 75 * scale, 75 * scale);
+    ctx.strokeRect(cxOf(40), cyOf(40), 75 * scale, 75 * scale);
     ctx.setLineDash([]);
 
     // Farming District Plot ownership markers
@@ -111,8 +131,8 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
       ctx.strokeStyle = isMine ? '#22c55e' : owner ? '#38bdf8' : 'rgba(245, 158, 11, 0.85)';
       ctx.lineWidth = 1.5;
       ctx.strokeRect(
-        plot.bounds.minX * scale,
-        plot.bounds.minY * scale,
+        cxOf(plot.bounds.minX),
+        cyOf(plot.bounds.minY),
         (plot.bounds.maxX - plot.bounds.minX + 1) * scale,
         (plot.bounds.maxY - plot.bounds.minY + 1) * scale
       );
@@ -124,7 +144,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
       if (node.depletedUntil && node.depletedUntil > Date.now()) continue;
       ctx.fillStyle = '#7dd3fc';
       ctx.beginPath();
-      ctx.arc((node.tileX + 0.5) * scale, (node.tileY + 0.5) * scale, 2.2, 0, Math.PI * 2);
+      ctx.arc(cxOf(node.tileX) + 0.5 * scale, cyOf(node.tileY) + 0.5 * scale, 2.2, 0, Math.PI * 2);
       ctx.fill();
     }
 
@@ -134,19 +154,21 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
         ? '#f97316'
         : b.type.startsWith('decor_')
         ? '#ec4899'
-        : b.type === 'fence_wood'
+        : isFenceBuildingType(b.type)
         ? '#d97706'
         : '#fbbf24';
-      ctx.fillRect(b.tileX * scale, b.tileY * scale, Math.max(1, b.width) * scale, Math.max(1, b.height) * scale);
+      const bx = cxOf(b.tileX);
+      const by = cyOf(b.tileY);
+      ctx.fillRect(bx, by, Math.max(1, b.width) * scale, Math.max(1, b.height) * scale);
       ctx.strokeStyle = '#1c1917';
       ctx.lineWidth = 1;
-      ctx.strokeRect(b.tileX * scale, b.tileY * scale, Math.max(1, b.width) * scale, Math.max(1, b.height) * scale);
+      ctx.strokeRect(bx, by, Math.max(1, b.width) * scale, Math.max(1, b.height) * scale);
     }
 
     // Zone Signposts
     for (const sign of ZONE_SIGNPOSTS) {
-      const sx = (sign.tileX + 0.5) * scale;
-      const sy = (sign.tileY + 0.5) * scale;
+      const sx = cxOf(sign.tileX) + 0.5 * scale;
+      const sy = cyOf(sign.tileY) + 0.5 * scale;
       ctx.fillStyle = sign.color;
       ctx.beginPath();
       ctx.moveTo(sx, sy - 3.5);
@@ -162,8 +184,8 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
 
     // Multiplayer peers
     for (const peer of onlinePlayers) {
-      const px = (peer.tileX + 0.5) * scale;
-      const py = (peer.tileY + 0.5) * scale;
+      const px = cxOf(peer.tileX) + 0.5 * scale;
+      const py = cyOf(peer.tileY) + 0.5 * scale;
       ctx.fillStyle = '#22d3ee';
       ctx.beginPath();
       ctx.arc(px, py, 4, 0, Math.PI * 2);
@@ -172,10 +194,10 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
       ctx.lineWidth = 1.2;
       ctx.stroke();
     }
-  }, [mapSystem, placedBuildings, farmPlotOwners, currentUserId, resourceNodes, onlinePlayers]);
+  }, [mapSystem, mapW, mapH, minX, maxX, minY, maxY, placedBuildings, farmPlotOwners, currentUserId, resourceNodes, onlinePlayers]);
 
   const clampPan = (nx: number, ny: number, targetZoom: number) => {
-    const maxOffset = Math.max(0, (targetZoom - 1) * 160);
+    const maxOffset = Math.max(0, (targetZoom - 1) * 180);
     return {
       x: Math.max(-maxOffset, Math.min(maxOffset, nx)),
       y: Math.max(-maxOffset, Math.min(maxOffset, ny)),
@@ -202,7 +224,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
             </div>
             <div className="min-w-0">
               <h2 className="text-sm sm:text-base font-bold text-white tracking-tight leading-snug truncate">
-                Random City ကမ္ဘာ့မြေပုံ (120 × 120)
+                Random City ကမ္ဘာ့မြေပုံ ({mapW} × {mapH})
               </h2>
               <p className="text-xs text-[#b7ad9d] leading-snug truncate">
                 လက်ရှိဇုန်: <span className="text-amber-300 font-semibold">{currentZone}</span>
@@ -227,11 +249,20 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
 
         {/* Interactive Map Body */}
         <div className="p-3 sm:p-5 overflow-y-auto flex flex-col items-center gap-3">
-          {/* Zoom Toolbar */}
-          <div className="flex items-center justify-between w-full max-w-md gap-2">
+          {/* Zoom Toolbar & Compass Reference */}
+          <div className="flex items-center justify-between w-full max-w-lg gap-2">
             <div className="text-[11px] text-[#b7ad9d] font-mono sm:hidden">
               X: <span className="text-white font-bold">{playerCoords.x}</span>, Y:{' '}
               <span className="text-white font-bold">{playerCoords.y}</span>
+            </div>
+            <div className="hidden sm:flex items-center gap-2 text-[10px] text-[#b7ad9d]">
+              <span className="text-rose-300 font-bold">N (-Y)</span>
+              <span>•</span>
+              <span className="text-stone-300 font-bold">S (+Y)</span>
+              <span>•</span>
+              <span className="text-sky-300 font-bold">W (-X)</span>
+              <span>•</span>
+              <span className="text-amber-300 font-bold">E (+X)</span>
             </div>
             <div className="flex items-center gap-1.5 ml-auto">
               <button
@@ -272,116 +303,162 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
             </div>
           </div>
 
-          {/* Interactive Zoomable / Pannable Map Viewport */}
-          <div
-            className="relative w-64 h-64 sm:w-[350px] sm:h-[350px] rounded-xl border-2 border-[#4d4234] bg-[#12100d] overflow-hidden shadow-2xl touch-none select-none shrink-0"
-            onWheel={(e) => {
-              e.preventDefault();
-              applyZoom(zoom + (e.deltaY < 0 ? 0.35 : -0.35));
-            }}
-            onPointerDown={(e) => {
-              dragRef.current = {
-                active: true,
-                startX: e.clientX,
-                startY: e.clientY,
-                origX: pan.x,
-                origY: pan.y,
-              };
-            }}
-            onPointerMove={(e) => {
-              if (!dragRef.current.active || zoom <= 1) return;
-              const dx = e.clientX - dragRef.current.startX;
-              const dy = e.clientY - dragRef.current.startY;
-              setPan(clampPan(dragRef.current.origX + dx, dragRef.current.origY + dy, zoom));
-            }}
-            onPointerUp={() => {
-              dragRef.current.active = false;
-            }}
-            onPointerLeave={() => {
-              dragRef.current.active = false;
-            }}
-          >
-            <div
-              style={{
-                transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
-                transformOrigin: 'center center',
-              }}
-              className="relative w-full h-full transition-transform duration-75 ease-out"
-            >
-              <canvas ref={canvasRef} className="w-full h-full block" />
+          {/* Compass-Framed Interactive Zoomable / Pannable Map Viewport (152:120 aspect ratio) */}
+          <div className="flex flex-col items-center gap-1.5 w-full">
+            <div className="text-[10px] sm:text-[11px] font-bold text-rose-300 tracking-wide">
+              ▲ {WORLD_COMPASS.NORTH.labelEn} {WORLD_COMPASS.NORTH.labelMy} (တောင်တန်း • -Y)
+            </div>
 
-              {/* Compact Zone Labels & Landmark Pins */}
-              <div
-                style={{ left: `${(30 / MAP_SIZE) * 100}%`, top: `${(29 / MAP_SIZE) * 100}%` }}
-                className="absolute -translate-x-1/2 -translate-y-1/2 text-[11px] pointer-events-none drop-shadow"
-                title="မြို့လယ်ရေပန်း"
-              >
-                ⛲
-              </div>
-              <div
-                style={{ left: `${(23 / MAP_SIZE) * 100}%`, top: `${(27 / MAP_SIZE) * 100}%` }}
-                className="absolute -translate-x-1/2 -translate-y-1/2 text-[10px] pointer-events-none"
-                title="ဘားနဘီ ကုန်စုံဆိုင်"
-              >
-                🏪
-              </div>
-              <div
-                style={{ left: `${(34 / MAP_SIZE) * 100}%`, top: `${(25 / MAP_SIZE) * 100}%` }}
-                className="absolute -translate-x-1/2 -translate-y-1/2 text-[10px] pointer-events-none"
-                title="လက်မှုလုပ်ငန်းခုံ"
-              >
-                🔨
-              </div>
-              <div
-                style={{ left: `${(49 / MAP_SIZE) * 100}%`, top: `${(74 / MAP_SIZE) * 100}%` }}
-                className="absolute -translate-x-1/2 -translate-y-1/2 text-[10px] pointer-events-none"
-                title="ရွာရေတွင်း"
-              >
-                🌾
+            <div className="flex items-center justify-center gap-1.5 sm:gap-2 w-full">
+              <div className="hidden sm:flex flex-col items-center text-[10px] font-bold text-sky-300 leading-tight shrink-0 w-11 text-center">
+                <span>◀</span>
+                <span>{WORLD_COMPASS.WEST.labelEn}</span>
+                <span>{WORLD_COMPASS.WEST.labelMy}</span>
+                <span className="text-[9px] text-sky-400/80 font-mono">(-X)</span>
               </div>
 
-              {/* Zone Overlays */}
-              <span
-                style={{ left: '16%', top: '12%' }}
-                className="absolute -translate-x-1/2 text-[8px] font-bold text-lime-200 bg-stone-950/75 px-1 rounded pointer-events-none"
-              >
-                မြက်ခင်းပြင်
-              </span>
-              <span
-                style={{ left: '66%', top: '18%' }}
-                className="absolute -translate-x-1/2 text-[8px] font-bold text-emerald-200 bg-stone-950/75 px-1 rounded pointer-events-none"
-              >
-                သစ်တောကြီး
-              </span>
-              <span
-                style={{ left: '16%', top: '52%' }}
-                className="absolute -translate-x-1/2 text-[8px] font-bold text-sky-200 bg-stone-950/75 px-1 rounded pointer-events-none"
-              >
-                မှန်ကြည်ရေကန်
-              </span>
-              <span
-                style={{ left: '72%', top: '62%' }}
-                className="absolute -translate-x-1/2 text-[8px] font-bold text-amber-200 bg-stone-950/75 px-1 rounded pointer-events-none"
-              >
-                အခြေချရပ်ကွက်
-              </span>
-
-              {/* Pulsing Local Player Pin */}
               <div
-                style={{
-                  left: `${(playerCoords.x / MAP_SIZE) * 100}%`,
-                  top: `${(playerCoords.y / MAP_SIZE) * 100}%`,
+                className="relative w-[290px] h-[229px] sm:w-[440px] sm:h-[348px] rounded-xl border-2 border-[#4d4234] bg-[#12100d] overflow-hidden shadow-2xl touch-none select-none shrink-0"
+                onWheel={(e) => {
+                  e.preventDefault();
+                  applyZoom(zoom + (e.deltaY < 0 ? 0.35 : -0.35));
                 }}
-                className="absolute -translate-x-1/2 -translate-y-1/2 z-20 flex flex-col items-center pointer-events-none"
+                onPointerDown={(e) => {
+                  dragRef.current = {
+                    active: true,
+                    startX: e.clientX,
+                    startY: e.clientY,
+                    origX: pan.x,
+                    origY: pan.y,
+                  };
+                }}
+                onPointerMove={(e) => {
+                  if (!dragRef.current.active || zoom <= 1) return;
+                  const dx = e.clientX - dragRef.current.startX;
+                  const dy = e.clientY - dragRef.current.startY;
+                  setPan(clampPan(dragRef.current.origX + dx, dragRef.current.origY + dy, zoom));
+                }}
+                onPointerUp={() => {
+                  dragRef.current.active = false;
+                }}
+                onPointerLeave={() => {
+                  dragRef.current.active = false;
+                }}
               >
-                <div className="w-3.5 h-3.5 rounded-full bg-red-500/80 animate-ping absolute" />
-                <div className="w-3 h-3 rounded-full bg-red-500 border-2 border-white shadow relative flex items-center justify-center text-[7px] text-white font-bold">
-                  ▲
+                <div
+                  style={{
+                    transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+                    transformOrigin: 'center center',
+                  }}
+                  className="relative w-full h-full transition-transform duration-75 ease-out"
+                >
+                  <canvas ref={canvasRef} className="w-full h-full block" />
+
+                  {/* Compact Zone Labels & Landmark Pins */}
+                  <div
+                    style={{ left: `${toPctX(30)}%`, top: `${toPctY(29)}%` }}
+                    className="absolute -translate-x-1/2 -translate-y-1/2 text-[11px] pointer-events-none drop-shadow"
+                    title="မြို့လယ်ရေပန်း"
+                  >
+                    ⛲
+                  </div>
+                  <div
+                    style={{ left: `${toPctX(13)}%`, top: `${toPctY(23)}%` }}
+                    className="absolute -translate-x-1/2 -translate-y-1/2 text-[10px] pointer-events-none drop-shadow"
+                    title="မြို့တော်ခန်းမ (Town Hall)"
+                  >
+                    🏛️
+                  </div>
+                  <div
+                    style={{ left: `${toPctX(23)}%`, top: `${toPctY(27)}%` }}
+                    className="absolute -translate-x-1/2 -translate-y-1/2 text-[10px] pointer-events-none"
+                    title="ဘားနဘီ ကုန်စုံဆိုင်"
+                  >
+                    🏪
+                  </div>
+                  <div
+                    style={{ left: `${toPctX(34)}%`, top: `${toPctY(25)}%` }}
+                    className="absolute -translate-x-1/2 -translate-y-1/2 text-[10px] pointer-events-none"
+                    title="လက်မှုလုပ်ငန်းခုံ"
+                  >
+                    🔨
+                  </div>
+                  <div
+                    style={{ left: `${toPctX(49)}%`, top: `${toPctY(74)}%` }}
+                    className="absolute -translate-x-1/2 -translate-y-1/2 text-[10px] pointer-events-none"
+                    title="ရွာရေတွင်း"
+                  >
+                    🌾
+                  </div>
+                  <div
+                    style={{ left: `${toPctX(-12)}%`, top: `${toPctY(63)}%` }}
+                    className="absolute -translate-x-1/2 -translate-y-1/2 text-[10px] pointer-events-none"
+                    title="မှန်ကြည်ရေကန် အနောက်ဆိပ်ခံတံတား"
+                  >
+                    🎣
+                  </div>
+
+                  {/* Zone Overlays */}
+                  <span
+                    style={{ left: `${toPctX(-15)}%`, top: `${toPctY(92)}%` }}
+                    className="absolute -translate-x-1/2 text-[8px] font-bold text-lime-200 bg-stone-950/75 px-1 rounded pointer-events-none whitespace-nowrap"
+                  >
+                    အနောက်မြက်ခင်း
+                  </span>
+                  <span
+                    style={{ left: `${toPctX(24)}%`, top: `${toPctY(12)}%` }}
+                    className="absolute -translate-x-1/2 text-[8px] font-bold text-lime-200 bg-stone-950/75 px-1 rounded pointer-events-none whitespace-nowrap"
+                  >
+                    မြောက်မြက်ခင်း
+                  </span>
+                  <span
+                    style={{ left: `${toPctX(82)}%`, top: `${toPctY(18)}%` }}
+                    className="absolute -translate-x-1/2 text-[8px] font-bold text-emerald-200 bg-stone-950/75 px-1 rounded pointer-events-none whitespace-nowrap"
+                  >
+                    သစ်တောကြီး
+                  </span>
+                  <span
+                    style={{ left: `${toPctX(10)}%`, top: `${toPctY(64)}%` }}
+                    className="absolute -translate-x-1/2 text-[8px] font-bold text-sky-200 bg-stone-950/75 px-1 rounded pointer-events-none whitespace-nowrap"
+                  >
+                    မှန်ကြည်ရေကန်
+                  </span>
+                  <span
+                    style={{ left: `${toPctX(80)}%`, top: `${toPctY(72)}%` }}
+                    className="absolute -translate-x-1/2 text-[8px] font-bold text-amber-200 bg-stone-950/75 px-1 rounded pointer-events-none whitespace-nowrap"
+                  >
+                    အခြေချရပ်ကွက်
+                  </span>
+
+                  {/* Pulsing Local Player Pin */}
+                  <div
+                    style={{
+                      left: `${toPctX(playerCoords.x)}%`,
+                      top: `${toPctY(playerCoords.y)}%`,
+                    }}
+                    className="absolute -translate-x-1/2 -translate-y-1/2 z-20 flex flex-col items-center pointer-events-none"
+                  >
+                    <div className="w-3.5 h-3.5 rounded-full bg-red-500/80 animate-ping absolute" />
+                    <div className="w-3 h-3 rounded-full bg-red-500 border-2 border-white shadow relative flex items-center justify-center text-[7px] text-white font-bold">
+                      ▲
+                    </div>
+                    <span className="text-[8px] font-bold bg-black/85 text-white px-1 rounded mt-0.5 whitespace-nowrap shadow">
+                      သင်
+                    </span>
+                  </div>
                 </div>
-                <span className="text-[8px] font-bold bg-black/85 text-white px-1 rounded mt-0.5 whitespace-nowrap shadow">
-                  သင်
-                </span>
               </div>
+
+              <div className="hidden sm:flex flex-col items-center text-[10px] font-bold text-amber-300 leading-tight shrink-0 w-11 text-center">
+                <span>▶</span>
+                <span>{WORLD_COMPASS.EAST.labelEn}</span>
+                <span>{WORLD_COMPASS.EAST.labelMy}</span>
+                <span className="text-[9px] text-amber-400/80 font-mono">(+X)</span>
+              </div>
+            </div>
+
+            <div className="text-[10px] sm:text-[11px] font-bold text-stone-300 tracking-wide">
+              ▼ {WORLD_COMPASS.SOUTH.labelEn} {WORLD_COMPASS.SOUTH.labelMy} (တောင်ဘက် • +Y)
             </div>
           </div>
 

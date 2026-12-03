@@ -5,6 +5,7 @@
 
 import { BuildingType, FarmPlotOwnersMap, FenceRotation, PlacedBuilding } from '../types';
 import { isTileInsideFarmPlot } from './FarmPlotOwnershipSystem';
+import { isFenceBuildingType } from './FenceTopology';
 import { InventorySystem } from './InventorySystem';
 import {
   canOwnerModifyBuilding,
@@ -40,6 +41,12 @@ export class BuildingSystem {
 
   public static isNonSolidBuilding(type: BuildingType): boolean {
     return type === 'campfire' || type === 'decor_flowerbed';
+  }
+
+  public static isBuildingSolid(b: Pick<PlacedBuilding, 'type' | 'isOpen'>): boolean {
+    if (BuildingSystem.isNonSolidBuilding(b.type)) return false;
+    if (b.type === 'fence_gate' && b.isOpen) return false;
+    return true;
   }
 
   public static normalizeRotation(rot?: number): FenceRotation {
@@ -87,16 +94,16 @@ export class BuildingSystem {
 
         // 1. Check map boundaries & designated Buildable Zone (or Farm Plot fence exception)
         if (isTileInsideFarmPlot(tx, ty)) {
-          if (type !== 'fence_wood') {
+          if (!isFenceBuildingType(type)) {
             return {
               valid: false,
-              reason: 'စိုက်ပျိုးမြေကွက်ပေါ်တွင် သစ်သားခြံစည်းရိုး (Fence) ကိုသာ ဆောက်လုပ်နိုင်ပါသည်',
+              reason: 'စိုက်ပျိုးမြေကွက်ပေါ်တွင် ခြံစည်းရိုး (Fence / Gate / Post) များကိုသာ ဆောက်လုပ်နိုင်ပါသည်',
             };
           }
           if (!mapSystem.isTileInBounds(tx, ty)) {
             return { valid: false, reason: 'မြေပုံနယ်နိမိတ်ပြင်ပ ဖြစ်နေပါသည် (Out of bounds)' };
           }
-          const tile = mapSystem.tiles[ty]?.[tx];
+          const tile = mapSystem.getTile(tx, ty);
           if (tile === 'water' || tile === 'bridge' || tile === 'cliff') {
             return { valid: false, reason: 'ရေပြင်၊ တံတား (သို့) ကျောက်ဆောင်ပေါ်တွင် ဆောက်လုပ်၍မရပါ' };
           }
@@ -222,7 +229,8 @@ export class BuildingSystem {
       tileY,
       width,
       height,
-      rotation: type === 'fence_wood' ? BuildingSystem.normalizeRotation(rotation) : 0,
+      rotation: isFenceBuildingType(type) ? BuildingSystem.normalizeRotation(rotation) : 0,
+      isOpen: type === 'fence_gate' ? false : undefined,
       ownerId,
       placedBy: playerName,
       createdAt: Date.now(),
@@ -232,7 +240,7 @@ export class BuildingSystem {
     this.buildings.push(building);
 
     // Update map collision for solid buildings
-    if (!BuildingSystem.isNonSolidBuilding(type)) {
+    if (BuildingSystem.isBuildingSolid(building)) {
       for (let dy = 0; dy < height; dy++) {
         for (let dx = 0; dx < width; dx++) {
           mapSystem.setCollision(tileX + dx, tileY + dy, true);
@@ -294,16 +302,38 @@ export class BuildingSystem {
     // Set new coordinates & rotation
     building.tileX = newTx;
     building.tileY = newTy;
-    if (building.type === 'fence_wood' && newRotation !== undefined) {
+    if (isFenceBuildingType(building.type) && newRotation !== undefined) {
       building.rotation = BuildingSystem.normalizeRotation(newRotation);
     }
 
     // Set new collision
-    if (!BuildingSystem.isNonSolidBuilding(building.type)) {
+    if (BuildingSystem.isBuildingSolid(building)) {
       for (let dy = 0; dy < building.height; dy++) {
         for (let dx = 0; dx < building.width; dx++) {
           mapSystem.setCollision(newTx + dx, newTy + dy, true);
         }
+      }
+    }
+
+    if (this.onUpdate) {
+      this.onUpdate();
+    }
+
+    return building;
+  }
+
+  /**
+   * Toggle open/closed state of a fence_gate and update tile passability
+   */
+  public toggleGate(id: string, mapSystem: MapSystem, nextOpen?: boolean): PlacedBuilding | null {
+    const building = this.buildings.find((b) => b.id === id);
+    if (!building || building.type !== 'fence_gate') return null;
+
+    building.isOpen = typeof nextOpen === 'boolean' ? nextOpen : !Boolean(building.isOpen);
+    const solid = BuildingSystem.isBuildingSolid(building);
+    for (let dy = 0; dy < (building.height || 1); dy++) {
+      for (let dx = 0; dx < (building.width || 1); dx++) {
+        mapSystem.setCollision(building.tileX + dx, building.tileY + dy, solid);
       }
     }
 
@@ -357,12 +387,13 @@ export class BuildingSystem {
         ...b,
         width: b.width || fp.width,
         height: b.height || fp.height,
-        rotation: b.type === 'fence_wood' ? BuildingSystem.normalizeRotation(b.rotation) : 0,
+        rotation: isFenceBuildingType(b.type) ? BuildingSystem.normalizeRotation(b.rotation) : 0,
+        isOpen: b.type === 'fence_gate' ? Boolean(b.isOpen) : undefined,
         ownerId: b.ownerId || defaultOwnerId,
       };
     });
     for (const b of this.buildings) {
-      if (!BuildingSystem.isNonSolidBuilding(b.type)) {
+      if (BuildingSystem.isBuildingSolid(b)) {
         for (let dy = 0; dy < b.height; dy++) {
           for (let dx = 0; dx < b.width; dx++) {
             mapSystem.setCollision(b.tileX + dx, b.tileY + dy, true);

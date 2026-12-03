@@ -3,7 +3,15 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { BUILDABLE_ZONE_BOUNDS, BridgeStyle, FARM_PLOTS, MAP_CONFIG, SCENIC_FISHING_PIERS, TOWN_PROTECTED_BOUNDS, ZONES } from '../constants';
+import {
+  BUILDABLE_ZONE_BOUNDS,
+  BridgeStyle,
+  FARM_PLOTS,
+  MAP_CONFIG,
+  SCENIC_FISHING_PIERS,
+  TOWN_PROTECTED_BOUNDS,
+  ZONES,
+} from '../constants';
 import { TileType, ZoneDefinition } from '../types';
 
 export type RiverZoneKind = 'pool' | 'run' | 'riffle' | 'cascade';
@@ -18,19 +26,32 @@ export interface RiverFlowCell {
 }
 
 export class MapSystem {
-  public width: number;
-  public height: number;
-  public tiles: TileType[][];
-  public collisionMap: boolean[][];
-  public roadTier: ('none' | 'main' | 'trail')[][];
+  public readonly minX: number;
+  public readonly maxX: number;
+  public readonly minY: number;
+  public readonly maxY: number;
+  public readonly width: number;
+  public readonly height: number;
+  private tiles: TileType[][];
+  private collisionMap: boolean[][];
+  private roadTier: ('none' | 'main' | 'trail')[][];
   public protectedPropTiles: Set<string>;
   public pierTileKeys: Set<string>;
-  public waterDepth: number[][];
-  public riverFlowVec: Array<Array<RiverFlowCell | null>>;
+  private waterDepth: number[][];
+  private riverFlowVec: Array<Array<RiverFlowCell | null>>;
 
-  constructor(width = MAP_CONFIG.WIDTH, height = MAP_CONFIG.HEIGHT) {
+  constructor(
+    width = MAP_CONFIG.WIDTH,
+    height = MAP_CONFIG.HEIGHT,
+    minX = MAP_CONFIG.MIN_X,
+    minY = MAP_CONFIG.MIN_Y
+  ) {
+    this.minX = minX;
+    this.minY = minY;
     this.width = width;
     this.height = height;
+    this.maxX = minX + width - 1;
+    this.maxY = minY + height - 1;
     this.tiles = [];
     this.collisionMap = [];
     this.roadTier = [];
@@ -41,19 +62,44 @@ export class MapSystem {
     this.generateWorld();
   }
 
+  public getTile(tx: number, ty: number): TileType {
+    if (!this.isTileInBounds(tx, ty)) return 'grass';
+    return this.tiles[ty - this.minY][tx - this.minX];
+  }
+
+  private setTile(tx: number, ty: number, tile: TileType): void {
+    if (!this.isTileInBounds(tx, ty)) return;
+    this.tiles[ty - this.minY][tx - this.minX] = tile;
+  }
+
+  public hasCollision(tx: number, ty: number): boolean {
+    if (!this.isTileInBounds(tx, ty)) return true;
+    return this.collisionMap[ty - this.minY][tx - this.minX];
+  }
+
   public isSilverbrookRiverTile(tx: number, ty: number): boolean {
     if (!this.isTileInBounds(tx, ty)) return false;
-    return this.riverFlowVec[ty]?.[tx] !== null;
+    return this.riverFlowVec[ty - this.minY]?.[tx - this.minX] !== null;
   }
 
   public getWaterDepth(tx: number, ty: number): number {
     if (!this.isTileInBounds(tx, ty)) return 0;
-    return this.waterDepth[ty]?.[tx] ?? 0;
+    return this.waterDepth[ty - this.minY]?.[tx - this.minX] ?? 0;
+  }
+
+  private setWaterDepth(tx: number, ty: number, depth: number): void {
+    if (!this.isTileInBounds(tx, ty)) return;
+    this.waterDepth[ty - this.minY][tx - this.minX] = depth;
   }
 
   public getRiverFlowCell(tx: number, ty: number): RiverFlowCell | null {
     if (!this.isTileInBounds(tx, ty)) return null;
-    return this.riverFlowVec[ty]?.[tx] ?? null;
+    return this.riverFlowVec[ty - this.minY]?.[tx - this.minX] ?? null;
+  }
+
+  private setRiverFlowCell(tx: number, ty: number, cell: RiverFlowCell | null): void {
+    if (!this.isTileInBounds(tx, ty)) return;
+    this.riverFlowVec[ty - this.minY][tx - this.minX] = cell;
   }
 
   public getRiverFlowScreenVector(
@@ -61,7 +107,7 @@ export class MapSystem {
     ty: number
   ): { sx: number; sy: number; curvature: number; zoneKind: RiverZoneKind; speedMul: number; prog: number } | null {
     if (!this.isTileInBounds(tx, ty)) return null;
-    const f = this.riverFlowVec[ty]?.[tx];
+    const f = this.getRiverFlowCell(tx, ty);
     if (!f) return null;
     const dsx = (f.dx - f.dy) * (MAP_CONFIG.TILE_WIDTH / 2);
     const dsy = (f.dx + f.dy) * (MAP_CONFIG.TILE_HEIGHT / 2);
@@ -84,17 +130,22 @@ export class MapSystem {
 
   public getRoadTier(tx: number, ty: number): 'none' | 'main' | 'trail' {
     if (!this.isTileInBounds(tx, ty)) return 'none';
-    return this.roadTier[ty]?.[tx] || 'none';
+    return this.roadTier[ty - this.minY]?.[tx - this.minX] || 'none';
+  }
+
+  private setRoadTier(tx: number, ty: number, tier: 'none' | 'main' | 'trail'): void {
+    if (!this.isTileInBounds(tx, ty)) return;
+    this.roadTier[ty - this.minY][tx - this.minX] = tier;
   }
 
   private carveRoadTile(tx: number, ty: number, tier: 'main' | 'trail'): void {
     if (!this.isTileInBounds(tx, ty)) return;
-    if (this.tiles[ty][tx] === 'water') return;
-    this.tiles[ty][tx] = 'dirt';
-    this.collisionMap[ty][tx] = false;
+    if (this.getTile(tx, ty) === 'water') return;
+    this.setTile(tx, ty, 'dirt');
+    this.setCollision(tx, ty, false);
     // Main roads take precedence over trails
-    if (this.roadTier[ty][tx] !== 'main') {
-      this.roadTier[ty][tx] = tier;
+    if (this.getRoadTier(tx, ty) !== 'main') {
+      this.setRoadTier(tx, ty, tier);
     }
   }
 
@@ -124,7 +175,8 @@ export class MapSystem {
   }
 
   /**
-   * Generates the 120x120 world map with distinct, well-placed zones, organic roads, and natural bridges
+   * Generates the asymmetrically expanded 152x120 world map (tx: -32..119, ty: 0..119)
+   * preserving every existing coordinate, landmark, farm plot, and Homestead lot unshifted.
    */
   private generateWorld(): void {
     this.tiles = [];
@@ -135,13 +187,13 @@ export class MapSystem {
     this.riverFlowVec = [];
 
     // Initialize all as grass
-    for (let y = 0; y < this.height; y++) {
+    for (let iy = 0; iy < this.height; iy++) {
       const row: TileType[] = [];
       const colRow: boolean[] = [];
       const tierRow: ('none' | 'main' | 'trail')[] = [];
       const depthRow: number[] = [];
       const flowRow: Array<RiverFlowCell | null> = [];
-      for (let x = 0; x < this.width; x++) {
+      for (let ix = 0; ix < this.width; ix++) {
         row.push('grass');
         colRow.push(false);
         tierRow.push('none');
@@ -155,23 +207,73 @@ export class MapSystem {
       this.riverFlowVec.push(flowRow);
     }
 
-    // 1. Natural Mirror Lake (South-West: approx tx 8..34, ty 48..78)
+    // 1. Natural Mirror Lake (Original East Basin: tx 8..34, ty 48..78 — unshifted!)
     const lake1CenterX = 20;
     const lake1CenterY = 62;
     const lake1RadiusX = 14;
     const lake1RadiusY = 11;
-    for (let y = 0; y < this.height; y++) {
-      for (let x = 0; x < this.width; x++) {
+    for (let y = 46; y <= 79; y++) {
+      for (let x = 3; x <= 37; x++) {
+        if (!this.isTileInBounds(x, y)) continue;
         const angle = Math.atan2(y - lake1CenterY, x - lake1CenterX);
         const wobble = Math.sin(angle * 3) * 1.8 + Math.cos(angle * 5) * 1.2;
-        const normDist = Math.hypot((x - lake1CenterX) / (lake1RadiusX + wobble), (y - lake1CenterY) / (lake1RadiusY + wobble * 0.7));
+        const normDist = Math.hypot(
+          (x - lake1CenterX) / (lake1RadiusX + wobble),
+          (y - lake1CenterY) / (lake1RadiusY + wobble * 0.7)
+        );
 
         if (normDist <= 0.88) {
-          this.tiles[y][x] = 'water';
-          this.collisionMap[y][x] = true;
-          this.waterDepth[y][x] = Math.max(0.1, Math.min(1, 1 - normDist / 0.88));
+          this.setTile(x, y, 'water');
+          this.setCollision(x, y, true);
+          this.setWaterDepth(x, y, Math.max(0.1, Math.min(1, 1 - normDist / 0.88)));
         } else if (normDist <= 1.05) {
-          this.tiles[y][x] = 'sand';
+          this.setTile(x, y, 'sand');
+        }
+      }
+    }
+
+    // 1B. Mirror Lake Western Expansion Bay & Cozy Sunset Cove (tx -17..14, ty 52..76)
+    // Carefully shaped so pier_mirror_lake_north (10..12, 50..55) & west pier approach (-18..-16, 63) remain dry!
+    const lakeWestCenterX = -1.5;
+    const lakeWestCenterY = 64;
+    const lakeWestRadiusX = 14.5;
+    const lakeWestRadiusY = 10.2;
+    const lakeCoveCenterX = -8;
+    const lakeCoveCenterY = 69;
+    const lakeCoveRadiusX = 7.5;
+    const lakeCoveRadiusY = 5.0;
+
+    for (let y = 51; y <= 78; y++) {
+      for (let x = -21; x <= 14; x++) {
+        if (!this.isTileInBounds(x, y)) continue;
+        // Preserve Mirror Lake North Pier approach trail (10..12, 50..56) and West Pier approach (-18..-16, 62..64)
+        if (x >= 9 && y <= 55) continue;
+        if (x <= -16 && y >= 62 && y <= 64) continue;
+
+        const angleW = Math.atan2(y - lakeWestCenterY, x - lakeWestCenterX);
+        const wobbleW = Math.sin(angleW * 3 + 0.4) * 1.3 + Math.cos(angleW * 5) * 0.8;
+        const distWest = Math.hypot(
+          (x - lakeWestCenterX) / (lakeWestRadiusX + wobbleW),
+          (y - lakeWestCenterY) / (lakeWestRadiusY + wobbleW * 0.65)
+        );
+
+        const angleC = Math.atan2(y - lakeCoveCenterY, x - lakeCoveCenterX);
+        const wobbleC = Math.sin(angleC * 3) * 0.8;
+        const distCove = Math.hypot(
+          (x - lakeCoveCenterX) / (lakeCoveRadiusX + wobbleC),
+          (y - lakeCoveCenterY) / (lakeCoveRadiusY + wobbleC * 0.6)
+        );
+
+        const normDist = Math.min(distWest, distCove);
+        if (normDist <= 0.88) {
+          this.setTile(x, y, 'water');
+          this.setCollision(x, y, true);
+          const d = Math.max(0.12, Math.min(1, 1 - normDist / 0.88));
+          if (d > this.getWaterDepth(x, y)) {
+            this.setWaterDepth(x, y, d);
+          }
+        } else if (normDist <= 1.06 && this.getTile(x, y) !== 'water') {
+          this.setTile(x, y, 'sand');
         }
       }
     }
@@ -186,16 +288,17 @@ export class MapSystem {
         if (!this.isTileInBounds(x, y)) continue;
         const angle = Math.atan2(y - lake2CenterY, x - lake2CenterX);
         const wobble = Math.sin(angle * 4) * 1.2 + Math.cos(angle * 2) * 1.0;
-        const normDist = Math.hypot((x - lake2CenterX) / (lake2RadiusX + wobble), (y - lake2CenterY) / (lake2RadiusY + wobble * 0.6));
+        const normDist = Math.hypot(
+          (x - lake2CenterX) / (lake2RadiusX + wobble),
+          (y - lake2CenterY) / (lake2RadiusY + wobble * 0.6)
+        );
 
         if (normDist <= 0.86) {
-          this.tiles[y][x] = 'water';
-          this.collisionMap[y][x] = true;
-          this.waterDepth[y][x] = Math.max(0.1, Math.min(1, 1 - normDist / 0.86));
-        } else if (normDist <= 1.06) {
-          if (this.tiles[y][x] !== 'water') {
-            this.tiles[y][x] = 'sand';
-          }
+          this.setTile(x, y, 'water');
+          this.setCollision(x, y, true);
+          this.setWaterDepth(x, y, Math.max(0.1, Math.min(1, 1 - normDist / 0.86)));
+        } else if (normDist <= 1.06 && this.getTile(x, y) !== 'water') {
+          this.setTile(x, y, 'sand');
         }
       }
     }
@@ -210,51 +313,62 @@ export class MapSystem {
         if (!this.isTileInBounds(x, y)) continue;
         const angle = Math.atan2(y - lake3CenterY, x - lake3CenterX);
         const wobble = Math.sin(angle * 3) * 1.1 + Math.cos(angle * 6) * 0.8;
-        const normDist = Math.hypot((x - lake3CenterX) / (lake3RadiusX + wobble), (y - lake3CenterY) / (lake3RadiusY + wobble * 0.6));
+        const normDist = Math.hypot(
+          (x - lake3CenterX) / (lake3RadiusX + wobble),
+          (y - lake3CenterY) / (lake3RadiusY + wobble * 0.6)
+        );
 
         if (normDist <= 0.86) {
-          this.tiles[y][x] = 'water';
-          this.collisionMap[y][x] = true;
-          this.waterDepth[y][x] = Math.max(0.1, Math.min(1, 1 - normDist / 0.86));
-        } else if (normDist <= 1.06) {
-          if (this.tiles[y][x] !== 'water') {
-            this.tiles[y][x] = 'sand';
-          }
+          this.setTile(x, y, 'water');
+          this.setCollision(x, y, true);
+          this.setWaterDepth(x, y, Math.max(0.1, Math.min(1, 1 - normDist / 0.86)));
+        } else if (normDist <= 1.06 && this.getTile(x, y) !== 'water') {
+          this.setTile(x, y, 'sand');
         }
       }
     }
 
-    // 4. Towering Mountain Ridges & Cliff Plateaus (Northern & Eastern Mountain Rim)
+    // 4. Towering Mountain Ridges & Cliff Plateaus (Northern & Western Mountain Rim)
     for (let y = 0; y <= 6; y++) {
-      for (let x = 0; x < this.width; x++) {
+      for (let x = this.minX; x <= this.maxX; x++) {
         const isPass = (x >= 29 && x <= 32) || (x >= 60 && x <= 63) || (x >= 92 && x <= 95);
         if (!isPass) {
           const cliffDepth = Math.floor(3 + Math.sin(x * 0.4) * 2 + Math.cos(x * 0.15) * 1.5);
-          if (y <= cliffDepth && this.tiles[y][x] !== 'water') {
-            this.tiles[y][x] = 'cliff';
-            this.collisionMap[y][x] = true;
+          if (y <= cliffDepth && this.getTile(x, y) !== 'water') {
+            this.setTile(x, y, 'cliff');
+            this.setCollision(x, y, true);
           }
         }
       }
     }
 
-    // Rocky Amphitheater & Bluffs framing the Northern Quarry (x: 70..118, y: 0..12)
+    // Subtle Western Highland Cliff Rim (tx -32..-29, ty 0..108) framing Western Commons
+    for (let y = 0; y <= 108; y++) {
+      const cliffSpan = Math.floor(2 + Math.sin(y * 0.28) * 1.1 + Math.cos(y * 0.13) * 0.7);
+      for (let x = this.minX; x < this.minX + cliffSpan; x++) {
+        if (this.getTile(x, y) === 'grass') {
+          this.setTile(x, y, 'cliff');
+          this.setCollision(x, y, true);
+        }
+      }
+    }
+
+    // Rocky Amphitheater & Bluffs framing the Northern Quarry (x: 70..119, y: 3..12)
     for (let y = 3; y <= 12; y++) {
-      for (let x = 70; x < this.width; x++) {
-        const isPass = (x >= 92 && x <= 95);
+      for (let x = 70; x <= this.maxX; x++) {
+        const isPass = x >= 92 && x <= 95;
         if (!isPass) {
           const ridgeWobble = Math.sin(x * 0.35 + y * 0.5);
-          if (ridgeWobble > 0.45 && this.tiles[y][x] === 'grass') {
-            this.tiles[y][x] = 'cliff';
-            this.collisionMap[y][x] = true;
+          if (ridgeWobble > 0.45 && this.getTile(x, y) === 'grass') {
+            this.setTile(x, y, 'cliff');
+            this.setCollision(x, y, true);
           }
         }
       }
     }
 
     // 5. Silverbrook Creek flowing naturally from Farming District side (38, 114) across Build Zone -> (114, 54)
-    // Preserves the exact corridor, all bridges, Overlook Pier (88..91, 69), fishing spot (89, 68), and all 5 Farm Plots,
-    // while enriching channel hydrology with calm deep pools, stony riffles, natural bends & subtle rock-step cascades.
+    // Preserves the exact corridor, all bridges, Overlook Pier (88..91, 69), fishing spot (89, 68), and all 5 Farm Plots.
     const riverSamples: Array<{
       x: number;
       y: number;
@@ -266,8 +380,8 @@ export class MapSystem {
     }> = [];
     const RIVER_SAMPLES = 360;
     for (let i = 0; i <= RIVER_SAMPLES; i++) {
-      const legacyProg = i / RIVER_SAMPLES; // Original sampling order: 0 = (114,54) -> 1 = (38,114)
-      const prog = 1 - legacyProg; // Flow progress: 0 = Farming District SW -> 1 = Build Zone NE
+      const legacyProg = i / RIVER_SAMPLES;
+      const prog = 1 - legacyProg;
       const x = 114 - legacyProg * 76 + Math.sin(legacyProg * Math.PI * 5.0) * 0.95;
       const y = 54 + legacyProg * 60 + Math.sin(legacyProg * 14) * 3.5 + Math.sin(legacyProg * 27 + 0.65) * 0.9;
       riverSamples.push({ x, y, prog, legacyProg, tx: 0.78, ty: -0.62, curvature: 0 });
@@ -275,7 +389,6 @@ export class MapSystem {
     for (let i = 0; i < riverSamples.length; i++) {
       const downstream = riverSamples[Math.max(0, i - 2)];
       const upstream = riverSamples[Math.min(riverSamples.length - 1, i + 2)];
-      // Downstream vector: Farming District (38, 114) -> Build Zone (114, 54)
       const dx = downstream.x - upstream.x;
       const dy = downstream.y - upstream.y;
       const len = Math.hypot(dx, dy) || 1;
@@ -285,11 +398,9 @@ export class MapSystem {
     for (let i = 0; i < riverSamples.length; i++) {
       const upstream = riverSamples[Math.min(riverSamples.length - 1, i + 6)];
       const downstream = riverSamples[Math.max(0, i - 6)];
-      // Signed 2D cross-product curvature along downstream direction
       riverSamples[i].curvature = upstream.tx * downstream.ty - upstream.ty * downstream.tx;
     }
 
-    // Subtle rock-step cascades tucked naturally between main road bridges (never on piers or fishing spots)
     const cascadeCenters = [0.22, 0.44, 0.64, 0.85];
 
     const isInsideProtectedFarmPlot = (wx: number, wy: number): boolean =>
@@ -297,8 +408,8 @@ export class MapSystem {
         (p) => wx >= p.bounds.minX - 1 && wx <= p.bounds.maxX + 1 && wy >= p.bounds.minY - 1 && wy <= p.bounds.maxY + 1
       );
 
-    for (let wy = 46; wy < this.height; wy++) {
-      for (let wx = 32; wx < this.width; wx++) {
+    for (let wy = 46; wy <= this.maxY; wy++) {
+      for (let wx = 32; wx <= this.maxX; wx++) {
         if (isInsideProtectedFarmPlot(wx, wy)) continue;
 
         let minDistSq = Infinity;
@@ -318,7 +429,6 @@ export class MapSystem {
         if (minDist > 5.4) continue;
 
         const s = riverSamples[closestIdx];
-        // Non-uniform natural channel width: alternate wider calm pools (~6.4 tiles) and narrower riffles (~3.2 tiles)
         const widthWave =
           Math.sin(s.legacyProg * Math.PI * 6.0 - 0.5) * 0.56 +
           Math.cos(s.legacyProg * Math.PI * 3.0 + 0.4) * 0.36;
@@ -327,8 +437,7 @@ export class MapSystem {
           Math.cos(wx * 0.24 + wy * 0.41) * 0.16;
         const riverHalfWidth = Math.max(1.58, Math.min(3.25, 2.34 + widthWave + shoreWiggle));
 
-        // Inner bends form wider sandy/gravel spits; outer bends form steeper mossy cutbanks
-        const sideOffset = (wx - s.x) * (-s.ty) + (wy - s.y) * s.tx;
+        const sideOffset = (wx - s.x) * -s.ty + (wy - s.y) * s.tx;
         const isInnerBend = sideOffset * s.curvature > 0;
         const bankNoise =
           Math.sin(wx * 0.31 + wy * 0.43) * 0.28 +
@@ -340,13 +449,13 @@ export class MapSystem {
         const isCascadeZone = cascadeCenters.some((c) => Math.abs(s.prog - c) < 0.022);
         const isPinnedLookoutFishSpot = wx === 89 && wy === 68;
         if (minDist <= riverHalfWidth || isPinnedLookoutFishSpot) {
-          this.tiles[wy][wx] = 'water';
-          this.collisionMap[wy][wx] = true;
+          this.setTile(wx, wy, 'water');
+          this.setCollision(wx, wy, true);
           const rawDepth = isPinnedLookoutFishSpot
             ? Math.max(0.28, 1 - minDist / Math.max(0.5, riverHalfWidth))
             : 1 - minDist / Math.max(0.5, riverHalfWidth);
           const depth = Math.max(0.08, Math.min(1, rawDepth));
-          this.waterDepth[wy][wx] = depth;
+          this.setWaterDepth(wx, wy, depth);
 
           let zoneKind: RiverZoneKind = 'run';
           let speedMul = 1.0;
@@ -364,58 +473,72 @@ export class MapSystem {
             speedMul = 1.02 + Math.abs(s.curvature) * 0.45;
           }
 
-          this.riverFlowVec[wy][wx] = {
+          this.setRiverFlowCell(wx, wy, {
             dx: s.tx,
             dy: s.ty,
             curvature: s.curvature,
             prog: s.prog,
             zoneKind,
             speedMul,
-          };
-        } else if (minDist <= riverHalfWidth + bankWidth && this.tiles[wy][wx] === 'grass') {
-          this.tiles[wy][wx] = 'sand';
+          });
+        } else if (minDist <= riverHalfWidth + bankWidth && this.getTile(wx, wy) === 'grass') {
+          this.setTile(wx, wy, 'sand');
         }
       }
     }
 
-    // 6. Integrated Village Town Center (tx 21..39, ty 21..39)
-    for (let y = 21; y <= 39; y++) {
-      for (let x = 21; x <= 39; x++) {
-        const isMainAvenue = x === 30 || x === 31 || y === 30 || y === 31;
+    // 6. Expanded Village Town Center (tx 10..39, ty 20..40 — strictly maxX <= 39, preserving Homestead 40..114)
+    for (let y = 20; y <= 40; y++) {
+      for (let x = 10; x <= 39; x++) {
+        const isMainNS = x >= 29 && x <= 31;
+        const isGrandEW = y >= 29 && y <= 31;
         const isCentralPlaza = x >= 28 && x <= 32 && y >= 28 && y <= 32;
-        const isPocketPark = x >= 33 && x <= 38 && y >= 36 && y <= 39;
+        const isWestCrossStreet = (x === 16 || x === 17) && y >= 21 && y <= 39;
+        const isWestCivicPlaza = x >= 14 && x <= 18 && y >= 28 && y <= 32;
+
+        const isSEPocketPark = x >= 33 && x <= 38 && y >= 36 && y <= 39;
+        const isSWPocketPark =
+          (x >= 18 && x <= 20 && y >= 34 && y <= 39) ||
+          (x >= 11 && x <= 15 && y >= 36 && y <= 39);
         const isFlowerGarden = x >= 26 && x <= 29 && y >= 35 && y <= 39;
         const isOuterFringeGrass =
-          ((x === 21 || x === 22) && y >= 21 && y <= 24) ||
-          ((x === 38 || x === 39) && y >= 21 && y <= 24) ||
-          (y === 21 && (x < 29 || x > 32)) ||
-          (y === 39 && (x < 29 || x > 32));
+          ((x === 10 || x === 11) && y >= 20 && y <= 24) ||
+          ((x === 38 || x === 39) && y >= 20 && y <= 24) ||
+          (y === 20 && !isMainNS) ||
+          (y === 40 && !isMainNS) ||
+          (x === 10 && !isGrandEW) ||
+          (x === 39 && !isGrandEW);
 
-        if (isCentralPlaza || isMainAvenue) {
-          this.tiles[y][x] = 'cobble';
-        } else if (isPocketPark || isFlowerGarden || isOuterFringeGrass) {
-          this.tiles[y][x] = 'grass';
+        if (isCentralPlaza || isMainNS || isGrandEW || isWestCivicPlaza || isWestCrossStreet) {
+          this.setTile(x, y, 'cobble');
+          this.setRoadTier(x, y, 'none');
+        } else if (isSEPocketPark || isSWPocketPark || isFlowerGarden || isOuterFringeGrass) {
+          this.setTile(x, y, 'grass');
+          this.setRoadTier(x, y, 'none');
         } else {
-          this.tiles[y][x] = 'dirt';
-          this.roadTier[y][x] = 'trail';
+          this.setTile(x, y, 'dirt');
+          this.setRoadTier(x, y, 'trail');
         }
-        this.collisionMap[y][x] = false;
+        this.setCollision(x, y, false);
       }
     }
-    this.tiles[36][34] = 'dirt';
-    this.tiles[36][35] = 'dirt';
-    this.tiles[35][28] = 'dirt';
-    this.tiles[36][28] = 'dirt';
+    this.setTile(34, 36, 'dirt');
+    this.setTile(35, 36, 'dirt');
+    this.setTile(28, 35, 'dirt');
+    this.setTile(28, 36, 'dirt');
+    // Keep West Market apron & SW Park threshold cleanly paved
+    this.setTile(14, 36, 'dirt');
+    this.setTile(15, 36, 'dirt');
 
     // 7. Main City Roads connecting Town Center cleanly to ALL surrounding Zones
-    // A. North Main Road through Wild Meadows to Mountain Pass (x = 30..31, y = 0..20)
-    for (let y = 0; y <= 20; y++) {
+    // A. North Main Road through Wild Meadows to Mountain Pass (x = 30..31, y = 0..19)
+    for (let y = 0; y <= 19; y++) {
       this.carveRoadTile(30, y, 'main');
       this.carveRoadTile(31, y, 'main');
     }
 
-    // B. West Main Road out to Mirror Lake approach (y = 30..31, x = 11..20)
-    for (let x = 11; x <= 20; x++) {
+    // B. West Main Road out to Western Commons & Mirror Lake Sunset Pier loop (y = 30..31, x = -18..9)
+    for (let x = -18; x <= 9; x++) {
       this.carveRoadTile(x, 30, 'main');
       this.carveRoadTile(x, 31, 'main');
     }
@@ -426,10 +549,8 @@ export class MapSystem {
       this.carveRoadTile(x, 31, 'main');
     }
 
-    // D. South Main Road: leads out of Town South Gate (30..31, 40..47), curves gracefully around
-    // Mirror Lake's eastern sand bank (35..36, 48..75) so Mirror Lake water remains untouched,
-    // then rejoins (30..31, 76..108) and links directly into Homestead avenues & Farm District!
-    for (let y = 40; y <= 47; y++) {
+    // D. South Main Road: leads out of Town South Gate (30..31, 41..47), curves around Mirror Lake east shore
+    for (let y = 41; y <= 47; y++) {
       this.carveRoadTile(30, y, 'main');
       this.carveRoadTile(31, y, 'main');
     }
@@ -457,16 +578,54 @@ export class MapSystem {
       }
     }
 
-    // 8. Secondary Organic Nature Trails (distinct 1-tile footpaths)
-    // A. West Road -> Mirror Lake North Fishing Shore Trail (11..12, 32..49)
-    for (let y = 32; y <= 49; y++) {
-      const tx = Math.round(12 + Math.sin(y * 0.25) * 1.2);
+    // 8. Secondary Organic Nature Trails & Western Loop Roads
+    // A. West Town Cross Street -> Mirror Lake North Fishing Shore Trail (11..12, 39..49 & 16..17, 41..45)
+    for (let y = 41; y <= 46; y++) {
+      this.carveRoadTile(16, y, 'trail');
+    }
+    for (let x = 12; x <= 16; x++) {
+      this.carveRoadTile(x, 46, 'trail');
+    }
+    for (let y = 39; y <= 49; y++) {
+      const tx = Math.round(12 + Math.sin(y * 0.25) * 1.1);
       this.carveRoadTile(tx, y, 'trail');
     }
-    // Scenic southern Mirror Lake footpath (22..30, 75..78)
+    // Scenic southern Mirror Lake footpath connecting west bay road (-18..30, 77..78 & 84)
     for (let x = 18; x <= 30; x++) {
       const ty = Math.round(77 + Math.sin(x * 0.3) * 1.0);
       this.carveRoadTile(x, ty, 'trail');
+    }
+
+    // A2. Western Commons Scenic Avenue: West Road (-18, 30) -> Mirror Lake Sunset Pier -> South Main (30, 84)
+    for (let y = 16; y <= 30; y++) {
+      this.carveRoadTile(-18, y, 'trail');
+    }
+    for (let x = -18; x <= 9; x++) {
+      this.carveRoadTile(x, 16, 'trail');
+    }
+    for (let y = 32; y <= 55; y++) {
+      this.carveRoadTile(-18, y, 'main');
+      this.carveRoadTile(-17, y, 'main');
+    }
+    for (let x = -22; x <= -17; x++) {
+      this.carveRoadTile(x, 55, 'main');
+      this.carveRoadTile(x, 56, 'main');
+    }
+    for (let y = 56; y <= 69; y++) {
+      this.carveRoadTile(-22, y, 'main');
+      this.carveRoadTile(-21, y, 'main');
+    }
+    for (let x = -21; x <= -18; x++) {
+      this.carveRoadTile(x, 63, 'trail');
+    }
+    for (let x = -22; x <= -17; x++) {
+      this.carveRoadTile(x, 69, 'trail');
+    }
+    for (let y = 69; y <= 84; y++) {
+      this.carveRoadTile(-18, y, 'trail');
+    }
+    for (let x = -18; x <= 30; x++) {
+      this.carveRoadTile(x, 84, 'trail');
     }
 
     // B. Wild Meadows -> Highland Spring Lake Trail (25..30, y=14)
@@ -481,7 +640,6 @@ export class MapSystem {
       const ty = Math.floor(25 + Math.sin(d * 0.14) * 2.5);
       this.carveRoadTile(tx, ty, 'trail');
       if (d === 44 || d === 54 || d === 70) {
-        // Gentle north/south spur links to main east road
         const yMin = Math.min(ty, 30);
         const yMax = Math.max(ty, 30);
         for (let sy = yMin; sy <= yMax; sy++) {
@@ -489,7 +647,6 @@ export class MapSystem {
         }
       }
     }
-    // Forest inner glade loop east of Emerald Glade Lake
     for (let d = 78; d <= 104; d++) {
       const ty = Math.floor(33 + Math.sin(d * 0.18) * 3);
       this.carveRoadTile(d, ty, 'trail');
@@ -498,7 +655,7 @@ export class MapSystem {
     // D. Quarry Mountain Pass Trail (x ~ 61, y: 0..25)
     for (let py = 0; py <= 26; py++) {
       const px = Math.floor(61 + Math.sin(py * 0.22) * 1.4);
-      if (this.isTileInBounds(px, py) && this.tiles[py][px] !== 'water') {
+      if (this.isTileInBounds(px, py) && this.getTile(px, py) !== 'water') {
         this.carveRoadTile(px, py, 'trail');
       }
     }
@@ -514,13 +671,12 @@ export class MapSystem {
     this.carveRoadTile(49, 73, 'trail');
 
     // 9. Homestead District clearing roads (Southeast: x: 42..112, y: 42..112)
-    // Primary arteries (70) styled as main roads; secondary block lanes (42, 56, 84, 98, 112) as main/trail
-    // Extend y=112 west to x=36 and x=42 south to y=112 so Bridge #8 meets dry riverbanks cleanly on both sides
     for (let y = 42; y <= 112; y += 14) {
       const tier: 'main' | 'trail' = y === 42 || y === 70 ? 'main' : 'trail';
       const minX = y === 112 ? 36 : 40;
       for (let x = minX; x <= 110; x++) {
-        if (this.tiles[y][x] === 'grass' || this.tiles[y][x] === 'sand') {
+        const t = this.getTile(x, y);
+        if (t === 'grass' || t === 'sand') {
           this.carveRoadTile(x, y, tier);
         }
       }
@@ -529,22 +685,22 @@ export class MapSystem {
       const tier: 'main' | 'trail' = x === 42 || x === 70 ? 'main' : 'trail';
       const maxY = x === 42 ? 112 : 110;
       for (let y = 40; y <= maxY; y++) {
-        if (this.tiles[y][x] === 'grass' || this.tiles[y][x] === 'sand') {
+        const t = this.getTile(x, y);
+        if (t === 'grass' || t === 'sand') {
           this.carveRoadTile(x, y, tier);
         }
       }
     }
 
     // 10. Natural Narrow Isometric Wooden Bridges across Silverbrook River
-    // Main avenues (x=70, y=70) receive grand cedar main bridges; secondary crossings receive rustic oak bridges.
     for (let y = 42; y <= 112; y += 14) {
       const minX = y === 112 ? 36 : 40;
       const bridgeTier: 'main' | 'trail' = y === 70 ? 'main' : 'trail';
       for (let x = minX; x <= 110; x++) {
-        if (this.tiles[y][x] === 'water') {
-          this.tiles[y][x] = 'bridge';
-          this.collisionMap[y][x] = false;
-          this.roadTier[y][x] = bridgeTier;
+        if (this.getTile(x, y) === 'water') {
+          this.setTile(x, y, 'bridge');
+          this.setCollision(x, y, false);
+          this.setRoadTier(x, y, bridgeTier);
         }
       }
     }
@@ -552,11 +708,11 @@ export class MapSystem {
       const maxY = x === 42 ? 112 : 110;
       const bridgeTier: 'main' | 'trail' = x === 70 ? 'main' : 'trail';
       for (let y = 40; y <= maxY; y++) {
-        if (this.tiles[y][x] === 'water') {
-          this.tiles[y][x] = 'bridge';
-          this.collisionMap[y][x] = false;
-          if (this.roadTier[y][x] !== 'main') {
-            this.roadTier[y][x] = bridgeTier;
+        if (this.getTile(x, y) === 'water') {
+          this.setTile(x, y, 'bridge');
+          this.setCollision(x, y, false);
+          if (this.getRoadTier(x, y) !== 'main') {
+            this.setRoadTier(x, y, bridgeTier);
           }
         }
       }
@@ -569,18 +725,17 @@ export class MapSystem {
       }
       for (const [dx, dy] of pier.deckTiles) {
         if (!this.isTileInBounds(dx, dy)) continue;
-        this.tiles[dy][dx] = 'bridge';
-        this.collisionMap[dy][dx] = false;
-        this.roadTier[dy][dx] = 'trail';
+        this.setTile(dx, dy, 'bridge');
+        this.setCollision(dx, dy, false);
+        this.setRoadTier(dx, dy, 'trail');
         this.pierTileKeys.add(`${dx}_${dy}`);
       }
     }
 
     // 11. Structured Agricultural Farmland Plots in Farm District (separated by walkable dirt paths)
-    // Stone Well (49,74) & Farmer Thomas (50,74) sit cleanly on an accessible dirt apron just north of Plot 1
     for (let cy = 72; cy <= 75; cy++) {
       for (let cx = 44; cx <= 52; cx++) {
-        if (this.tiles[cy][cx] === 'grass') {
+        if (this.getTile(cx, cy) === 'grass') {
           this.carveRoadTile(cx, cy, 'trail');
         }
       }
@@ -588,23 +743,22 @@ export class MapSystem {
 
     for (const plot of FARM_PLOTS) {
       const { minX, minY, maxX, maxY } = plot.bounds;
-      // Carve clean 1-tile walkable dirt border paths around each rectangular plot
       for (let py = minY - 1; py <= maxY + 1; py++) {
         for (let px = minX - 1; px <= maxX + 1; px++) {
           if (!this.isTileInBounds(px, py)) continue;
           const isBorder = px === minX - 1 || px === maxX + 1 || py === minY - 1 || py === maxY + 1;
-          if (isBorder && this.tiles[py][px] === 'grass') {
+          if (isBorder && this.getTile(px, py) === 'grass') {
             this.carveRoadTile(px, py, 'trail');
           }
         }
       }
-      // Fill clean rectangular tilled brown farmland interior
       for (let fy = minY; fy <= maxY; fy++) {
         for (let fx = minX; fx <= maxX; fx++) {
-          if (this.isTileInBounds(fx, fy) && this.tiles[fy][fx] !== 'water' && this.tiles[fy][fx] !== 'bridge') {
-            this.tiles[fy][fx] = 'farmland';
-            this.collisionMap[fy][fx] = false;
-            this.roadTier[fy][fx] = 'none';
+          const t = this.getTile(fx, fy);
+          if (this.isTileInBounds(fx, fy) && t !== 'water' && t !== 'bridge') {
+            this.setTile(fx, fy, 'farmland');
+            this.setCollision(fx, fy, false);
+            this.setRoadTier(fx, fy, 'none');
           }
         }
       }
@@ -620,14 +774,14 @@ export class MapSystem {
         return zone;
       }
     }
-    return ZONES[ZONES.length - 1]; // Default outskirts
+    return ZONES[ZONES.length - 1];
   }
 
   /**
-   * Check if tile is in bounds
+   * Check if tile is in bounds (tx: minX..maxX, ty: minY..maxY)
    */
   public isTileInBounds(tx: number, ty: number): boolean {
-    return tx >= 0 && tx < this.width && ty >= 0 && ty < this.height;
+    return tx >= this.minX && tx <= this.maxX && ty >= this.minY && ty <= this.maxY;
   }
 
   /**
@@ -635,7 +789,7 @@ export class MapSystem {
    */
   public isWalkable(tx: number, ty: number): boolean {
     if (!this.isTileInBounds(tx, ty)) return false;
-    return !this.collisionMap[ty][tx];
+    return !this.hasCollision(tx, ty);
   }
 
   /**
@@ -646,8 +800,12 @@ export class MapSystem {
     rawY: number,
     maxRadius = 24
   ): { tileX: number; tileY: number; snapped: boolean } {
-    const safeX = Number.isFinite(rawX) ? Math.max(0, Math.min(this.width - 1, Math.round(rawX))) : 30;
-    const safeY = Number.isFinite(rawY) ? Math.max(0, Math.min(this.height - 1, Math.round(rawY))) : 30;
+    const safeX = Number.isFinite(rawX)
+      ? Math.max(this.minX, Math.min(this.maxX, Math.round(rawX)))
+      : 30;
+    const safeY = Number.isFinite(rawY)
+      ? Math.max(this.minY, Math.min(this.maxY, Math.round(rawY)))
+      : 30;
 
     if (this.isWalkable(safeX, safeY)) {
       return { tileX: safeX, tileY: safeY, snapped: false };
@@ -680,7 +838,7 @@ export class MapSystem {
    */
   public setCollision(tx: number, ty: number, solid: boolean): void {
     if (this.isTileInBounds(tx, ty)) {
-      this.collisionMap[ty][tx] = solid;
+      this.collisionMap[ty - this.minY][tx - this.minX] = solid;
     }
   }
 
@@ -726,7 +884,7 @@ export class MapSystem {
       };
     }
 
-    const tile = this.tiles[ty][tx];
+    const tile = this.getTile(tx, ty);
     if (tile === 'water' || tile === 'bridge' || tile === 'cliff') {
       return { allowed: false, reason: 'ရေပြင်၊ တံတား (သို့) ကျောက်ဆောင်ပေါ်တွင် ဆောက်လုပ်၍မရပါ' };
     }

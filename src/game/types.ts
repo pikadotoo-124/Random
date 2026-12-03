@@ -24,6 +24,9 @@ export type ItemId =
   | 'scythe_basic'
   | 'rod_basic'
   | 'fence_wood'
+  | 'fence_gate'
+  | 'fence_gate_post'
+  | 'fence_corner_post'
   | 'house_small'
   | 'house_medium'
   | 'house_large'
@@ -57,6 +60,9 @@ export type BuildingType =
   | 'house_medium'
   | 'house_large'
   | 'fence_wood'
+  | 'fence_gate'
+  | 'fence_gate_post'
+  | 'fence_corner_post'
   | 'campfire'
   | 'storage_box'
   | 'lantern'
@@ -75,6 +81,7 @@ export interface PlacedBuilding {
   width: number;
   height: number;
   rotation?: FenceRotation;
+  isOpen?: boolean;
   ownerId?: string;
   placedBy: string;
   createdAt: number;

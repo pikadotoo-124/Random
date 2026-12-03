@@ -3,7 +3,13 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { ANIMAL_SPECIES, BUILDABLE_ZONE_BOUNDS, SCENIC_FISHING_PIERS, ZONE_SIGNPOSTS } from '../constants';
+import {
+  ANIMAL_SPECIES,
+  BUILDABLE_ZONE_BOUNDS,
+  SCENIC_FISHING_PIERS,
+  TOWN_PROTECTED_BOUNDS,
+  ZONE_SIGNPOSTS,
+} from '../constants';
 import { AnimalKind, ResourceNode } from '../types';
 import { InventorySystem } from './InventorySystem';
 import { MapSystem } from './MapSystem';
@@ -18,7 +24,7 @@ export class ResourceSystem {
   }
 
   /**
-   * Populate natural resources across the 120x120 map based on zones
+   * Populate natural resources across the expanded 152x120 world based on zones
    */
   public generateResources(mapSystem: MapSystem): void {
     this.nodes = [];
@@ -27,10 +33,17 @@ export class ResourceSystem {
     // Helper to check valid spawn location (keeps water, roads, bridges, farmland, cliffs, Homestead District, and zone signposts clear)
     const canSpawnAt = (tx: number, ty: number) => {
       if (!mapSystem.isTileInBounds(tx, ty)) return false;
-      if (mapSystem.collisionMap[ty][tx]) return false;
+      if (mapSystem.hasCollision(tx, ty)) return false;
       if (this.nodes.some((n) => n.tileX === tx && n.tileY === ty)) return false;
-      // Don't spawn on top of integrated village town center
-      if (tx >= 20 && tx <= 40 && ty >= 20 && ty <= 40) return false;
+      // Don't spawn on top of integrated village town center (expanded 10..39 x 20..40)
+      if (
+        tx >= TOWN_PROTECTED_BOUNDS.minX &&
+        tx <= TOWN_PROTECTED_BOUNDS.maxX &&
+        ty >= TOWN_PROTECTED_BOUNDS.minY &&
+        ty <= TOWN_PROTECTED_BOUNDS.maxY
+      ) {
+        return false;
+      }
       // Step 12: Keep Homestead District (X 40..114, Y 40..114) clear of natural trees, rocks, bushes & animals
       if (
         tx >= BUILDABLE_ZONE_BOUNDS.minX &&
@@ -40,7 +53,7 @@ export class ResourceSystem {
       ) {
         return false;
       }
-      const tile = mapSystem.tiles[ty][tx];
+      const tile = mapSystem.getTile(tx, ty);
       if (
         tile === 'water' ||
         tile === 'dirt' ||
@@ -64,14 +77,14 @@ export class ResourceSystem {
     // Strict dry-meadow spawn check for wildlife (must be walkable grass and buffered from water/cliff tiles)
     const canSpawnAnimalAt = (tx: number, ty: number) => {
       if (!canSpawnAt(tx, ty)) return false;
-      if (mapSystem.tiles[ty][tx] !== 'grass') return false;
+      if (mapSystem.getTile(tx, ty) !== 'grass') return false;
       for (let dy = -1; dy <= 1; dy++) {
         for (let dx = -1; dx <= 1; dx++) {
           if (dx === 0 && dy === 0) continue;
           const nx = tx + dx;
           const ny = ty + dy;
           if (!mapSystem.isTileInBounds(nx, ny)) return false;
-          const nt = mapSystem.tiles[ny][nx];
+          const nt = mapSystem.getTile(nx, ny);
           if (nt === 'water' || nt === 'bridge' || nt === 'cliff') {
             return false;
           }
@@ -102,7 +115,7 @@ export class ResourceSystem {
         const spawnChance = groveMacro > 0.55 ? 24 : 15; // % chance per candidate tile in grove
         if (h % 100 >= spawnChance) continue;
 
-        if (!canSpawnAt(tx, ty) || mapSystem.tiles[ty][tx] !== 'grass') continue;
+        if (!canSpawnAt(tx, ty) || mapSystem.getTile(tx, ty) !== 'grass') continue;
 
         // Avoid blocking walkable paths: ensure minimum separation from nearby trees
         const minSpacing = groveMacro > 0.65 ? 1.45 : 1.9;
@@ -128,15 +141,17 @@ export class ResourceSystem {
       }
     }
 
-    // 2. Scattered Natural Groves across Meadows, Lake Approaches & Outskirts (strictly outside Homestead)
+    // 2. Scattered Natural Groves across Meadows, Western Commons, Lake Approaches & Outskirts (strictly outside Homestead)
     const scatterTrees = [
       [8, 10], [12, 16], [18, 8], [22, 14], [10, 22], [16, 28],
       [42, 38], [14, 82], [22, 92], [32, 100],
       [8, 30], [10, 34], [14, 28], [28, 16], [32, 12],
       [15, 38], [20, 42], [28, 44], [35, 48],
+      [-22, 12], [-14, 10], [-25, 22], [-10, 18], [-26, 36], [-12, 42],
+      [-24, 48], [-26, 74], [-14, 80], [-6, 86], [-22, 92], [-8, 98], [4, 88],
     ];
     for (const [tx, ty] of scatterTrees) {
-      if (canSpawnAt(tx, ty) && mapSystem.tiles[ty][tx] === 'grass') {
+      if (canSpawnAt(tx, ty) && mapSystem.getTile(tx, ty) === 'grass') {
         this.nodes.push({
           id: `res_tree_${idCounter++}`,
           type: 'tree',
@@ -154,13 +169,14 @@ export class ResourceSystem {
       }
     }
 
-    // 3. Quarry, Outskirts & Expanded Whispering Forest Rocks (Pickaxe mineable stone boulders)
+    // 3. Quarry, Outskirts, Western Foothills & Whispering Forest Rocks (Pickaxe mineable stone boulders)
     const rockLocations: Array<[number, number]> = [
       [5, 5], [7, 7], [12, 4], [16, 6], [22, 5], [32, 6],
       [58, 8], [72, 12], [86, 16], [102, 10], [112, 18],
       [42, 32], [54, 34], [68, 28], [84, 36], [106, 32],
       [6, 32], [8, 36], [12, 48], [16, 52],
       [82, 116], [98, 116], [115, 104], [112, 116],
+      [-27, 8], [-25, 16], [-28, 32], [-27, 60], [-24, 88], [-12, 104],
     ];
     for (const [tx, ty] of rockLocations) {
       if (canSpawnAt(tx, ty)) {
@@ -187,7 +203,7 @@ export class ResourceSystem {
     // Guaranteed deterministic placement with >= 2.15 tile separation and 1-tile road clearance
     for (let ty = 7; ty <= 39; ty++) {
       for (let tx = 40; tx <= 114; tx++) {
-        if (!canSpawnAt(tx, ty) || mapSystem.tiles[ty][tx] !== 'grass') continue;
+        if (!canSpawnAt(tx, ty) || mapSystem.getTile(tx, ty) !== 'grass') continue;
         // Keep away from main roads, trails, bridges, and piers
         let nearRoadOrWater = false;
         for (let dy = -1; dy <= 1 && !nearRoadOrWater; dy++) {
@@ -195,7 +211,7 @@ export class ResourceSystem {
             const nx = tx + dx;
             const ny = ty + dy;
             if (!mapSystem.isTileInBounds(nx, ny)) continue;
-            const nt = mapSystem.tiles[ny][nx];
+            const nt = mapSystem.getTile(nx, ny);
             if (mapSystem.getRoadTier(nx, ny) !== 'none' || nt === 'water' || nt === 'bridge' || nt === 'dirt') {
               nearRoadOrWater = true;
               break;
@@ -242,15 +258,16 @@ export class ResourceSystem {
       }
     }
 
-    // 4. Wild Flowering Berry Bushes (Meadows & Forest Edges — harvested efficiently with Scythe)
+    // 4. Wild Flowering Berry Bushes (Meadows, Western Commons & Forest Edges — harvested efficiently with Scythe)
     const bushLocations = [
       [9, 12], [14, 18], [19, 11], [24, 17], [16, 23],
       [36, 12], [41, 19], [47, 8], [53, 14], [66, 18], [80, 22],
       [38, 34], [49, 39], [16, 40], [36, 20], [62, 37], [36, 90],
       [22, 39], [25, 45], [18, 52], [26, 78], [34, 86],
+      [-15, 14], [-21, 26], [-12, 36], [-20, 44], [-14, 76], [-4, 82], [-16, 94], [4, 76],
     ];
     for (const [tx, ty] of bushLocations) {
-      if (canSpawnAt(tx, ty) && mapSystem.tiles[ty][tx] === 'grass') {
+      if (canSpawnAt(tx, ty) && mapSystem.getTile(tx, ty) === 'grass') {
         this.nodes.push({
           id: `res_bush_${idCounter++}`,
           type: 'bush',
@@ -273,6 +290,7 @@ export class ResourceSystem {
       [7, 14], [11, 8], [8, 20], [26, 20], [13, 22], [6, 24],
       [25, 8], [28, 18], [34, 14], [48, 16], [58, 22], [75, 28],
       [18, 86], [24, 94], [38, 98], [28, 96],
+      [-20, 14], [-12, 20], [-24, 38], [-16, 88], [-4, 92], [4, 84],
     ];
     animalLocations.forEach(([tx, ty], index) => {
       let spawnX = -1;
@@ -314,9 +332,10 @@ export class ResourceSystem {
     // 6. Fishing Spots across Mirror Lake, Emerald Glade Lake, Highland Spring Lake & Silverbrook River
     // Automatically scan shoreline-adjacent water tiles so EVERY fishing spot is both on water and reachable from land!
     const preferredFishSpots: [number, number][] = [
-      // Mirror Lake shoreline pockets (South-West)
+      // Mirror Lake shoreline pockets (South-West + West Bay Expansion)
       [12, 52], [18, 52], [25, 52], [32, 58], [33, 64],
       [29, 71], [22, 72], [14, 71], [8, 65], [8, 57],
+      [-12, 56], [-6, 54], [-14, 68], [-6, 73], [2, 54], [2, 74],
       // Emerald Glade Lake shoreline (East Whispering Forest)
       [78, 22], [82, 17], [90, 17], [94, 22], [88, 27],
       // Highland Spring Lake shoreline (Northwest Meadows)
@@ -327,7 +346,7 @@ export class ResourceSystem {
 
     const addFishingSpotIfValid = (wx: number, wy: number, allowClose = false) => {
       if (!mapSystem.isTileInBounds(wx, wy)) return false;
-      if (mapSystem.tiles[wy][wx] !== 'water') return false;
+      if (mapSystem.getTile(wx, wy) !== 'water') return false;
       if (!ResourceSystem.isTileReachableFromShore(mapSystem, wx, wy)) return false;
       const minSpacing = allowClose ? 1.35 : 2.2;
       if (this.nodes.some((n) => n.type === 'lake_fish' && Math.hypot(n.tileX - wx, n.tileY - wy) < minSpacing)) {
@@ -384,7 +403,7 @@ export class ResourceSystem {
 
     const canSpawnLakesideGrass = (tx: number, ty: number): boolean => {
       if (!canSpawnAt(tx, ty)) return false;
-      const tile = mapSystem.tiles[ty][tx];
+      const tile = mapSystem.getTile(tx, ty);
       if (tile !== 'grass' && tile !== 'sand') return false;
       if (mapSystem.getRoadTier(tx, ty) !== 'none') return false;
 
@@ -394,7 +413,7 @@ export class ResourceSystem {
           const nx = tx + dx;
           const ny = ty + dy;
           if (!mapSystem.isTileInBounds(nx, ny)) continue;
-          if (mapSystem.tiles[ny][nx] === 'bridge') return false;
+          if (mapSystem.getTile(nx, ny) === 'bridge') return false;
           if (pierAndTrailTiles.has(`${nx}_${ny}`)) return false;
           if (this.nodes.some((n) => n.type === 'lake_fish' && n.tileX === nx && n.tileY === ny)) {
             return false;
@@ -415,7 +434,7 @@ export class ResourceSystem {
       [20, 49], [22, 49], [24, 50],
       [27, 52], [28, 54], [29, 56],
       [31, 57], [34, 59], [34, 68],
-      [7, 60], [8, 62], [7, 68],
+      [-15, 55], [-19, 60], [-19, 66], [-13, 73], [-3, 76],
       // Emerald Glade Lake shoreline pockets (North, East, SW/South)
       [79, 16], [85, 16], [91, 16],
       [94, 19], [95, 24], [93, 27],
@@ -453,7 +472,7 @@ export class ResourceSystem {
    * Check whether a water tile can be reached from at least one adjacent walkable shore tile
    */
   public static isTileReachableFromShore(mapSystem: MapSystem, wx: number, wy: number): boolean {
-    if (!mapSystem.isTileInBounds(wx, wy) || mapSystem.tiles[wy][wx] !== 'water') {
+    if (!mapSystem.isTileInBounds(wx, wy) || mapSystem.getTile(wx, wy) !== 'water') {
       return false;
     }
     for (let dy = -1; dy <= 1; dy++) {
@@ -564,7 +583,7 @@ export class ResourceSystem {
     if (!mapSystem.isTileInBounds(tx, ty)) return false;
     if (blockedTiles?.has(`${tx}_${ty}`)) return false;
 
-    const tile = mapSystem.tiles[ty][tx];
+    const tile = mapSystem.getTile(tx, ty);
     if (type === 'lake_fish') {
       return tile === 'water';
     }

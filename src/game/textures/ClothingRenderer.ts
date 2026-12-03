@@ -11,6 +11,7 @@ const OUTLINE = '#1b1411';
 interface FrameMotion {
   dirIndex: 0 | 1 | 2 | 3; // 0=down, 1=left, 2=right, 3=up
   stepIndex: 0 | 1 | 2 | 3; // 0=idle, 1=leftStride, 2=rightStride, 3=idleBreath
+  isSeated: boolean; // frames 16..19
   isStride: boolean;
   strideBob: number;
   breathOffset: number;
@@ -21,19 +22,21 @@ interface FrameMotion {
 }
 
 function getFrameMotion(frameIndex: number, gender: 'male' | 'female'): FrameMotion {
-  const f = Math.max(0, Math.min(15, Math.floor(frameIndex)));
-  const dirIndex = Math.floor(f / 4) as 0 | 1 | 2 | 3;
-  const stepIndex = (f % 4) as 0 | 1 | 2 | 3;
-  const isStride = stepIndex === 1 || stepIndex === 2;
+  const f = Math.max(0, Math.min(19, Math.floor(frameIndex)));
+  const isSeated = f >= 16;
+  const dirIndex = (isSeated ? f - 16 : Math.floor(f / 4)) as 0 | 1 | 2 | 3;
+  const stepIndex = (isSeated ? 0 : f % 4) as 0 | 1 | 2 | 3;
+  const isStride = !isSeated && (stepIndex === 1 || stepIndex === 2);
   const strideBob = isStride ? -1.05 : 0;
-  const breathOffset = stepIndex === 3 ? -0.55 : 0;
-  const bodyBob = strideBob + breathOffset;
-  const headBob = strideBob * 0.95 + (stepIndex === 3 ? -0.65 : 0);
+  const breathOffset = !isSeated && stepIndex === 3 ? -0.55 : 0;
+  const bodyBob = isSeated ? 2.5 : strideBob + breathOffset;
+  const headBob = isSeated ? 2.4 : strideBob * 0.95 + (stepIndex === 3 ? -0.65 : 0);
   const torsoW = gender === 'female' ? 11.6 : 12.6;
   const torsoX = 16 - torsoW / 2;
   return {
     dirIndex,
     stepIndex,
+    isSeated,
     isStride,
     strideBob,
     breathOffset,
@@ -48,6 +51,23 @@ function forEachBootRect(
   m: FrameMotion,
   cb: (bx: number, by: number, w: number, h: number, shaded: boolean) => void
 ): void {
+  if (m.isSeated) {
+    if (m.dirIndex === 0 || m.dirIndex === 3) {
+      // Seated knees forward/apart, tucked feet
+      cb(10.0, 34.8, 4.6, 4.3, false);
+      cb(17.4, 34.8, 4.6, 4.3, false);
+    } else if (m.dirIndex === 1) {
+      // Seated facing left: legs hanging forward-left off seat edge
+      cb(12.2, 35.1, 4.3, 4.1, true);
+      cb(10.5, 35.4, 4.6, 4.2, false);
+    } else {
+      // Seated facing right: legs hanging forward-right off seat edge
+      cb(15.5, 35.1, 4.3, 4.1, true);
+      cb(16.9, 35.4, 4.6, 4.2, false);
+    }
+    return;
+  }
+
   if (m.dirIndex === 0 || m.dirIndex === 3) {
     const leftLegY = m.stepIndex === 1 ? 33.0 : m.stepIndex === 2 ? 34.8 : 34.4;
     const rightLegY = m.stepIndex === 2 ? 33.0 : m.stepIndex === 1 ? 34.8 : 34.4;
@@ -81,12 +101,12 @@ function drawTorsoSleeves(
   highlightColor: string,
   sleeveHeight: number
 ): void {
-  const armBreath = m.stepIndex === 3 ? 0.35 : 0;
+  const armBreath = !m.isSeated && m.stepIndex === 3 ? 0.35 : 0;
   if (m.dirIndex === 0 || m.dirIndex === 3) {
-    const leftArmSwing = m.stepIndex === 1 ? 1.7 : m.stepIndex === 2 ? -1.7 : 0;
-    const rightArmSwing = -leftArmSwing;
-    const armLeftX = m.torsoX - 2.6 - armBreath;
-    const armRightX = m.torsoX + m.torsoW - 0.4 + armBreath;
+    const leftArmSwing = m.isSeated ? 0.8 : m.stepIndex === 1 ? 1.7 : m.stepIndex === 2 ? -1.7 : 0;
+    const rightArmSwing = m.isSeated ? 0.8 : -leftArmSwing;
+    const armLeftX = m.torsoX - 2.6 - armBreath + (m.isSeated ? 0.45 : 0);
+    const armRightX = m.torsoX + m.torsoW - 0.4 + armBreath - (m.isSeated ? 0.45 : 0);
 
     for (const [ax, swing] of [
       [armLeftX, leftArmSwing],
@@ -103,8 +123,8 @@ function drawTorsoSleeves(
       ctx.fillRect(ax, sy, 2.8, 1.0);
     }
   } else if (m.dirIndex === 1) {
-    const armOffset = m.stepIndex === 1 ? 2.7 : m.stepIndex === 2 ? -2.7 : 0;
-    const sy = 23.6 + m.bodyBob;
+    const armOffset = m.isSeated ? -1.4 : m.stepIndex === 1 ? 2.7 : m.stepIndex === 2 ? -2.7 : 0;
+    const sy = 23.6 + m.bodyBob + (m.isSeated ? 0.35 : 0);
     ctx.fillStyle = OUTLINE;
     ctx.beginPath();
     ctx.roundRect(13.2 + armOffset, sy - 0.45, 4.2, sleeveHeight + 0.9, 1.05);
@@ -114,8 +134,8 @@ function drawTorsoSleeves(
     ctx.fillStyle = highlightColor;
     ctx.fillRect(13.6 + armOffset, sy, 3.4, 1.0);
   } else {
-    const armOffset = m.stepIndex === 1 ? -2.7 : m.stepIndex === 2 ? 2.7 : 0;
-    const sy = 23.6 + m.bodyBob;
+    const armOffset = m.isSeated ? 1.4 : m.stepIndex === 1 ? -2.7 : m.stepIndex === 2 ? 2.7 : 0;
+    const sy = 23.6 + m.bodyBob + (m.isSeated ? 0.35 : 0);
     ctx.fillStyle = OUTLINE;
     ctx.beginPath();
     ctx.roundRect(14.6 + armOffset, sy - 0.45, 4.2, sleeveHeight + 0.9, 1.05);
@@ -130,7 +150,7 @@ function drawTorsoSleeves(
 export class ClothingRenderer {
   /**
    * Draws a single clothing item layer in 32x44 logical sprite space
-   * matching PixelArtGenerator.createCharacterSpritesheet's exact 16-frame coordinate system.
+   * matching PixelArtGenerator.createCharacterSpritesheet's 20-frame coordinate system (0..15 walk/idle, 16..19 seated).
    */
   public static drawClothingFrame(
     ctx: CanvasRenderingContext2D,
@@ -196,14 +216,34 @@ export class ClothingRenderer {
 
         // Waistband covering belt transition cleanly (especially over female skirt hem)
         ctx.fillStyle = OUTLINE;
-        ctx.fillRect(m.torsoX - 0.7, 30.8 + m.bodyBob, m.torsoW + 1.4, 4.6);
+        ctx.fillRect(m.torsoX - 0.7, 30.8 + m.bodyBob, m.torsoW + 1.4, m.isSeated ? 3.8 : 4.6);
         ctx.fillStyle = beltCol;
         ctx.fillRect(m.torsoX, 31.1 + m.bodyBob, m.torsoW, 1.5);
         ctx.fillStyle = '#fbbf24';
         ctx.fillRect(15.0, 31.0 + m.bodyBob, 2.0, 1.6);
 
         ctx.fillStyle = mainCol;
-        ctx.fillRect(m.torsoX - 0.35, 32.5 + m.bodyBob, m.torsoW + 0.7, 2.8);
+        ctx.fillRect(m.torsoX - 0.35, 32.5 + m.bodyBob, m.torsoW + 0.7, m.isSeated ? 2.2 : 2.8);
+
+        if (m.isSeated) {
+          // Bent horizontal thighs bridging seat hips to hanging/tucked boots
+          ctx.fillStyle = OUTLINE;
+          if (m.dirIndex === 1) {
+            ctx.fillRect(10.0, 33.4, 9.2, 3.0);
+            ctx.fillStyle = mainCol;
+            ctx.fillRect(10.4, 33.8, 8.4, 2.2);
+          } else if (m.dirIndex === 2) {
+            ctx.fillRect(12.8, 33.4, 9.2, 3.0);
+            ctx.fillStyle = mainCol;
+            ctx.fillRect(13.2, 33.8, 8.4, 2.2);
+          } else {
+            ctx.fillRect(9.7, 33.5, 5.2, 2.4);
+            ctx.fillRect(17.1, 33.5, 5.2, 2.4);
+            ctx.fillStyle = mainCol;
+            ctx.fillRect(10.1, 33.8, 4.4, 1.8);
+            ctx.fillRect(17.5, 33.8, 4.4, 1.8);
+          }
+        }
 
         // Trouser legs synced to boot stride positions
         forEachBootRect(m, (bx, by, w, _h, shaded) => {
@@ -267,16 +307,17 @@ export class ClothingRenderer {
         const coatHl = '#2b5485';
         const shirtCol = '#f8fafc';
         const cravatCol = '#9f1239';
+        const coatLen = m.isSeated ? 11.4 : 13.4;
 
-        // Coat body & tailored tails
+        // Coat body & tailored tails (compact lap-tail when seated)
         ctx.fillStyle = OUTLINE;
         ctx.beginPath();
-        ctx.roundRect(m.torsoX - 0.85, ty - 0.7, m.torsoW + 1.7, 14.3, 2.7);
+        ctx.roundRect(m.torsoX - 0.85, ty - 0.7, m.torsoW + 1.7, coatLen + 0.9, 2.7);
         ctx.fill();
 
         ctx.fillStyle = coatCol;
         ctx.beginPath();
-        ctx.roundRect(m.torsoX - 0.1, ty, m.torsoW + 0.2, 13.4, 2.2);
+        ctx.roundRect(m.torsoX - 0.1, ty, m.torsoW + 0.2, coatLen, 2.2);
         ctx.fill();
 
         // Shoulder highlight
@@ -314,7 +355,9 @@ export class ClothingRenderer {
           // Back coat vent & belt strap
           ctx.fillStyle = '#0f2540';
           ctx.fillRect(m.torsoX + 1.2, ty + 8.8, m.torsoW - 2.4, 1.4);
-          ctx.fillRect(15.6, ty + 9.6, 0.8, 3.6);
+          if (!m.isSeated) {
+            ctx.fillRect(15.6, ty + 9.6, 0.8, 3.6);
+          }
         } else {
           ctx.fillStyle = '#fbbf24';
           ctx.fillRect(m.dirIndex === 1 ? m.torsoX + 2.2 : m.torsoX + m.torsoW - 3.4, ty + 6.0, 1.2, 1.2);
@@ -332,6 +375,7 @@ export class ClothingRenderer {
         const dressHl = '#ec4899';
         const bodiceCol = '#9d174d';
         const laceCol = '#fff1f2';
+        const skirtBottom = m.isSeated ? 11.8 : 13.7;
 
         // Bodice
         ctx.fillStyle = OUTLINE;
@@ -344,13 +388,13 @@ export class ClothingRenderer {
         ctx.roundRect(m.torsoX, ty, m.torsoW, 9.6, 2.1);
         ctx.fill();
 
-        // Flared pleated skirt draping cleanly over waist & hips
+        // Flared pleated skirt draping cleanly over waist & lap
         ctx.fillStyle = OUTLINE;
         ctx.beginPath();
         ctx.moveTo(m.torsoX - 0.2, ty + 7.5);
         ctx.lineTo(m.torsoX + m.torsoW + 0.2, ty + 7.5);
-        ctx.lineTo(m.torsoX + m.torsoW + 2.0, ty + 14.3);
-        ctx.lineTo(m.torsoX - 2.0, ty + 14.3);
+        ctx.lineTo(m.torsoX + m.torsoW + 2.0, ty + skirtBottom + 0.6);
+        ctx.lineTo(m.torsoX - 2.0, ty + skirtBottom + 0.6);
         ctx.closePath();
         ctx.fill();
 
@@ -358,17 +402,17 @@ export class ClothingRenderer {
         ctx.beginPath();
         ctx.moveTo(m.torsoX + 0.4, ty + 7.8);
         ctx.lineTo(m.torsoX + m.torsoW - 0.4, ty + 7.8);
-        ctx.lineTo(m.torsoX + m.torsoW + 1.4, ty + 13.7);
-        ctx.lineTo(m.torsoX - 1.4, ty + 13.7);
+        ctx.lineTo(m.torsoX + m.torsoW + 1.4, ty + skirtBottom);
+        ctx.lineTo(m.torsoX - 1.4, ty + skirtBottom);
         ctx.closePath();
         ctx.fill();
 
         // Skirt pleat highlights & white lace hem
         ctx.fillStyle = dressHl;
-        ctx.fillRect(13.2, ty + 8.6, 1.2, 4.2);
-        ctx.fillRect(17.6, ty + 8.6, 1.2, 4.2);
+        ctx.fillRect(13.2, ty + 8.6, 1.2, m.isSeated ? 2.6 : 4.2);
+        ctx.fillRect(17.6, ty + 8.6, 1.2, m.isSeated ? 2.6 : 4.2);
         ctx.fillStyle = laceCol;
-        ctx.fillRect(m.torsoX - 1.2, ty + 12.8, m.torsoW + 2.4, 0.95);
+        ctx.fillRect(m.torsoX - 1.2, ty + skirtBottom - 0.9, m.torsoW + 2.4, 0.95);
 
         // Cream collar & ribbon sash
         if (m.dirIndex === 0) {
@@ -555,7 +599,26 @@ export class ClothingRenderer {
     const bootHighlightColor = '#854d27';
     const bootSoleColor = '#170e08';
 
-    // 1. Boots & Trousers
+    // 1. Boots & Trousers (with bent lap silhouette when seated)
+    if (m.isSeated) {
+      ctx.fillStyle = OUTLINE;
+      if (m.dirIndex === 1) {
+        ctx.fillRect(10.0, 33.4, 9.2, 3.0);
+        ctx.fillStyle = pantsColor;
+        ctx.fillRect(10.4, 33.8, 8.4, 2.2);
+      } else if (m.dirIndex === 2) {
+        ctx.fillRect(12.8, 33.4, 9.2, 3.0);
+        ctx.fillStyle = pantsColor;
+        ctx.fillRect(13.2, 33.8, 8.4, 2.2);
+      } else {
+        ctx.fillRect(9.7, 33.5, 5.2, 2.4);
+        ctx.fillRect(17.1, 33.5, 5.2, 2.4);
+        ctx.fillStyle = pantsColor;
+        ctx.fillRect(10.1, 33.8, 4.4, 1.8);
+        ctx.fillRect(17.5, 33.8, 4.4, 1.8);
+      }
+    }
+
     forEachBootRect(m, (bx, by, w, h, shaded) => {
       ctx.fillStyle = OUTLINE;
       ctx.beginPath();
@@ -574,7 +637,7 @@ export class ClothingRenderer {
     });
 
     // 2. Torso
-    const torsoH = 12.2;
+    const torsoH = m.isSeated ? 11.0 : 12.2;
     ctx.fillStyle = OUTLINE;
     ctx.beginPath();
     ctx.roundRect(m.torsoX - 0.85, 22.0 + m.bodyBob, m.torsoW + 1.7, torsoH + 1.6, 3.0);
@@ -601,16 +664,16 @@ export class ClothingRenderer {
     ctx.fillRect(14.5, 30.8 + m.bodyBob, 3.0, 2.7);
     if (gender === 'female') {
       ctx.fillStyle = clothesColor;
-      ctx.fillRect(m.torsoX - 0.4, 33.2 + m.bodyBob, m.torsoW + 0.8, 2.2);
+      ctx.fillRect(m.torsoX - 0.4, 33.0 + m.bodyBob, m.torsoW + 0.8, m.isSeated ? 1.5 : 2.2);
     }
 
     // Arms
-    const armBreath = m.stepIndex === 3 ? 0.35 : 0;
+    const armBreath = !m.isSeated && m.stepIndex === 3 ? 0.35 : 0;
     if (m.dirIndex === 0 || m.dirIndex === 3) {
-      const leftArmSwing = m.stepIndex === 1 ? 1.7 : m.stepIndex === 2 ? -1.7 : 0;
-      const rightArmSwing = -leftArmSwing;
-      const armLeftX = m.torsoX - 2.6 - armBreath;
-      const armRightX = m.torsoX + m.torsoW - 0.4 + armBreath;
+      const leftArmSwing = m.isSeated ? 0.8 : m.stepIndex === 1 ? 1.7 : m.stepIndex === 2 ? -1.7 : 0;
+      const rightArmSwing = m.isSeated ? 0.8 : -leftArmSwing;
+      const armLeftX = m.torsoX - 2.6 - armBreath + (m.isSeated ? 0.45 : 0);
+      const armRightX = m.torsoX + m.torsoW - 0.4 + armBreath - (m.isSeated ? 0.45 : 0);
       for (const [ax, swing] of [
         [armLeftX, leftArmSwing],
         [armRightX, rightArmSwing],
@@ -625,7 +688,7 @@ export class ClothingRenderer {
         ctx.fillRect(ax, 27.1 + m.bodyBob + swing * 0.55, 2.8, 3.1);
       }
     } else if (m.dirIndex === 1) {
-      const armOffset = m.stepIndex === 1 ? 2.7 : m.stepIndex === 2 ? -2.7 : 0;
+      const armOffset = m.isSeated ? -1.4 : m.stepIndex === 1 ? 2.7 : m.stepIndex === 2 ? -2.7 : 0;
       ctx.fillStyle = OUTLINE;
       ctx.beginPath();
       ctx.roundRect(13.2 + armOffset, 23.2 + m.bodyBob, 4.2, 8.2, 1.25);
@@ -635,7 +698,7 @@ export class ClothingRenderer {
       ctx.fillStyle = skinColor;
       ctx.fillRect(13.6 + armOffset, 27.7 + m.bodyBob, 3.4, 3.2);
     } else {
-      const armOffset = m.stepIndex === 1 ? -2.7 : m.stepIndex === 2 ? 2.7 : 0;
+      const armOffset = m.isSeated ? 1.4 : m.stepIndex === 1 ? -2.7 : m.stepIndex === 2 ? 2.7 : 0;
       ctx.fillStyle = OUTLINE;
       ctx.beginPath();
       ctx.roundRect(14.6 + armOffset, 23.2 + m.bodyBob, 4.2, 8.2, 1.25);

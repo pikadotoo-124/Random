@@ -13,8 +13,8 @@ import { BuildingManageModal } from './components/BuildingManageModal';
 import { BuildMenuModal } from './components/BuildMenuModal';
 import { CharacterSelectModal } from './components/CharacterSelectModal';
 import { ClothingShopModal } from './components/ClothingShopModal';
-import { CraftingModal } from './components/CraftingModal';
 import { FarmPlotPurchaseModal } from './components/FarmPlotPurchaseModal';
+import { FoodCraftingModal } from './components/FoodCraftingModal';
 import { InventoryModal } from './components/InventoryModal';
 import { LoginScreen } from './components/LoginScreen';
 import { MobileControls } from './components/MobileControls';
@@ -22,8 +22,10 @@ import { SettingsModal } from './components/SettingsModal';
 import { ShopModal } from './components/ShopModal';
 import { StorageBoxModal } from './components/StorageBoxModal';
 import { TopNavHUD } from './components/TopNavHUD';
+import { CompassHUD } from './components/CompassHUD';
 import { WorldMapModal } from './components/WorldMapModal';
 import { UI_THEME } from './components/uiTheme';
+import type { BuildMenuCategoryId } from './game/data/BuildingCatalog';
 import { AuthProvider, useAuth } from './firebase/AuthContext';
 import { auth } from './firebase/config';
 import { GameManager } from './game/GameManager';
@@ -120,8 +122,19 @@ function GamePlay() {
 
   // Active Modals
   const [activeModal, setActiveModal] = useState<
-    'inventory' | 'crafting' | 'shop' | 'clothing_shop' | 'building' | 'map' | 'storage' | 'settings' | 'admin' | null
+    | 'inventory'
+    | 'food'
+    | 'building'
+    | 'shop'
+    | 'shop_info'
+    | 'clothing_shop'
+    | 'map'
+    | 'storage'
+    | 'settings'
+    | 'admin'
+    | null
   >(null);
+  const [buildMenuCategory, setBuildMenuCategory] = useState<BuildMenuCategoryId>('houses');
 
   const [selectedStorageBuilding, setSelectedStorageBuilding] = useState<PlacedBuilding | null>(null);
   const [selectedManageBuilding, setSelectedManageBuilding] = useState<PlacedBuilding | null>(null);
@@ -397,6 +410,14 @@ function GamePlay() {
         if (modal === 'storage') {
           setSelectedStorageBuilding(data);
           setActiveModal('storage');
+        } else if (modal === 'crafting') {
+          setBuildMenuCategory('tools_weapons');
+          setActiveModal('building');
+        } else if (modal === 'food' || data?.filter === 'campfire') {
+          setActiveModal('food');
+        } else if (modal === 'building') {
+          setBuildMenuCategory('houses');
+          setActiveModal('building');
         } else {
           setActiveModal(modal);
         }
@@ -657,6 +678,9 @@ function GamePlay() {
             );
             return;
           }
+          if (modal === 'building') {
+            setBuildMenuCategory('houses');
+          }
           setActiveModal(modal);
         }}
         onZoomIn={handleZoomIn}
@@ -680,6 +704,9 @@ function GamePlay() {
         atmosphere={atmosphereState}
         isVerifiedOwner={isVerifiedOwner}
       />
+
+      {/* 2.05 Isometric World Compass HUD */}
+      <CompassHUD coords={playerCoords} />
 
       {/* 2A. Live Game Announcement Banner (takes zero space when no announcement is active) */}
       {activeAnnouncement && activeAnnouncement.id !== dismissedAnnouncementId && (
@@ -843,7 +870,12 @@ function GamePlay() {
       <MobileControls
         onJoystickMove={handleJoystickMove}
         onInteract={handleTriggerAction}
-        onOpenModal={(modal) => setActiveModal(modal)}
+        onOpenModal={(modal) => {
+          if (modal === 'building') {
+            setBuildMenuCategory('houses');
+          }
+          setActiveModal(modal);
+        }}
         hasNearbyInteraction={Boolean(interactionPrompt || fishingHudState?.active)}
         isBuildMode={isBuildActive}
         isModalOpen={Boolean(
@@ -872,17 +904,15 @@ function GamePlay() {
         />
       )}
 
-      {/* 6. Crafting Station Modal */}
-      {activeModal === 'crafting' && gameManagerRef.current && (
-        <CraftingModal
+      {/* 6. Dedicated Food & Cooking Modal */}
+      {activeModal === 'food' && gameManagerRef.current && (
+        <FoodCraftingModal
           craftingSystem={gameManagerRef.current.craftingSystem}
           inventory={gameManagerRef.current.inventorySystem}
-          isNearWorkbench={gameManagerRef.current.worldScene?.isNearCraftStation ?? true}
           isNearCampfire={gameManagerRef.current.worldScene?.isNearCampfire ?? false}
-          onGuideToCraftStation={() => {
-            gameManagerRef.current?.worldScene?.showCraftingStationGuide();
-          }}
           onCraftRecipe={(recipeId) => gameManagerRef.current!.craftRecipe(recipeId)}
+          onPlaceCampfire={() => handleSelectBuildingPiece('campfire')}
+          onOpenShopDirectory={() => setActiveModal('shop_info')}
           onClose={() => setActiveModal(null)}
         />
       )}
@@ -892,6 +922,20 @@ function GamePlay() {
         <ShopModal
           inventory={gameManagerRef.current.inventorySystem}
           isOnlineShopAvailable={connectionStatus === 'connected' && economyLedgersVerified}
+          onExecuteTrade={(action, itemId, quantity) =>
+            gameManagerRef.current!.executeShopItemTrade(action, itemId, quantity)
+          }
+          onClose={() => setActiveModal(null)}
+        />
+      )}
+
+      {/* 7A. Standalone Read-Only Shop Directory Modal */}
+      {activeModal === 'shop_info' && gameManagerRef.current && (
+        <ShopModal
+          inventory={gameManagerRef.current.inventorySystem}
+          isOnlineShopAvailable={false}
+          initialTab="info"
+          infoOnly
           onExecuteTrade={(action, itemId, quantity) =>
             gameManagerRef.current!.executeShopItemTrade(action, itemId, quantity)
           }
@@ -919,12 +963,21 @@ function GamePlay() {
           />
         )}
 
-      {/* 8. Building Construction Menu */}
+      {/* 8. Modular Building Construction & Crafting Menu */}
       {activeModal === 'building' && gameManagerRef.current && (
         <BuildMenuModal
+          key={buildMenuCategory}
           buildingSystem={gameManagerRef.current.buildingSystem}
+          craftingSystem={gameManagerRef.current.craftingSystem}
           inventory={gameManagerRef.current.inventorySystem}
+          isNearWorkbench={gameManagerRef.current.worldScene?.isNearCraftStation ?? true}
+          initialCategory={buildMenuCategory}
           onSelectPiece={handleSelectBuildingPiece}
+          onCraftRecipe={(recipeId) => gameManagerRef.current!.craftRecipe(recipeId)}
+          onGuideToCraftStation={() => {
+            gameManagerRef.current?.worldScene?.showCraftingStationGuide();
+          }}
+          onOpenShopDirectory={() => setActiveModal('shop_info')}
           onClose={() => setActiveModal(null)}
         />
       )}
@@ -1060,6 +1113,9 @@ function GamePlay() {
             setSelectedManageBuilding(null);
             setSelectedStorageBuilding(b);
             setActiveModal('storage');
+          }}
+          onToggleGate={(b) => {
+            gameManagerRef.current?.toggleGate(b.id);
           }}
           onClose={() => setSelectedManageBuilding(null)}
         />

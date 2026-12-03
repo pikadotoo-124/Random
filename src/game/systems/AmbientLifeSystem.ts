@@ -46,18 +46,18 @@ export class AmbientLifeSystem {
    */
   public static isValidHabitatTile(kind: WildlifeKind, tx: number, ty: number, mapSystem: MapSystem): boolean {
     if (!mapSystem.isTileInBounds(tx, ty)) return false;
-    const tile = mapSystem.tiles[ty][tx];
+    const tile = mapSystem.getTile(tx, ty);
 
     const isWhisperingForest = tx >= 38 && ty <= 52;
     const isEmeraldGlade = tx >= 70 && tx <= 104 && ty >= 12 && ty <= 34;
-    const isTownParkOrGarden = tx >= 24 && tx <= 38 && ty >= 26 && ty <= 38;
+    const isTownParkOrGarden = tx >= 11 && tx <= 39 && ty >= 20 && ty <= 40;
 
     const isNearWater = (): boolean => {
       for (let dy = -2; dy <= 2; dy++) {
         for (let dx = -2; dx <= 2; dx++) {
           const nx = tx + dx;
           const ny = ty + dy;
-          if (mapSystem.isTileInBounds(nx, ny) && mapSystem.tiles[ny][nx] === 'water') {
+          if (mapSystem.isTileInBounds(nx, ny) && mapSystem.getTile(nx, ny) === 'water') {
             return true;
           }
         }

@@ -4,8 +4,14 @@
  */
 
 import React, { useMemo, useState } from 'react';
-import { X, ArrowDownLeft, ArrowUpRight } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpRight, BookOpen, MapPin, X } from 'lucide-react';
 import { ITEMS, MERCHANT_CATALOG, SHOP_CATEGORIES, isStarterTool } from '../game/constants';
+import {
+  buildShopDirectoryEntries,
+  SHOP_DIRECTORY_GROUP_LABELS,
+  SHOP_DIRECTORY_MERCHANTS,
+  ShopInfoGroupId,
+} from '../game/data/BuildingCatalog';
 import { InventorySystem } from '../game/systems/InventorySystem';
 import { ItemId, ShopCategoryId } from '../game/types';
 import { SoundSynth } from '../game/utils/SoundSynth';
@@ -14,6 +20,8 @@ import { UI_THEME } from './uiTheme';
 interface ShopModalProps {
   inventory: InventorySystem;
   isOnlineShopAvailable: boolean;
+  initialTab?: 'buy' | 'sell' | 'info';
+  infoOnly?: boolean;
   onExecuteTrade: (
     action: 'buy_item' | 'sell_item',
     itemId: ItemId,
@@ -31,11 +39,16 @@ interface ShopModalProps {
 export const ShopModal: React.FC<ShopModalProps> = ({
   inventory,
   isOnlineShopAvailable,
+  initialTab = 'buy',
+  infoOnly = false,
   onExecuteTrade,
   onClose,
 }) => {
-  const [activeTab, setActiveTab] = useState<'buy' | 'sell'>('buy');
+  const [activeTab, setActiveTab] = useState<'buy' | 'sell' | 'info'>(
+    infoOnly ? 'info' : initialTab
+  );
   const [activeCategory, setActiveCategory] = useState<ShopCategoryId>('building_materials');
+  const [activeInfoGroup, setActiveInfoGroup] = useState<ShopInfoGroupId>('food');
   const [isTradePending, setIsTradePending] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const pendingRef = React.useRef(false);
@@ -55,6 +68,20 @@ export const ShopModal: React.FC<ShopModalProps> = ({
         .filter(({ slot }) => !isStarterTool(slot.item)),
     [inventory.slots]
   );
+
+  const directoryEntries = useMemo(() => buildShopDirectoryEntries(), []);
+  const filteredDirectoryEntries = useMemo(
+    () => directoryEntries.filter((entry) => entry.group === activeInfoGroup),
+    [directoryEntries, activeInfoGroup]
+  );
+
+  const infoGroupKeys: ShopInfoGroupId[] = [
+    'food',
+    'raw_materials',
+    'building_materials',
+    'tools_weapons',
+    'clothing',
+  ];
 
   const handleBuy = async (itemId: ItemId, price: number) => {
     if (!isOnlineShopAvailable || pendingRef.current || isTradePending) {
@@ -143,14 +170,18 @@ export const ShopModal: React.FC<ShopModalProps> = ({
         <div className={UI_THEME.header}>
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-10 h-10 rounded-xl bg-amber-950/75 border border-amber-700/55 flex items-center justify-center text-amber-300 text-xl shrink-0">
-              🏪
+              {infoOnly || activeTab === 'info' ? '📖' : '🏪'}
             </div>
             <div className="min-w-0">
               <h2 className="text-base font-bold text-white tracking-tight leading-snug truncate">
-                ဘားနဘီ၏ အထွေထွေကုန်စုံဆိုင်
+                {infoOnly
+                  ? 'Random City ဆိုင်လမ်းညွှန်နှင့် ဈေးနှုန်းစာရင်း'
+                  : 'ဘားနဘီ၏ အထွေထွေကုန်စုံဆိုင်'}
               </h2>
               <p className="text-xs text-[#b7ad9d] leading-snug truncate">
-                မြို့လယ်ပလာဇာရှိ ကုန်စည်နှင့် အလှဆင်ပစ္စည်း အရောင်းအဝယ်ဆိုင်
+                {infoOnly
+                  ? 'မည်သည့်ဆိုင်တွင် မည်သည့်ပစ္စည်းများ ဝယ်/ရောင်းနိုင်ကြောင်း လမ်းညွှန်'
+                  : 'မြို့လယ်ပလာဇာရှိ ကုန်စည်နှင့် အလှဆင်ပစ္စည်း အရောင်းအဝယ်ဆိုင်'}
               </p>
             </div>
           </div>
@@ -163,6 +194,7 @@ export const ShopModal: React.FC<ShopModalProps> = ({
             </div>
 
             <button
+              type="button"
               onClick={onClose}
               aria-label="ပိတ်မည်"
               className={UI_THEME.closeBtn}
@@ -173,43 +205,63 @@ export const ShopModal: React.FC<ShopModalProps> = ({
         </div>
 
         {/* Tab Switcher */}
-        <div className="flex border-b border-[#3a3329] bg-[#171410] px-4 sm:px-6 pt-2.5 gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab('buy');
-              setFeedback(null);
-            }}
-            className={`flex items-center gap-2 px-4 py-2.5 border-b-2 font-bold text-xs transition cursor-pointer ${
-              activeTab === 'buy'
-                ? 'border-amber-400 text-amber-300'
-                : 'border-transparent text-[#9e9484] hover:text-stone-200'
-            }`}
-          >
-            <ArrowDownLeft size={15} />
-            <span>ပစ္စည်းများ ဝယ်ယူရန်</span>
-          </button>
+        <div className="flex border-b border-[#3a3329] bg-[#171410] px-4 sm:px-6 pt-2.5 gap-2 overflow-x-auto shrink-0">
+          {!infoOnly && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('buy');
+                  setFeedback(null);
+                }}
+                className={`flex items-center gap-2 px-4 py-2.5 border-b-2 font-bold text-xs whitespace-nowrap transition cursor-pointer shrink-0 ${
+                  activeTab === 'buy'
+                    ? 'border-amber-400 text-amber-300'
+                    : 'border-transparent text-[#9e9484] hover:text-stone-200'
+                }`}
+              >
+                <ArrowDownLeft size={15} />
+                <span>ပစ္စည်းများ ဝယ်ယူရန်</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('sell');
+                  setFeedback(null);
+                }}
+                className={`flex items-center gap-2 px-4 py-2.5 border-b-2 font-bold text-xs whitespace-nowrap transition cursor-pointer shrink-0 ${
+                  activeTab === 'sell'
+                    ? 'border-amber-400 text-amber-300'
+                    : 'border-transparent text-[#9e9484] hover:text-stone-200'
+                }`}
+              >
+                <ArrowUpRight size={15} />
+                <span>ပစ္စည်းများ ရောင်းချရန်</span>
+              </button>
+            </>
+          )}
 
           <button
             type="button"
             onClick={() => {
-              setActiveTab('sell');
+              setActiveTab('info');
               setFeedback(null);
             }}
-            className={`flex items-center gap-2 px-4 py-2.5 border-b-2 font-bold text-xs transition cursor-pointer ${
-              activeTab === 'sell'
+            className={`flex items-center gap-2 px-4 py-2.5 border-b-2 font-bold text-xs whitespace-nowrap transition cursor-pointer shrink-0 ${
+              activeTab === 'info'
                 ? 'border-amber-400 text-amber-300'
                 : 'border-transparent text-[#9e9484] hover:text-stone-200'
             }`}
           >
-            <ArrowUpRight size={15} />
-            <span>ပစ္စည်းများ ရောင်းချရန်</span>
+            <BookOpen size={15} />
+            <span>ဆိုင်လမ်းညွှန် (Shop Info)</span>
           </button>
         </div>
 
         {/* Tab Content */}
-        <div className="p-4 sm:p-6 overflow-y-auto space-y-3">
-          {!isOnlineShopAvailable && (
+        <div className="p-4 sm:p-6 overflow-y-auto space-y-3.5">
+          {!infoOnly && activeTab !== 'info' && !isOnlineShopAvailable && (
             <div className="px-3.5 py-2.5 rounded-xl bg-amber-950/50 border border-amber-500/40 text-xs text-amber-200 leading-relaxed">
               ⚠️ အွန်လိုင်းဆာဗာနှင့် ချိတ်ဆက်အတည်ပြုနေဆဲ ဖြစ်သောကြောင့် ဈေးဝယ်/ရောင်းချခြင်းကို ခေတ္တပိတ်ထားပါသည်။
             </div>
@@ -227,7 +279,102 @@ export const ShopModal: React.FC<ShopModalProps> = ({
             </div>
           )}
 
-          {activeTab === 'buy' ? (
+          {activeTab === 'info' ? (
+            <div className="space-y-4">
+              {/* Merchant Overview Cards */}
+              <div className="space-y-2">
+                <div className="text-xs font-bold text-amber-200">
+                  📍 မြို့လယ်ဆိုင်ခန်းများနှင့် တည်နေရာ
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {SHOP_DIRECTORY_MERCHANTS.map((merchant) => (
+                    <div
+                      key={merchant.id}
+                      className={`${UI_THEME.subCard} p-3 space-y-1`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="text-lg shrink-0">{merchant.icon}</span>
+                          <span className="text-xs font-bold text-white truncate">
+                            {merchant.name}
+                          </span>
+                        </div>
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#252019] border border-[#3e352a] text-amber-300 font-mono flex items-center gap-1 shrink-0">
+                          <MapPin size={10} />
+                          {merchant.coords.x},{merchant.coords.y}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-[#b7ad9d] leading-relaxed">
+                        {merchant.specialty}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* 5 Organized Category Filters */}
+              <div className="space-y-2.5">
+                <div className="text-xs font-bold text-stone-200">
+                  🗂️ ပစ္စည်းအမျိုးအစားအလိုက် ဈေးနှုန်းနှင့် ဆိုင်လမ်းညွှန်
+                </div>
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                  {infoGroupKeys.map((key) => {
+                    const meta = SHOP_DIRECTORY_GROUP_LABELS[key];
+                    const isActive = activeInfoGroup === key;
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => setActiveInfoGroup(key)}
+                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold whitespace-nowrap transition cursor-pointer shrink-0 ${
+                          isActive
+                            ? 'bg-amber-500/20 border-amber-400 text-amber-200'
+                            : 'bg-[#14110e]/85 border-[#342d24] text-[#b7ad9d] hover:text-white'
+                        }`}
+                      >
+                        <span>{meta.icon}</span>
+                        <span>{meta.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {filteredDirectoryEntries.map((entry) => (
+                    <div
+                      key={`${entry.group}-${entry.id}`}
+                      className="p-3 rounded-xl bg-[#14110e]/85 border border-[#342d24] flex items-start gap-3"
+                    >
+                      <span className="text-2xl shrink-0">{entry.icon}</span>
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="text-xs font-bold text-white truncate">{entry.name}</div>
+                        <div className="flex items-center flex-wrap gap-1.5 text-[11px] font-mono">
+                          {typeof entry.buyPrice === 'number' && entry.buyPrice > 0 && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-amber-300 font-bold">
+                              ဝယ်: 🪙 {entry.buyPrice}
+                            </span>
+                          )}
+                          {typeof entry.sellPrice === 'number' && entry.sellPrice > 0 && (
+                            <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-bold">
+                              ရောင်း: +🪙 {entry.sellPrice}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-[#b7ad9d] leading-snug">
+                          🏪 {entry.shopLabel}
+                        </div>
+                        {entry.note && (
+                          <div className="text-[10px] text-amber-200/85 leading-snug">
+                            {entry.note}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          ) : activeTab === 'buy' ? (
             <div className="space-y-3">
               {/* 4 Clean Category Tabs */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
