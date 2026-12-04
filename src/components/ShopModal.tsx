@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowDownLeft, ArrowUpRight, BookOpen, MapPin, X } from 'lucide-react';
 import { ITEMS, MERCHANT_CATALOG, SHOP_CATEGORIES, isStarterTool } from '../game/constants';
 import {
@@ -12,6 +12,11 @@ import {
   SHOP_DIRECTORY_MERCHANTS,
   ShopInfoGroupId,
 } from '../game/data/BuildingCatalog';
+import {
+  CROP_CATALOG_LIST,
+  CROP_CATEGORIES,
+  CropCategoryId,
+} from '../game/farming/cropCatalog';
 import { InventorySystem } from '../game/systems/InventorySystem';
 import { ItemId, ShopCategoryId } from '../game/types';
 import { SoundSynth } from '../game/utils/SoundSynth';
@@ -21,6 +26,7 @@ interface ShopModalProps {
   inventory: InventorySystem;
   isOnlineShopAvailable: boolean;
   initialTab?: 'buy' | 'sell' | 'info';
+  initialCategory?: ShopCategoryId;
   infoOnly?: boolean;
   onExecuteTrade: (
     action: 'buy_item' | 'sell_item',
@@ -40,6 +46,7 @@ export const ShopModal: React.FC<ShopModalProps> = ({
   inventory,
   isOnlineShopAvailable,
   initialTab = 'buy',
+  initialCategory = 'seeds',
   infoOnly = false,
   onExecuteTrade,
   onClose,
@@ -47,11 +54,16 @@ export const ShopModal: React.FC<ShopModalProps> = ({
   const [activeTab, setActiveTab] = useState<'buy' | 'sell' | 'info'>(
     infoOnly ? 'info' : initialTab
   );
-  const [activeCategory, setActiveCategory] = useState<ShopCategoryId>('building_materials');
+  const [activeCategory, setActiveCategory] = useState<ShopCategoryId>(initialCategory);
+  const [activeCropGroup, setActiveCropGroup] = useState<'all' | CropCategoryId>('all');
   const [activeInfoGroup, setActiveInfoGroup] = useState<ShopInfoGroupId>('food');
   const [isTradePending, setIsTradePending] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const pendingRef = React.useRef(false);
+
+  useEffect(() => {
+    setActiveCategory(initialCategory);
+  }, [initialCategory]);
 
   const filteredCatalog = useMemo(
     () =>
@@ -59,6 +71,14 @@ export const ShopModal: React.FC<ShopModalProps> = ({
         (entry) => entry.category === activeCategory && !isStarterTool(entry.id)
       ),
     [activeCategory]
+  );
+
+  const filteredCrops = useMemo(
+    () =>
+      activeCropGroup === 'all'
+        ? CROP_CATALOG_LIST
+        : CROP_CATALOG_LIST.filter((crop) => crop.category === activeCropGroup),
+    [activeCropGroup]
   );
 
   const sellableSlots = useMemo(
@@ -83,17 +103,23 @@ export const ShopModal: React.FC<ShopModalProps> = ({
     'clothing',
   ];
 
-  const handleBuy = async (itemId: ItemId, price: number) => {
+  const handleBuy = async (itemId: ItemId, unitPrice: number, quantity = 1) => {
     if (!isOnlineShopAvailable || pendingRef.current || isTradePending) {
       SoundSynth.playRustle();
       return;
     }
-    if (isStarterTool(itemId) || inventory.coins < price || !inventory.canFitItem(itemId, 1)) {
+    const cleanQty = Math.max(1, Math.min(99, Math.floor(quantity)));
+    const totalPrice = unitPrice * cleanQty;
+    if (
+      isStarterTool(itemId) ||
+      inventory.coins < totalPrice ||
+      !inventory.canFitItem(itemId, cleanQty)
+    ) {
       SoundSynth.playRustle();
       setFeedback({
         ok: false,
         text:
-          inventory.coins < price
+          inventory.coins < totalPrice
             ? 'ရွှေဒင်္ဂါး မလုံလောက်ပါ'
             : '🎒 အိတ်ထဲတွင် နေရာလွတ်မရှိပါ',
       });
@@ -104,13 +130,13 @@ export const ShopModal: React.FC<ShopModalProps> = ({
     setIsTradePending(true);
     setFeedback(null);
     try {
-      const res = await onExecuteTrade('buy_item', itemId, 1);
+      const res = await onExecuteTrade('buy_item', itemId, cleanQty);
       if (res.ok) {
         SoundSynth.playCoin();
         const def = ITEMS[itemId];
         setFeedback({
           ok: true,
-          text: `${def?.name || itemId} x1 ဝယ်ယူပြီးပါပြီ`,
+          text: `${def?.name || itemId} x${cleanQty} ဝယ်ယူပြီးပါပြီ (-🪙 ${totalPrice})`,
         });
       } else {
         SoundSynth.playRustle();
@@ -376,8 +402,8 @@ export const ShopModal: React.FC<ShopModalProps> = ({
             </div>
           ) : activeTab === 'buy' ? (
             <div className="space-y-3">
-              {/* 4 Clean Category Tabs */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {/* 5 Clean Category Tabs */}
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                 {SHOP_CATEGORIES.map((cat) => {
                   const isActive = cat.id === activeCategory;
                   return (
@@ -385,7 +411,7 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                       key={cat.id}
                       type="button"
                       onClick={() => setActiveCategory(cat.id)}
-                      className={`flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-xl border text-xs font-bold transition cursor-pointer min-w-0 ${
+                      className={`flex items-center justify-center gap-1.5 px-2.5 py-2.5 min-h-[42px] rounded-xl border text-xs font-bold transition cursor-pointer min-w-0 ${
                         isActive
                           ? 'bg-amber-500/20 border-amber-400 text-amber-200 shadow-sm'
                           : 'bg-[#14110e]/85 border-[#342d24] text-[#b7ad9d] hover:border-[#4e4336] hover:text-white'
@@ -398,44 +424,207 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                 })}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {filteredCatalog.map((item) => {
-                  const def = ITEMS[item.id];
-                  const canAfford = inventory.coins >= item.price;
-                  const canFit = inventory.canFitItem(item.id, 1);
-                  const canBuy = isOnlineShopAvailable && !isTradePending && canAfford && canFit;
-
-                  return (
-                    <div
-                      key={item.id}
-                      className="flex items-center justify-between p-3 rounded-xl bg-[#14110e]/85 border border-[#342d24] hover:border-[#4e4336] transition gap-2"
+              {activeCategory === 'seeds' ? (
+                <div className="space-y-3">
+                  {/* 4 Crop Group Sub-filters */}
+                  <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                    <button
+                      type="button"
+                      onClick={() => setActiveCropGroup('all')}
+                      className={`px-3 py-1.5 min-h-[38px] rounded-xl border text-xs font-bold whitespace-nowrap transition cursor-pointer shrink-0 ${
+                        activeCropGroup === 'all'
+                          ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
+                          : 'bg-[#14110e]/85 border-[#342d24] text-[#b7ad9d] hover:text-white'
+                      }`}
                     >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <span className="text-2xl shrink-0">{def.icon}</span>
-                        <div className="min-w-0">
-                          <div className="text-xs font-bold text-white truncate leading-snug">
-                            {def.name}
+                      🌱 အားလုံး (၂၀)
+                    </button>
+                    {CROP_CATEGORIES.map((group) => {
+                      const isActive = activeCropGroup === group.id;
+                      return (
+                        <button
+                          key={group.id}
+                          type="button"
+                          onClick={() => setActiveCropGroup(group.id)}
+                          className={`flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] rounded-xl border text-xs font-bold whitespace-nowrap transition cursor-pointer shrink-0 ${
+                            isActive
+                              ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
+                              : 'bg-[#14110e]/85 border-[#342d24] text-[#b7ad9d] hover:text-white'
+                          }`}
+                        >
+                          <span>{group.icon}</span>
+                          <span>{group.name}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* 20 Seed Cards with x1 / x5 / x10 Quick Purchase */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {filteredCrops.map((crop) => {
+                      const ownedQty = inventory.getItemCount(crop.seedItemId);
+                      const canAfford1 = inventory.coins >= crop.seedPrice;
+                      const canFit1 = inventory.canFitItem(crop.seedItemId, 1);
+
+                      return (
+                        <div
+                          key={crop.id}
+                          className="p-3 rounded-xl bg-[#14110e]/85 border border-[#342d24] hover:border-[#4e4336] transition space-y-2.5"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <div className="w-10 h-10 rounded-xl bg-[#221d17] border border-[#3f362a] flex items-center justify-center text-2xl shrink-0">
+                                {crop.cropIcon}
+                              </div>
+                              <div className="min-w-0">
+                                <div className="text-xs font-bold text-white truncate leading-snug">
+                                  {crop.seedNameMy} ({crop.nameEn})
+                                </div>
+                                <div className="text-[11px] text-[#b7ad9d] font-mono leading-snug">
+                                  ⏱️ {crop.growthDays} ရက် · 📦 x{crop.harvestYield} · 💰 +{crop.sellPrice}🪙
+                                </div>
+                              </div>
+                            </div>
+                            <div className="text-right shrink-0">
+                              <div className="text-xs font-mono font-bold text-amber-300">
+                                🪙 {crop.seedPrice}
+                              </div>
+                              {ownedQty > 0 && (
+                                <div className="text-[10px] font-mono text-emerald-300">
+                                  အိတ်: {ownedQty}
+                                </div>
+                              )}
+                            </div>
                           </div>
-                          <div className="text-[11px] text-amber-300 font-mono font-bold">
-                            🪙 {item.price} ရွှေ
+
+                          <div className="flex items-center justify-between gap-1.5">
+                            <button
+                              type="button"
+                              disabled={!isOnlineShopAvailable || isTradePending || !canAfford1 || !canFit1}
+                              onClick={() => void handleBuy(crop.seedItemId, crop.seedPrice, 1)}
+                              className={`flex-1 py-2 min-h-[38px] px-2.5 rounded-lg text-xs font-bold ${
+                                isOnlineShopAvailable && !isTradePending && canAfford1 && canFit1
+                                  ? UI_THEME.primaryAmberBtn
+                                  : UI_THEME.disabledBtn
+                              }`}
+                            >
+                              {!canFit1 ? 'အိတ်ပြည့်နေ' : `ဝယ် x1 (${crop.seedPrice}🪙)`}
+                            </button>
+                            {[5, 10].map((qty) => {
+                              const cost = crop.seedPrice * qty;
+                              const okQty =
+                                isOnlineShopAvailable &&
+                                !isTradePending &&
+                                inventory.coins >= cost &&
+                                inventory.canFitItem(crop.seedItemId, qty);
+                              return (
+                                <button
+                                  key={qty}
+                                  type="button"
+                                  disabled={!okQty}
+                                  onClick={() => void handleBuy(crop.seedItemId, crop.seedPrice, qty)}
+                                  className={`py-2 min-h-[38px] px-2.5 rounded-lg text-xs font-mono font-bold transition shrink-0 ${
+                                    okQty
+                                      ? 'bg-[#2a241d] hover:bg-[#3a3127] border border-[#4d4133] text-amber-200 cursor-pointer active:scale-95'
+                                      : UI_THEME.disabledBtn
+                                  }`}
+                                >
+                                  x{qty} ({cost}🪙)
+                                </button>
+                              );
+                            })}
                           </div>
                         </div>
-                      </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {filteredCatalog.map((item) => {
+                    const def = ITEMS[item.id];
+                    const ownedCount = inventory.getItemCount(item.id);
+                    const isHuntingSpear = item.id === 'hunting_spear';
+                    const canAfford = inventory.coins >= item.price;
+                    const canFit = inventory.canFitItem(item.id, 1);
+                    const canBuy = isOnlineShopAvailable && !isTradePending && canAfford && canFit;
 
-                      <button
-                        type="button"
-                        onClick={() => void handleBuy(item.id, item.price)}
-                        disabled={!canBuy}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-bold shrink-0 ${
-                          canBuy ? UI_THEME.primaryAmberBtn : UI_THEME.disabledBtn
-                        }`}
+                    if (isHuntingSpear) {
+                      return (
+                        <div
+                          key={item.id}
+                          className="sm:col-span-2 flex flex-col sm:flex-row sm:items-center justify-between p-3.5 rounded-xl bg-[#181410] border border-amber-500/45 hover:border-amber-400/70 transition gap-3"
+                        >
+                          <div className="flex items-start gap-3 min-w-0">
+                            <div className="w-11 h-11 rounded-xl bg-amber-950/50 border border-amber-500/35 flex items-center justify-center text-2xl shrink-0">
+                              {def.icon}
+                            </div>
+                            <div className="min-w-0 space-y-0.5">
+                              <div className="flex items-center flex-wrap gap-2">
+                                <span className="text-xs sm:text-sm font-bold text-white leading-snug">
+                                  {def.name}
+                                </span>
+                                {ownedCount > 0 && (
+                                  <span className="text-[10px] font-bold text-emerald-300 bg-emerald-500/15 border border-emerald-500/35 px-1.5 py-0.5 rounded-md">
+                                    အိတ်ထဲရှိပြီး (x{ownedCount})
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-[#c7beae] leading-snug">
+                                🐊 မိချောင်း အထူးလက်နက် (34 DMG · ၃ ချက်) · လက်မှုခုံ [33,25] တွင်လည်း ဖန်တီးနိုင်
+                              </div>
+                              <div className="text-xs text-amber-300 font-mono font-bold tabular-nums">
+                                🪙 {item.price} ရွှေ
+                              </div>
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => void handleBuy(item.id, item.price, 1)}
+                            disabled={!canBuy}
+                            className={`px-4 py-2 min-h-[40px] rounded-xl text-xs font-bold shrink-0 whitespace-nowrap ${
+                              canBuy ? UI_THEME.primaryAmberBtn : UI_THEME.disabledBtn
+                            }`}
+                          >
+                            {!canFit ? 'အိတ်ပြည့်နေ' : !canAfford ? `🪙 ${item.price} လိုအပ်` : 'ဝယ်ယူမည်'}
+                          </button>
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <div
+                        key={item.id}
+                        className="flex items-center justify-between p-3 rounded-xl bg-[#14110e]/85 border border-[#342d24] hover:border-[#4e4336] transition gap-2"
                       >
-                        {!canFit ? 'အိတ်ပြည့်နေ' : 'ဝယ်ယူမည်'}
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span className="text-2xl shrink-0">{def.icon}</span>
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold text-white truncate leading-snug">
+                              {def.name}
+                            </div>
+                            <div className="text-[11px] text-amber-300 font-mono font-bold tabular-nums">
+                              🪙 {item.price} ရွှေ
+                            </div>
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => void handleBuy(item.id, item.price, 1)}
+                          disabled={!canBuy}
+                          className={`px-3 py-2 min-h-[38px] rounded-lg text-xs font-bold shrink-0 whitespace-nowrap ${
+                            canBuy ? UI_THEME.primaryAmberBtn : UI_THEME.disabledBtn
+                          }`}
+                        >
+                          {!canFit ? 'အိတ်ပြည့်နေ' : 'ဝယ်ယူမည်'}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           ) : (
             <div>
@@ -479,7 +668,7 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                             type="button"
                             disabled={!canSell}
                             onClick={() => void handleSell(slot.item, def.sellPrice)}
-                            className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition ${
+                            className={`px-2.5 py-1.5 min-h-[36px] rounded-lg text-xs font-bold transition ${
                               canSell
                                 ? 'bg-amber-500/18 hover:bg-amber-500/28 text-amber-200 border border-amber-500/40 active:scale-95 cursor-pointer'
                                 : UI_THEME.disabledBtn
@@ -492,13 +681,27 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                               type="button"
                               disabled={!canSell}
                               onClick={() => void handleSell(slot.item, def.sellPrice, 5)}
-                              className={`px-2 py-1.5 rounded-lg text-xs font-mono transition ${
+                              className={`px-2 py-1.5 min-h-[36px] rounded-lg text-xs font-mono transition ${
                                 canSell
                                   ? 'bg-[#2a241d] hover:bg-[#383027] border border-[#463c2f] text-stone-200 cursor-pointer'
                                   : UI_THEME.disabledBtn
                               }`}
                             >
                               x5
+                            </button>
+                          )}
+                          {slot.quantity >= 10 && (
+                            <button
+                              type="button"
+                              disabled={!canSell}
+                              onClick={() => void handleSell(slot.item, def.sellPrice, 10)}
+                              className={`px-2 py-1.5 min-h-[36px] rounded-lg text-xs font-mono transition ${
+                                canSell
+                                  ? 'bg-[#2a241d] hover:bg-[#383027] border border-[#463c2f] text-stone-200 cursor-pointer'
+                                  : UI_THEME.disabledBtn
+                              }`}
+                            >
+                              x10
                             </button>
                           )}
                         </div>

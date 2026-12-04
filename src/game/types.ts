@@ -356,6 +356,27 @@ export interface EquippedClothingState {
 
 export type FacingDirection = 'down' | 'left' | 'right' | 'up';
 
+export type PartnerRelationshipStatus = 'none' | 'pending_outgoing' | 'pending_incoming' | 'partnered';
+
+export interface PartnerSummary {
+  partnerUid: string;
+  partnerName: string;
+  partnerGender?: 'male' | 'female';
+  pairedAt: number;
+}
+
+export interface PartnerPendingInvite {
+  targetUid: string;
+  targetName: string;
+  sentAt: number;
+}
+
+export interface PartnerRelationshipState {
+  status: PartnerRelationshipStatus;
+  partner: PartnerSummary | null;
+  pendingInvite?: PartnerPendingInvite | null;
+}
+
 export interface PlayerProfile {
   name: string;
   gender: 'male' | 'female';
@@ -367,6 +388,95 @@ export interface PlayerProfile {
   facingDirection?: FacingDirection;
   ownedClothing?: string[];
   equippedClothing?: EquippedClothingState;
+  partner?: PartnerSummary | null;
+  lastNameChangedAt?: number | null;
+  ownedTitleIds?: string[];
+  equippedTitleId?: string | null;
+  ownedVehicleIds?: string[];
+  ownedOtherAssetIds?: string[];
+}
+
+export type CollectionCategoryId = 'homes' | 'vehicles' | 'other';
+export type HouseBuildingType = 'house_small' | 'house_medium' | 'house_large';
+export type CollectionVehicleCategoryId = 'horse' | 'motorcycle' | 'bicycle';
+export type FutureMovementMode = 'WALK' | 'MOUNT' | 'MOTORCYCLE' | 'BICYCLE';
+
+export interface CollectionHomeItem {
+  id: string;
+  buildingType: HouseBuildingType;
+  displayName: string;
+  typeLabel: string;
+  sizeLabel: string;
+  icon: string;
+  createdAt: number;
+}
+
+export interface CollectionVehicleSlot {
+  id: string;
+  categoryId: CollectionVehicleCategoryId;
+  displayName: string;
+  displayNameMy: string;
+  icon: string;
+  movementMode: Exclude<FutureMovementMode, 'WALK'>;
+  owned: boolean;
+}
+
+export interface CollectionOtherAssetItem {
+  id: string;
+  displayName: string;
+  displayNameMy: string;
+  categoryLabel: string;
+  icon: string;
+  owned: boolean;
+}
+
+export interface PlayerCollectionsSnapshot {
+  homes: CollectionHomeItem[];
+  vehicles: CollectionVehicleSlot[];
+  otherAssets: CollectionOtherAssetItem[];
+}
+
+export interface TitleDefinition {
+  id: string;
+  name: string;
+  nameMy: string;
+  description: string;
+  icon: string;
+}
+
+export interface PlayerTitleState {
+  ownedTitleIds: string[];
+  equippedTitleId: string | null;
+  equippedTitle: TitleDefinition | null;
+}
+
+export interface ProfilePostRecord {
+  id: string;
+  authorName: string;
+  content: string;
+  createdAt: number;
+}
+
+export interface ProfilePostSectionState {
+  posts: ProfilePostRecord[];
+  canPost: boolean;
+  placeholderTitle: string;
+  placeholderSubtitle: string;
+}
+
+/**
+ * Strictly stripped public-only player profile DTO.
+ * Never includes coins/gold, inventory, email, raw login credentials, stats, or coordinates.
+ */
+export interface PublicPlayerProfile {
+  targetId: string;
+  displayName: string;
+  gender: 'male' | 'female';
+  isOnline: boolean;
+  equippedClothing: EquippedClothingState;
+  equippedTitle: TitleDefinition | null;
+  collections: PlayerCollectionsSnapshot;
+  postsState: ProfilePostSectionState;
 }
 
 export interface PlayerStats {

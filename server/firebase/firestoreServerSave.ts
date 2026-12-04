@@ -51,6 +51,7 @@ const VALID_TOOLS = new Set<string>([
   'pickaxe_basic',
   'scythe_basic',
   'rod_basic',
+  'hunting_spear',
 ]);
 
 export const MAX_PLAYER_SAVE_BYTES = 512 * 1024;

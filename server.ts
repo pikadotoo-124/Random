@@ -19,6 +19,7 @@ import {
 import { MAP_CONFIG } from './src/game/constants';
 import { FarmCropTilesMap, FarmPlotWaterStateMap, PlacedBuilding } from './src/game/types';
 import { ClothingSystem } from './src/game/systems/ClothingSystem';
+import { resolveVerifiedTitleState } from './src/game/systems/TitleSystem';
 import { LAKESIDE_DOUBLE_BENCHES, getLakesideBenchById } from './src/game/data/LakesideBenches';
 import { isFenceBuildingType, normalizeFenceRotation } from './src/game/systems/FenceTopology';
 import {
@@ -27,6 +28,7 @@ import {
   validateDismantleAction,
   validateServerOrClientBuild,
 } from './src/game/systems/LandOwnershipSystem';
+import { buildServerVerifiedPublicProfile } from './server/player/publicProfileService';
 import { verifyFirebaseIdToken } from './server/auth/tokenVerifier';
 import {
   fetchVerifiedFirestorePlayerEconomy,
@@ -481,7 +483,13 @@ export async function createServer(options?: {
             }
 
             const isOwnerUser = isVerifiedOwnerClaims(authResult.claims);
-            const playerName = (profile?.name || authResult.claims.name || 'Settler').slice(0, 16);
+            const existingSavedRecord = await saveFoundation.getPlayerSave(localSaveStorage, verifiedUid);
+            const playerName = (
+              existingSavedRecord?.player.name ||
+              profile?.name ||
+              authResult.claims.name ||
+              'Settler'
+            ).slice(0, 16);
 
             // Enforce server-side ban check (Owner can never be locked out)
             const banRecord = !isOwnerUser ? bannedUsers.get(verifiedUid) : undefined;
@@ -573,10 +581,14 @@ export async function createServer(options?: {
 
             const gender = profile?.gender === 'female' ? 'female' : 'male';
             const equippedClothing = ClothingSystem.normalizeEquippedClothing(
-              profile?.equippedClothing,
+              profile?.equippedClothing ?? existingSavedRecord?.player.equippedClothing,
               undefined,
               gender
             );
+            const titleState = resolveVerifiedTitleState({
+              ownedTitleIds: existingSavedRecord?.player.ownedTitleIds,
+              equippedTitleId: existingSavedRecord?.player.equippedTitleId,
+            });
             const rawDir = profile?.facingDirection;
             const facingDirection: 'down' | 'left' | 'right' | 'up' =
               rawDir === 'up' || rawDir === 'left' || rawDir === 'right' || rawDir === 'down'
@@ -591,6 +603,7 @@ export async function createServer(options?: {
               facingDirection,
               movementState: 'idle',
               equippedClothing,
+              equippedTitle: titleState.equippedTitle,
               color: gender === 'female' ? '#10b981' : '#3b82f6',
               lastUpdate: Date.now(),
             };
@@ -1719,7 +1732,7 @@ export async function createServer(options?: {
 
             const newRecord = createPlantedCropRecord({
               uid: playerId,
-              ownerName: player?.playerName || knownPlayers.get(playerId)?.name || 'Settler',
+              ownerName: player?.playerName || knownPlayers.get(playerId)?.playerName || 'Settler',
               tx,
               ty,
               plot: val.plot,
@@ -1935,6 +1948,119 @@ export async function createServer(options?: {
                 },
               });
             }
+            break;
+          }
+
+          case 'c:rename_player': {
+            const playerId = sockets.get(ws);
+            if (!playerId) return;
+            const player = players.get(playerId);
+
+            const rate = rateLimiter.check(`ws_rename:${playerId}`, 12, 60000);
+            if (!rate.allowed) {
+              ws.send(JSON.stringify({
+                type: 's:rename_result',
+                payload: {
+                  ok: false,
+                  code: 'RATE_LIMITED',
+                  reason: 'ခဏစောင့်ပြီးမှ ထပ်မံကြိုးစားပါ။',
+                },
+              }));
+              return;
+            }
+
+            const renameRes = await saveFoundation.renamePlayerInDO({
+              storage: localSaveStorage,
+              farmLedger,
+              authenticatedUid: playerId,
+              newName: msg.payload?.newName,
+              fallbackPlayer: player
+                ? {
+                    name: player.playerName,
+                    gender: player.gender,
+                    positionX: player.positionX,
+                    positionY: player.positionY,
+                    equippedClothing: player.equippedClothing,
+                  }
+                : undefined,
+            });
+
+            ws.send(JSON.stringify({
+              type: 's:rename_result',
+              payload: {
+                ok: renameRes.ok,
+                playerName: renameRes.playerName,
+                lastNameChangedAt: renameRes.lastNameChangedAt ?? null,
+                nextEligibleAt: renameRes.nextEligibleAt ?? null,
+                remainingDays: renameRes.remainingDays,
+                code: renameRes.code,
+                reason: renameRes.error,
+              },
+            }));
+
+            if (renameRes.ok && renameRes.playerName) {
+              if (player) {
+                player.playerName = renameRes.playerName;
+                player.lastUpdate = Date.now();
+              }
+              upsertKnownPlayerRecord(knownPlayers, {
+                uid: playerId,
+                playerName: renameRes.playerName,
+                gender: player?.gender || renameRes.record?.player.gender || 'male',
+                lastSeenAt: Date.now(),
+              });
+              broadcast({
+                type: 's:player_renamed',
+                payload: {
+                  playerId,
+                  playerName: renameRes.playerName,
+                  lastNameChangedAt: renameRes.lastNameChangedAt ?? null,
+                },
+              });
+            }
+            break;
+          }
+
+          case 'c:get_public_profile': {
+            const playerId = sockets.get(ws);
+            if (!playerId) return;
+            const targetPlayerId =
+              typeof msg.payload?.targetPlayerId === 'string'
+                ? msg.payload.targetPlayerId.trim()
+                : '';
+
+            const rate = rateLimiter.check(`ws_pub_prof:${playerId}`, 60, 60000);
+            if (!rate.allowed) {
+              ws.send(JSON.stringify({
+                type: 's:public_profile',
+                payload: {
+                  ok: false,
+                  targetPlayerId,
+                  code: 'RATE_LIMITED',
+                  reason: 'ခဏစောင့်ပြီးမှ ထပ်မံကြည့်ရှုပါ။',
+                },
+              }));
+              return;
+            }
+
+            const lookup = await buildServerVerifiedPublicProfile({
+              targetUid: targetPlayerId,
+              onlinePlayers: players,
+              placedBuildings,
+              knownPlayers,
+              storage: localSaveStorage,
+            });
+
+            ws.send(JSON.stringify({
+              type: 's:public_profile',
+              payload: {
+                ok: lookup.ok,
+                targetPlayerId,
+                ...(lookup.profile ? { profile: lookup.profile } : {}),
+                ...(lookup.code ? { code: lookup.code } : {}),
+                ...(lookup.reason ? { reason: lookup.reason } : {}),
+              },
+            }));
             break;
           }
         }
@@ -2729,6 +2855,158 @@ export async function createServer(options?: {
           ok: false,
           code: 'INTERNAL_SAVE_ERROR',
           error: 'Temporary server error while saving player state.',
+        });
+      }
+    }
+  });
+
+  app.options('/api/player/rename', (req, res) => {
+    applyPlayerCors(req, res, 'POST, OPTIONS');
+    res.status(204).end();
+  });
+
+  app.post('/api/player/rename', async (req, res) => {
+    try {
+      applyPlayerCors(req, res, 'POST, OPTIONS');
+      const sessionUser = await verifyLocalSessionUser(req, res);
+      if (!sessionUser) return;
+
+      const rate = rateLimiter.check(`player_rename:${sessionUser.uid}`, 15, 60000);
+      if (!rate.allowed) {
+        res.setHeader('Retry-After', String(rate.retryAfterSeconds));
+        res.status(429).json({
+          ok: false,
+          code: 'RATE_LIMITED',
+          error: 'အမည်ပြောင်းလဲမှု ကြိမ်နှုန်း များနေပါသည်။ ခဏစောင့်ပါ။',
+        });
+        return;
+      }
+
+      const claimedUid =
+        typeof req.body?.uid === 'string' && req.body.uid.trim() ? req.body.uid.trim() : undefined;
+      const onlinePeer = players.get(sessionUser.uid);
+
+      const renameRes = await saveFoundation.renamePlayerInDO({
+        storage: localSaveStorage,
+        farmLedger,
+        authenticatedUid: sessionUser.uid,
+        targetUid: claimedUid,
+        newName: req.body?.newName,
+        fallbackPlayer: onlinePeer
+          ? {
+              name: onlinePeer.playerName,
+              gender: onlinePeer.gender,
+              positionX: onlinePeer.positionX,
+              positionY: onlinePeer.positionY,
+              equippedClothing: onlinePeer.equippedClothing,
+            }
+          : undefined,
+      });
+
+      if (renameRes.ok && renameRes.playerName) {
+        if (onlinePeer) {
+          onlinePeer.playerName = renameRes.playerName;
+          onlinePeer.lastUpdate = Date.now();
+        }
+        upsertKnownPlayerRecord(knownPlayers, {
+          uid: sessionUser.uid,
+          playerName: renameRes.playerName,
+          gender: onlinePeer?.gender || renameRes.record?.player.gender || 'male',
+          lastSeenAt: Date.now(),
+        });
+        broadcast({
+          type: 's:player_renamed',
+          payload: {
+            playerId: sessionUser.uid,
+            playerName: renameRes.playerName,
+            lastNameChangedAt: renameRes.lastNameChangedAt ?? null,
+          },
+        });
+      }
+
+      res.status(renameRes.statusCode).json({
+        ok: renameRes.ok,
+        ...(renameRes.playerName ? { playerName: renameRes.playerName } : {}),
+        ...(renameRes.lastNameChangedAt !== undefined
+          ? { lastNameChangedAt: renameRes.lastNameChangedAt }
+          : {}),
+        ...(renameRes.nextEligibleAt !== undefined
+          ? { nextEligibleAt: renameRes.nextEligibleAt }
+          : {}),
+        ...(renameRes.remainingDays !== undefined
+          ? { remainingDays: renameRes.remainingDays }
+          : {}),
+        ...(renameRes.saveRevision !== undefined
+          ? { saveRevision: renameRes.saveRevision }
+          : {}),
+        ...(renameRes.code ? { code: renameRes.code } : {}),
+        ...(renameRes.error ? { error: renameRes.error } : {}),
+      });
+    } catch (err: any) {
+      console.error('Error in POST /api/player/rename:', err);
+      recordServerError(recentErrors, 'player_rename', err?.message || String(err));
+      if (!res.headersSent) {
+        res.status(500).json({
+          ok: false,
+          code: 'INTERNAL_RENAME_ERROR',
+          error: 'အမည်ပြောင်းလဲရာတွင် ဆာဗာအမှားဖြစ်ပေါ်နေပါသည်။',
+        });
+      }
+    }
+  });
+
+  app.options('/api/player/public-profile', (req, res) => {
+    applyPlayerCors(req, res, 'GET, OPTIONS');
+    res.status(204).end();
+  });
+
+  app.get('/api/player/public-profile', async (req, res) => {
+    try {
+      applyPlayerCors(req, res, 'GET, OPTIONS');
+      res.setHeader('Cache-Control', 'no-store');
+      const sessionUser = await verifyLocalSessionUser(req, res);
+      if (!sessionUser) return;
+
+      const rate = rateLimiter.check(`public_profile:${sessionUser.uid}`, 60, 60000);
+      if (!rate.allowed) {
+        res.setHeader('Retry-After', String(rate.retryAfterSeconds));
+        res.status(429).json({
+          ok: false,
+          code: 'RATE_LIMITED',
+          error: 'Too many profile lookups. Please wait a moment.',
+        });
+        return;
+      }
+
+      const targetUid =
+        typeof req.query?.targetId === 'string'
+          ? req.query.targetId
+          : typeof req.query?.uid === 'string'
+          ? req.query.uid
+          : '';
+
+      const lookup = await buildServerVerifiedPublicProfile({
+        targetUid,
+        onlinePlayers: players,
+        placedBuildings,
+        knownPlayers,
+        storage: localSaveStorage,
+      });
+
+      res.status(lookup.statusCode).json({
+        ok: lookup.ok,
+        ...(lookup.profile ? { profile: lookup.profile } : {}),
+        ...(lookup.code ? { code: lookup.code } : {}),
+        ...(lookup.reason ? { reason: lookup.reason } : {}),
+      });
+    } catch (err: any) {
+      console.error('Error in GET /api/player/public-profile:', err);
+      recordServerError(recentErrors, 'public_profile', err?.message || String(err));
+      if (!res.headersSent) {
+        res.status(500).json({
+          ok: false,
+          code: 'INTERNAL_PUBLIC_PROFILE_ERROR',
+          error: 'အများမြင် ပရိုဖိုင် ဖတ်ယူရာတွင် ဆာဗာအမှားဖြစ်ပေါ်နေပါသည်။',
         });
       }
     }

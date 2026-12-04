@@ -611,7 +611,7 @@ export const ITEMS: Record<ItemId, ItemDefinition> = {
     id: 'hunting_spear',
     name: 'မိချောင်းထိုးလှံ (Hunting Spear)',
     category: 'tool',
-    description: 'မိချောင်းနှင့် တောရိုင်းတိရစ္ဆာန်များကို အမဲလိုက်ရန် အထူးပြုလုပ်ထားသော လှံရှည်။ ဆိုင်တွင် 400🪙 ဖြင့် ဝယ်ယူ သို့မဟုတ် လက်မှုခုံတွင် ဖန်တီးနိုင်သည်။',
+    description: 'မိချောင်း (34 DMG · ၃ ချက်) နှင့် တောရိုင်းတိရစ္ဆာန်များကို အမဲလိုက်ရန် အထူးလှံရှည်။ ဆိုင်တွင် 400🪙 ဖြင့် ဝယ်ယူ သို့မဟုတ် လက်မှုခုံ [33,25] တွင် သယံဇာတ ၅၀ ဖြင့် ဖန်တီးနိုင်သည်။',
     icon: '🔱',
     sellPrice: 150,
     buyPrice: 400,
@@ -815,9 +815,9 @@ export const SHOP_CATEGORIES: ShopCategoryDef[] = [
   },
   {
     id: 'tools_equipment',
-    label: 'ကိရိယာနှင့် ပစ္စည်း (Tools)',
-    shortLabel: 'ကိရိယာ',
-    icon: '🎣',
+    label: 'လက်နက်နှင့် ကိရိယာ (Weapons & Tools)',
+    shortLabel: 'လက်နက်/ကိရိယာ',
+    icon: '🔱',
   },
 ];
 

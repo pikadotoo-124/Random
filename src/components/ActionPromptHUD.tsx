@@ -4,7 +4,7 @@
  */
 
 import React, { useEffect, useState } from 'react';
-import { ArrowRight, Axe, Coins, Compass, Fish, Flame, Hammer, MessageCircle, Package, Shirt, Signpost, Sprout, X } from 'lucide-react';
+import { ArrowRight, Axe, Coins, Compass, Droplets, Fish, Flame, Hammer, MessageCircle, Package, Shirt, Signpost, Sparkles, Sprout, X } from 'lucide-react';
 import type { FishingHudState } from '../game/scenes/WorldScene';
 import type { MerchantGuideInfo } from '../game/types';
 import { UI_THEME } from './uiTheme';
@@ -97,6 +97,12 @@ export const ActionPromptHUD: React.FC<ActionPromptHUDProps> = ({
         return <Signpost className="text-amber-300" size={14} />;
       case 'farm_plot':
         return <Sprout className="text-emerald-400" size={14} />;
+      case 'crop_plant':
+        return <Sprout className="text-emerald-400" size={14} />;
+      case 'crop_water':
+        return <Droplets className="text-sky-400" size={14} />;
+      case 'crop_harvest':
+        return <Sparkles className="text-amber-300" size={14} />;
       default:
         return <Axe className="text-yellow-400" size={14} />;
     }
@@ -119,7 +125,7 @@ export const ActionPromptHUD: React.FC<ActionPromptHUDProps> = ({
       {/* 1. One-time gentle onboarding toast at game start */}
       {showOnboarding && !isBuildMode && (
         <div
-          className="fixed top-16 left-1/2 -translate-x-1/2 z-20 pointer-events-auto max-w-sm w-[92%]"
+          className="fixed top-[112px] sm:top-16 left-1/2 -translate-x-1/2 z-20 pointer-events-auto max-w-sm w-[92%]"
           onTouchStart={(e) => e.stopPropagation()}
           onPointerDown={(e) => e.stopPropagation()}
         >
@@ -146,7 +152,7 @@ export const ActionPromptHUD: React.FC<ActionPromptHUDProps> = ({
 
       {/* 1B. Zone Entry Banner Toast when crossing into a new region */}
       {enteredZoneBanner && !isBuildMode && (
-        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-20 pointer-events-none">
+        <div className="fixed top-[112px] sm:top-16 left-1/2 -translate-x-1/2 z-20 pointer-events-none">
           <div
             style={{ borderColor: `${enteredZoneBanner.color}88` }}
             className="rc-toast-enter flex items-center gap-2 bg-[#171410]/92 backdrop-blur-md border rounded-xl px-4 py-1.5 shadow-2xl"
@@ -162,7 +168,7 @@ export const ActionPromptHUD: React.FC<ActionPromptHUDProps> = ({
       {/* 1C. Non-intrusive Interactive Gameplay & Direction Guidance */}
       {merchantGuide?.active && !isBuildMode && (
         <div
-          className={`fixed ${enteredZoneBanner || showOnboarding ? 'top-28' : 'top-16'} left-1/2 -translate-x-1/2 z-20 pointer-events-auto max-w-sm w-[92%]`}
+          className={`fixed ${enteredZoneBanner || showOnboarding ? 'top-[164px] sm:top-28' : 'top-[112px] sm:top-16'} left-1/2 -translate-x-1/2 z-20 pointer-events-auto max-w-sm w-[92%]`}
           onTouchStart={(e) => e.stopPropagation()}
           onPointerDown={(e) => e.stopPropagation()}
         >

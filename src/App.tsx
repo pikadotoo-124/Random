@@ -18,6 +18,7 @@ import { FoodCraftingModal } from './components/FoodCraftingModal';
 import { InventoryModal } from './components/InventoryModal';
 import { LoginScreen } from './components/LoginScreen';
 import { MobileControls } from './components/MobileControls';
+import { PlayerProfileModal, PublicPlayerProfileModal } from './components/PlayerProfileModal';
 import { SettingsModal } from './components/SettingsModal';
 import { ShopModal } from './components/ShopModal';
 import { StorageBoxModal } from './components/StorageBoxModal';
@@ -26,17 +27,21 @@ import { CompassHUD } from './components/CompassHUD';
 import { WorldMapModal } from './components/WorldMapModal';
 import { UI_THEME } from './components/uiTheme';
 import type { BuildMenuCategoryId } from './game/data/BuildingCatalog';
+import { CropSeedItemId, getCropBySeedItemId } from './game/farming/cropCatalog';
 import { AuthProvider, useAuth } from './firebase/AuthContext';
+import { CloudSaveService } from './firebase/cloudSaveService';
 import { auth } from './firebase/config';
 import { GameManager } from './game/GameManager';
 import { ActiveAnnouncement, ChatMessage, ConnectionStatus } from './game/multiplayer/types';
 import type { FishingHudState } from './game/scenes/WorldScene';
+import { RemotePlayer } from './game/systems/NetworkSystem';
 import { SaveSystem } from './game/systems/SaveSystem';
 import { AtmosphereSnapshot, WorldAtmosphereSystem } from './game/systems/WorldAtmosphereSystem';
 import {
   BuildingType,
   ClothingEquipmentSlot,
   EquippedClothingState,
+  FarmCropTilesMap,
   FarmPlotDefinition,
   FarmPlotOwnersMap,
   FarmPlotWaterStateMap,
@@ -44,6 +49,9 @@ import {
   MerchantGuideInfo,
   PlacedBuilding,
   PlayerProfile,
+  PublicPlayerProfile,
+  ShopCategoryId,
+  TitleDefinition,
 } from './game/types';
 
 function detectTouchViewport(): boolean {
@@ -71,6 +79,7 @@ function GamePlay() {
     isVerifiedOwner,
     initialAnnouncement,
     reportServerBan,
+    syncAuthoritativeRename,
     signOutUser,
   } = useAuth();
   const gameManagerRef = useRef<GameManager | null>(null);
@@ -121,8 +130,10 @@ function GamePlay() {
   const [merchantGuide, setMerchantGuide] = useState<MerchantGuideInfo | null>(null);
   const zoneBannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Active Modals
+  // Active Modals & Expandable Main HUD State
+  const [isHudExpanded, setIsHudExpanded] = useState<boolean>(true);
   const [activeModal, setActiveModal] = useState<
+    | 'profile'
     | 'inventory'
     | 'food'
     | 'building'
@@ -136,12 +147,15 @@ function GamePlay() {
     | null
   >(null);
   const [buildMenuCategory, setBuildMenuCategory] = useState<BuildMenuCategoryId>('houses');
+  const [shopInitialCategory, setShopInitialCategory] = useState<ShopCategoryId>('seeds');
 
   const [selectedStorageBuilding, setSelectedStorageBuilding] = useState<PlacedBuilding | null>(null);
   const [selectedManageBuilding, setSelectedManageBuilding] = useState<PlacedBuilding | null>(null);
   const [selectedFarmPlot, setSelectedFarmPlot] = useState<FarmPlotDefinition | null>(null);
   const [farmPlotOwners, setFarmPlotOwners] = useState<FarmPlotOwnersMap>({});
   const [farmPlotWaterState, setFarmPlotWaterState] = useState<FarmPlotWaterStateMap>({});
+  const [farmCropTiles, setFarmCropTiles] = useState<FarmCropTilesMap>({});
+  const [activeSeedItemId, setActiveSeedItemId] = useState<CropSeedItemId | null>(null);
   const [activeBuildingPiece, setActiveBuildingPiece] = useState<BuildingType | null>(null);
   const [placementStatus, setPlacementStatus] = useState<{
     active: boolean;
@@ -175,6 +189,114 @@ function GamePlay() {
   );
   const [dismissedAnnouncementId, setDismissedAnnouncementId] = useState<string | null>(null);
   const [kickedNotice, setKickedNotice] = useState<{ reason: string } | null>(null);
+
+  // Public Profile inspection state (opened when clicking/tapping another player)
+  const [selectedPublicTarget, setSelectedPublicTarget] = useState<{
+    targetId: string;
+    fallbackName: string;
+    fallbackGender: 'male' | 'female';
+    fallbackClothing?: EquippedClothingState;
+    fallbackTitle?: TitleDefinition | null;
+  } | null>(null);
+  const [publicProfileData, setPublicProfileData] = useState<PublicPlayerProfile | null>(null);
+  const [publicProfileLoading, setPublicProfileLoading] = useState<boolean>(false);
+  const [publicProfileError, setPublicProfileError] = useState<string | null>(null);
+  const publicProfileReqSeqRef = useRef<number>(0);
+
+  const closePublicProfile = useCallback(() => {
+    publicProfileReqSeqRef.current += 1;
+    setSelectedPublicTarget(null);
+    setPublicProfileData(null);
+    setPublicProfileError(null);
+    setPublicProfileLoading(false);
+  }, []);
+
+  const loadPublicProfile = useCallback(
+    async (targetId: string) => {
+      const seq = ++publicProfileReqSeqRef.current;
+      setPublicProfileLoading(true);
+      setPublicProfileError(null);
+
+      try {
+        if (user?.uid) {
+          const httpRes = await CloudSaveService.fetchPublicProfile(user.uid, targetId);
+          if (publicProfileReqSeqRef.current !== seq) return;
+          if (httpRes.ok && httpRes.profile) {
+            setPublicProfileData(httpRes.profile);
+            setPublicProfileLoading(false);
+            return;
+          }
+          // Fall back to WS RPC if DO HTTP route is temporarily unavailable
+          if (
+            httpRes.code !== 'PLAYER_NOT_FOUND' &&
+            gameManagerRef.current?.networkSystem.status === 'connected'
+          ) {
+            const wsRes = await gameManagerRef.current.networkSystem.requestPublicProfile(targetId);
+            if (publicProfileReqSeqRef.current !== seq) return;
+            if (wsRes.ok && wsRes.profile) {
+              setPublicProfileData(wsRes.profile);
+              setPublicProfileLoading(false);
+              return;
+            }
+            setPublicProfileError(
+              wsRes.reason || httpRes.reason || 'ပရိုဖိုင် ဖတ်ယူ၍ မရနိုင်သေးပါ။'
+            );
+            setPublicProfileLoading(false);
+            return;
+          }
+          setPublicProfileError(httpRes.reason || 'ပရိုဖိုင် ဖတ်ယူ၍ မရနိုင်သေးပါ။');
+          setPublicProfileLoading(false);
+          return;
+        }
+
+        if (gameManagerRef.current?.networkSystem.status === 'connected') {
+          const wsRes = await gameManagerRef.current.networkSystem.requestPublicProfile(targetId);
+          if (publicProfileReqSeqRef.current !== seq) return;
+          if (wsRes.ok && wsRes.profile) {
+            setPublicProfileData(wsRes.profile);
+          } else {
+            setPublicProfileError(wsRes.reason || 'ပရိုဖိုင် ဖတ်ယူ၍ မရနိုင်သေးပါ။');
+          }
+        } else {
+          setPublicProfileError('အွန်လိုင်းဆာဗာနှင့် ချိတ်ဆက်ထားမှသာ အများမြင် ပရိုဖိုင်ကို စစ်ဆေးနိုင်ပါမည်။');
+        }
+      } catch (err: any) {
+        if (publicProfileReqSeqRef.current !== seq) return;
+        setPublicProfileError(err?.message || 'ပရိုဖိုင် ဖတ်ယူ၍ မရနိုင်သေးပါ။');
+      } finally {
+        if (publicProfileReqSeqRef.current === seq) {
+          setPublicProfileLoading(false);
+        }
+      }
+    },
+    [user?.uid]
+  );
+
+  const openPublicProfileForPeer = useCallback(
+    (peer: RemotePlayer) => {
+      if (!peer || !peer.id) return;
+      if (user?.uid && peer.id === user.uid) {
+        setActiveModal('profile');
+        return;
+      }
+      setSelectedPublicTarget({
+        targetId: peer.id,
+        fallbackName: peer.name,
+        fallbackGender: peer.gender === 'female' ? 'female' : 'male',
+        fallbackClothing: peer.equippedClothing,
+        fallbackTitle: peer.equippedTitle ?? null,
+      });
+      setPublicProfileData(null);
+      setPublicProfileError(null);
+      void loadPublicProfile(peer.id);
+    },
+    [loadPublicProfile, user?.uid]
+  );
+
+  const openPublicProfileRef = useRef(openPublicProfileForPeer);
+  useEffect(() => {
+    openPublicProfileRef.current = openPublicProfileForPeer;
+  }, [openPublicProfileForPeer]);
 
   useEffect(() => {
     let settleTimer: ReturnType<typeof setTimeout> | null = null;
@@ -228,6 +350,9 @@ function GamePlay() {
       });
       setCoins(gm.inventorySystem.coins);
       setInventoryVersion((v) => v + 1);
+    };
+    gm.onPlantingSeedChange = (seedId) => {
+      setActiveSeedItemId(seedId);
     };
     gm.initGame('phaser-canvas-container');
 
@@ -308,6 +433,9 @@ function GamePlay() {
         if (syncState?.farmPlotWaterState) {
           setFarmPlotWaterState({ ...syncState.farmPlotWaterState });
         }
+        if (syncState?.farmCropTiles) {
+          setFarmCropTiles({ ...syncState.farmCropTiles });
+        }
         if (
           syncState?.officialResetEpoch &&
           gameState?.playerWorldChanges?.resetEpoch !== syncState.officialResetEpoch
@@ -334,6 +462,12 @@ function GamePlay() {
         if (evt.payload?.ok) {
           setFarmPlotWaterState({ ...gm.networkSystem.farmPlotWaterState });
         }
+      }),
+      gm.networkSystem.on('farm_crops_sync', () => {
+        setFarmCropTiles({ ...gm.networkSystem.farmCropTiles });
+      }),
+      gm.networkSystem.on('crop_action_result', () => {
+        setFarmCropTiles({ ...gm.networkSystem.farmCropTiles });
       }),
       gm.networkSystem.on('official_reset', (evt) => {
         const epoch = evt.payload?.epoch;
@@ -373,6 +507,30 @@ function GamePlay() {
       }),
       gm.networkSystem.on('banned', (evt) => {
         reportServerBan(evt.payload?.reason, evt.payload?.bannedAt);
+      }),
+      gm.networkSystem.on('player_renamed', (evt) => {
+        const { playerId, playerName, lastNameChangedAt } = evt.payload || {};
+        if (!playerId || typeof playerName !== 'string') return;
+        if (playerId === user.uid) {
+          syncAuthoritativeRename(playerName, lastNameChangedAt);
+          setPlayerProfile((prev) => ({
+            ...prev,
+            name: playerName,
+            ...(lastNameChangedAt !== undefined ? { lastNameChangedAt } : {}),
+          }));
+          gm.playerProfile.name = playerName;
+          if (lastNameChangedAt !== undefined) {
+            gm.playerProfile.lastNameChangedAt = lastNameChangedAt;
+          }
+          gm.worldScene?.refreshLocalPlayerNameplate();
+        } else {
+          setSelectedPublicTarget((prev) =>
+            prev && prev.targetId === playerId ? { ...prev, fallbackName: playerName } : prev
+          );
+          setPublicProfileData((prev) =>
+            prev && prev.targetId === playerId ? { ...prev, displayName: playerName } : prev
+          );
+        }
       }),
     ];
 
@@ -431,6 +589,9 @@ function GamePlay() {
         } else if (modal === 'building') {
           setBuildMenuCategory('houses');
           setActiveModal('building');
+        } else if (modal === 'shop') {
+          setShopInitialCategory('seeds');
+          setActiveModal('shop');
         } else {
           setActiveModal(modal);
         }
@@ -459,6 +620,10 @@ function GamePlay() {
 
       gm.worldScene.onSelectFarmPlot = (plot) => {
         setSelectedFarmPlot(plot);
+      };
+
+      gm.worldScene.onSelectRemotePlayer = (peer) => {
+        openPublicProfileRef.current(peer);
       };
 
       gm.worldScene.onResourceGathered = () => {
@@ -542,14 +707,19 @@ function GamePlay() {
     };
   }, [user?.uid]);
 
-  // Handle Character Name Update from Settings
-  const handleNameUpdated = (newName: string) => {
-    setPlayerProfile((prev) => ({ ...prev, name: newName }));
+  // Handle Authoritative Character Name Update from Profile
+  const handleNameUpdated = (newName: string, lastNameChangedAt?: number | null) => {
+    setPlayerProfile((prev) => ({
+      ...prev,
+      name: newName,
+      ...(lastNameChangedAt !== undefined ? { lastNameChangedAt } : {}),
+    }));
     if (gameManagerRef.current) {
       gameManagerRef.current.playerProfile.name = newName;
-      if (gameManagerRef.current.worldScene?.playerNameText) {
-        gameManagerRef.current.worldScene.playerNameText.setText(newName);
+      if (lastNameChangedAt !== undefined) {
+        gameManagerRef.current.playerProfile.lastNameChangedAt = lastNameChangedAt;
       }
+      gameManagerRef.current.worldScene?.refreshLocalPlayerNameplate();
       gameManagerRef.current.saveCurrentState(true);
     }
   };
@@ -609,6 +779,7 @@ function GamePlay() {
   useEffect(() => {
     const isBlocked = Boolean(
       activeModal ||
+        selectedPublicTarget ||
         isChatOpen ||
         selectedManageBuilding ||
         selectedFarmPlot ||
@@ -616,7 +787,15 @@ function GamePlay() {
         kickedNotice
     );
     gameManagerRef.current?.setUiOverlayOpen(isBlocked);
-  }, [activeModal, isChatOpen, selectedManageBuilding, selectedFarmPlot, roomFullNotice, kickedNotice]);
+  }, [
+    activeModal,
+    selectedPublicTarget,
+    isChatOpen,
+    selectedManageBuilding,
+    selectedFarmPlot,
+    roomFullNotice,
+    kickedNotice,
+  ]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -629,7 +808,13 @@ function GamePlay() {
       }
 
       if (e.key === 't' || e.key === 'T') {
-        if (!activeModal && !selectedManageBuilding && !selectedFarmPlot && !roomFullNotice) {
+        if (
+          !activeModal &&
+          !selectedPublicTarget &&
+          !selectedManageBuilding &&
+          !selectedFarmPlot &&
+          !roomFullNotice
+        ) {
           e.preventDefault();
           handleToggleChat();
         }
@@ -638,6 +823,8 @@ function GamePlay() {
           setSelectedFarmPlot(null);
         } else if (selectedManageBuilding) {
           setSelectedManageBuilding(null);
+        } else if (selectedPublicTarget) {
+          closePublicProfile();
         } else if (isChatOpen) {
           setIsChatOpen(false);
         } else if (activeModal) {
@@ -648,7 +835,15 @@ function GamePlay() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [activeModal, isChatOpen, selectedManageBuilding, selectedFarmPlot, roomFullNotice]);
+  }, [
+    activeModal,
+    selectedPublicTarget,
+    closePublicProfile,
+    isChatOpen,
+    selectedManageBuilding,
+    selectedFarmPlot,
+    roomFullNotice,
+  ]);
 
   // Reset Game
   const handleResetGame = () => {
@@ -661,6 +856,15 @@ function GamePlay() {
   };
 
   const isBuildActive = Boolean(placementStatus?.active || activeBuildingPiece);
+
+  const isAnyOverlayOpen = Boolean(
+    activeModal ||
+      selectedPublicTarget ||
+      selectedManageBuilding ||
+      selectedFarmPlot ||
+      roomFullNotice ||
+      kickedNotice
+  );
 
   return (
     <div className="relative w-screen h-[100dvh] overflow-hidden bg-stone-950 font-sans select-none">
@@ -677,12 +881,10 @@ function GamePlay() {
         </div>
       )}
 
-      {/* 2. Top Navigation & Status Bar */}
+      {/* 2. Top Navigation, Simplified Player Info & Unified Expandable Main HUD */}
       <TopNavHUD
         playerProfile={playerProfile}
         coins={coins}
-        currentZone={currentZone}
-        coords={playerCoords}
         onOpenModal={(modal) => {
           if (modal === 'shop' && !gameManagerRef.current?.worldScene?.isNearShop) {
             gameManagerRef.current?.worldScene?.showMerchantGuide(
@@ -693,6 +895,8 @@ function GamePlay() {
           }
           if (modal === 'building') {
             setBuildMenuCategory('houses');
+          } else if (modal === 'shop') {
+            setShopInitialCategory('seeds');
           }
           setActiveModal(modal);
         }}
@@ -700,22 +904,15 @@ function GamePlay() {
         onZoomOut={handleZoomOut}
         isBuildMode={isBuildActive}
         onCancelBuildMode={handleCancelBuildMode}
-        onlineCount={onlineCount}
-        maxPlayers={10}
         connectionStatus={connectionStatus}
-        cloudSyncStatus={cloudSyncStatus}
-        onRetryCloudSave={() => {
-          if (gameManagerRef.current) {
-            gameManagerRef.current.saveCurrentState(true);
-          } else {
-            retryCloudSave();
-          }
-        }}
         isChatOpen={isChatOpen}
         unreadChatCount={unreadChatCount}
         onToggleChat={handleToggleChat}
         atmosphere={atmosphereState}
         isVerifiedOwner={isVerifiedOwner}
+        isHudExpanded={isHudExpanded}
+        onToggleHudExpanded={() => setIsHudExpanded((prev) => !prev)}
+        isModalOpen={isAnyOverlayOpen}
       />
 
       {/* 2.05 Isometric World Compass HUD */}
@@ -723,7 +920,7 @@ function GamePlay() {
 
       {/* 2A. Live Game Announcement Banner (takes zero space when no announcement is active) */}
       {activeAnnouncement && activeAnnouncement.id !== dismissedAnnouncementId && (
-        <div className="fixed top-[62px] sm:top-[68px] left-1/2 -translate-x-1/2 z-20 max-w-xl w-[94%] pointer-events-auto">
+        <div className="fixed top-[112px] sm:top-[68px] left-1/2 -translate-x-1/2 z-20 max-w-xl w-[94%] pointer-events-auto">
           <div className="flex items-start gap-2.5 px-3.5 py-2.5 rounded-xl bg-[#241c12]/95 border border-amber-500/55 shadow-xl shadow-black/50 backdrop-blur-md">
             <Megaphone size={16} className="text-amber-400 shrink-0 mt-0.5" />
             <div className="min-w-0 flex-1">
@@ -879,22 +1076,53 @@ function GamePlay() {
         onDismissMerchantGuide={() => gameManagerRef.current?.worldScene?.dismissMerchantGuide()}
       />
 
-      {/* 4. Mobile Virtual Joystick & Touch Controls */}
+      {/* 4. Mobile Virtual Joystick & Touch [E] Control */}
       <MobileControls
         onJoystickMove={handleJoystickMove}
         onInteract={handleTriggerAction}
-        onOpenModal={(modal) => {
-          if (modal === 'building') {
-            setBuildMenuCategory('houses');
-          }
-          setActiveModal(modal);
-        }}
         hasNearbyInteraction={Boolean(interactionPrompt || fishingHudState?.active)}
         isBuildMode={isBuildActive}
-        isModalOpen={Boolean(
-          activeModal || selectedManageBuilding || selectedFarmPlot || roomFullNotice || kickedNotice
-        )}
+        isModalOpen={isAnyOverlayOpen}
       />
+
+      {/* 4B. Dedicated Own Player Profile Panel */}
+      {activeModal === 'profile' && gameManagerRef.current && (
+        <PlayerProfileModal
+          playerProfile={playerProfile}
+          userId={user?.uid}
+          coins={coins}
+          connectionStatus={connectionStatus}
+          ownedFarmPlotsCount={
+            Object.values(farmPlotOwners).filter((o) => o.ownerId === user?.uid).length
+          }
+          placedBuildings={gameManagerRef.current.buildingSystem.buildings}
+          lastNameChangedAt={
+            profile?.lastNameChangedAt ??
+            gameState?.player?.lastNameChangedAt ??
+            playerProfile.lastNameChangedAt ??
+            null
+          }
+          onNameUpdated={handleNameUpdated}
+          onClose={() => setActiveModal(null)}
+        />
+      )}
+
+      {/* 4C. Public Remote Player Profile Panel (Opened when clicking/tapping another player) */}
+      {selectedPublicTarget && (
+        <PublicPlayerProfileModal
+          targetName={selectedPublicTarget.fallbackName}
+          targetGender={selectedPublicTarget.fallbackGender}
+          fallbackClothing={selectedPublicTarget.fallbackClothing}
+          fallbackTitle={selectedPublicTarget.fallbackTitle}
+          profile={publicProfileData}
+          isLoading={publicProfileLoading}
+          error={publicProfileError}
+          onRetry={() => {
+            void loadPublicProfile(selectedPublicTarget.targetId);
+          }}
+          onClose={closePublicProfile}
+        />
+      )}
 
       {/* 5. Inventory Modal */}
       {activeModal === 'inventory' && gameManagerRef.current && (
@@ -902,6 +1130,10 @@ function GamePlay() {
           inventory={gameManagerRef.current.inventorySystem}
           onClose={() => setActiveModal(null)}
           onSelectBuilding={handleSelectBuildingPiece}
+          onSelectSeed={(seedItemId) => {
+            setActiveModal(null);
+            gameManagerRef.current?.setPlantingSeed(seedItemId);
+          }}
           isOnlineInventoryAvailable={connectionStatus === 'connected' && economyLedgersVerified}
           onDiscardItem={(itemId, quantity) =>
             gameManagerRef.current!.discardItem(itemId, quantity)
@@ -933,7 +1165,9 @@ function GamePlay() {
       {/* 7. Merchant General Store Modal (Accessible ONLY when near shop NPC/counter) */}
       {activeModal === 'shop' && gameManagerRef.current && gameManagerRef.current.worldScene?.isNearShop && (
         <ShopModal
+          key={`shop-${shopInitialCategory}`}
           inventory={gameManagerRef.current.inventorySystem}
+          initialCategory={shopInitialCategory}
           isOnlineShopAvailable={connectionStatus === 'connected' && economyLedgersVerified}
           onExecuteTrade={(action, itemId, quantity) =>
             gameManagerRef.current!.executeShopItemTrade(action, itemId, quantity)
@@ -1052,7 +1286,6 @@ function GamePlay() {
             return retryCloudSave();
           }}
           onReset={handleResetGame}
-          onNameUpdated={handleNameUpdated}
           weatherEffectsEnabled={weatherEffectsEnabled}
           onToggleWeatherEffects={(enabled) => {
             setWeatherEffectsEnabled(enabled);
@@ -1109,6 +1342,46 @@ function GamePlay() {
         />
       )}
 
+      {/* 12B. Active Seed Planting Mode HUD Banner */}
+      {activeSeedItemId &&
+        !activeModal &&
+        !selectedManageBuilding &&
+        !selectedFarmPlot &&
+        gameManagerRef.current && (() => {
+          const seedSpec = getCropBySeedItemId(activeSeedItemId);
+          const seedQty = gameManagerRef.current!.inventorySystem.getItemCount(activeSeedItemId);
+          return (
+            <div
+              className="fixed top-16 sm:top-20 left-1/2 -translate-x-1/2 z-20 max-w-md w-[92%] pointer-events-auto"
+              onTouchStart={(e) => e.stopPropagation()}
+              onPointerDown={(e) => e.stopPropagation()}
+            >
+              <div className={`${UI_THEME.hudPill} border-emerald-500/55 px-3.5 py-2 flex items-center justify-between gap-2.5`}>
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-8 h-8 rounded-lg bg-emerald-500/20 border border-emerald-400/45 flex items-center justify-center text-lg shrink-0">
+                    {seedSpec?.cropIcon || '🌱'}
+                  </div>
+                  <div className="min-w-0 leading-snug">
+                    <div className="text-xs font-bold text-emerald-200 truncate">
+                      စိုက်ပျိုးနေသည်: {seedSpec?.seedNameMy || activeSeedItemId} (x{seedQty})
+                    </div>
+                    <div className="text-[11px] text-[#c7beae] truncate">
+                      သင့်မြေကွက်ပေါ်နှိပ်၍ စိုက်ပါ သို့မဟုတ် [E] နှိပ်ပါ
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => gameManagerRef.current?.setPlantingSeed(null)}
+                  className="px-3 py-1.5 min-h-[38px] rounded-lg bg-[#27221b] hover:bg-rose-950/60 border border-[#453c30] hover:border-rose-500/45 text-xs font-bold text-stone-100 shrink-0 cursor-pointer"
+                >
+                  ပိတ်မည်
+                </button>
+              </div>
+            </div>
+          );
+        })()}
+
       {/* 13. Building Management Modal (Move / Demolish & Refund / Open Storage) */}
       {selectedManageBuilding && (
         <BuildingManageModal
@@ -1135,25 +1408,40 @@ function GamePlay() {
       )}
 
       {/* 14. Farming Plot Ownership & Gold Purchase Modal */}
-      {selectedFarmPlot && gameManagerRef.current && (
-        <FarmPlotPurchaseModal
-          plot={selectedFarmPlot}
-          owner={farmPlotOwners[selectedFarmPlot.id]}
-          waterState={farmPlotWaterState[selectedFarmPlot.id]}
-          currentRainDayKey={atmosphereState?.rainDayKey}
-          weather={atmosphereState?.weather}
-          currentUserId={user?.uid}
-          playerCoins={coins}
-          connectionStatus={connectionStatus}
-          onPurchase={(plotId) => gameManagerRef.current!.purchaseFarmPlot(plotId)}
-          onWaterPlot={(plotId) => gameManagerRef.current!.waterFarmPlot(plotId)}
-          onBuildFence={() => {
-            setSelectedFarmPlot(null);
-            handleSelectBuildingPiece('fence_wood');
-          }}
-          onClose={() => setSelectedFarmPlot(null)}
-        />
-      )}
+      {selectedFarmPlot && gameManagerRef.current && (() => {
+        const plotCrops = Object.values(farmCropTiles).filter(
+          (c) => c.plotId === selectedFarmPlot.id
+        );
+        const cropSummary = {
+          plantedCount: plotCrops.length,
+          dryCount: plotCrops.filter((c) => c.stage < 4 && !c.wateredToday).length,
+          readyCount: plotCrops.filter((c) => c.stage >= 4).length,
+        };
+        return (
+          <FarmPlotPurchaseModal
+            plot={selectedFarmPlot}
+            owner={farmPlotOwners[selectedFarmPlot.id]}
+            waterState={farmPlotWaterState[selectedFarmPlot.id]}
+            currentRainDayKey={atmosphereState?.rainDayKey}
+            weather={atmosphereState?.weather}
+            currentUserId={user?.uid}
+            playerCoins={coins}
+            connectionStatus={connectionStatus}
+            cropSummary={cropSummary}
+            onPurchase={(plotId) => gameManagerRef.current!.purchaseFarmPlot(plotId)}
+            onWaterPlot={(plotId) => gameManagerRef.current!.waterFarmPlot(plotId)}
+            onBuildFence={() => {
+              setSelectedFarmPlot(null);
+              handleSelectBuildingPiece('fence_wood');
+            }}
+            onOpenBagForSeeds={() => {
+              setSelectedFarmPlot(null);
+              setActiveModal('inventory');
+            }}
+            onClose={() => setSelectedFarmPlot(null)}
+          />
+        );
+      })()}
     </div>
   );
 }

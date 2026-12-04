@@ -14,8 +14,6 @@ import {
   ShieldCheck,
   Gamepad2,
   LogOut,
-  Edit2,
-  Check,
   Cloud,
   CloudRain,
   Sun,
@@ -48,29 +46,23 @@ interface SettingsModalProps {
   onClose: () => void;
   onSave: () => Promise<boolean> | boolean | void;
   onReset: () => void;
-  onNameUpdated: (newName: string) => void;
   weatherEffectsEnabled?: boolean;
   onToggleWeatherEffects?: (enabled: boolean) => void;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
-  playerProfile,
+  playerProfile: _playerProfile,
   onClose,
   onSave,
   onReset,
-  onNameUpdated,
   weatherEffectsEnabled = true,
   onToggleWeatherEffects,
 }) => {
-  const { user, gameState, signOutUser, updateName, cloudSyncStatus, retryCloudSave, isVerifiedOwner } = useAuth();
+  const { user, gameState, signOutUser, cloudSyncStatus, retryCloudSave, isVerifiedOwner } = useAuth();
   const [sound, setSound] = useState(SoundSynth.enabled);
   const [ambientSound, setAmbientSound] = useState(SoundSynth.ambientEnabled);
   const [saveStatus, setSaveStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [isConfirmingReset, setIsConfirmingReset] = useState(false);
-
-  const [isEditingName, setIsEditingName] = useState(false);
-  const [nameInput, setNameInput] = useState(playerProfile.name);
-  const [nameError, setNameError] = useState<string | null>(null);
 
   // Project Owner-only Official Launch Backup & One-Time Reset state
   const isOwner = isVerifiedOwner && isProjectOwnerEmail(user?.email);
@@ -114,25 +106,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         : 'Cloud ချိတ်ဆက်မှု မရသေးသဖြင့် စက်ထဲတွင် ယာယီသိမ်းထားပါသည်။ အင်တာနက်ရလျှင် အလိုအလျောက် Sync လုပ်ပါမည်။',
     });
     setTimeout(() => setSaveStatus(null), 4000);
-  };
-
-  const handleSaveName = async () => {
-    const clean = nameInput.trim();
-    if (clean.length < 3 || clean.length > 16) {
-      setNameError('အမည်သည် စာလုံးရေ ၃ လုံးမှ ၁၆ လုံးအတွင်း ဖြစ်ရပါမည်။');
-      return;
-    }
-    setNameError(null);
-    try {
-      if (updateName) {
-        await updateName(clean);
-      }
-      onNameUpdated(clean);
-      setIsEditingName(false);
-      SoundSynth.playSuccess();
-    } catch (err: any) {
-      setNameError(err?.message || 'အမည်ပြောင်းလဲ၍ မရပါ။');
-    }
   };
 
   const refreshLaunchStatus = async () => {
@@ -270,7 +243,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 ဂိမ်းဆက်တင်များနှင့် လမ်းညွှန်
               </h2>
               <p className="text-xs text-[#b7ad9d] leading-snug truncate">
-                Random City ပရိုဖိုင်နှင့် စနစ်များ
+                အသံ၊ ရာသီဥတု Effect၊ ထိန်းချုပ်မှုနှင့် သိမ်းဆည်းမှုစနစ်များ
               </p>
             </div>
           </div>
@@ -286,108 +259,45 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
         {/* Content */}
         <div className="p-4 sm:p-6 overflow-y-auto space-y-4">
-          {/* User Account & Character Card */}
-          <div className={`p-4 ${UI_THEME.subCard} space-y-3`}>
-            <div className="flex items-center justify-between gap-3 flex-wrap">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-11 h-11 rounded-xl bg-[#262019] border border-[#453c30] flex items-center justify-center text-xl shrink-0">
-                  {playerProfile.gender === 'female' ? '👩‍🌾' : '👨‍🌾'}
-                </div>
-                <div className="min-w-0">
-                  {isEditingName ? (
-                    <div className="flex items-center gap-1.5">
-                      <input
-                        type="text"
-                        value={nameInput}
-                        onChange={(e) => setNameInput(e.target.value)}
-                        minLength={3}
-                        maxLength={16}
-                        aria-label="ကစားသမား အမည်"
-                        className="px-2.5 py-1 text-xs rounded-lg bg-[#1d1914] border border-[#564b3c] focus:border-amber-400 focus:outline-none text-white font-bold"
-                      />
-                      <button
-                        type="button"
-                        onClick={handleSaveName}
-                        className="p-1.5 rounded-lg bg-amber-500 text-stone-950 hover:bg-amber-400 cursor-pointer"
-                        title="သိမ်းဆည်းမည်"
-                        aria-label="သိမ်းဆည်းမည်"
-                      >
-                        <Check size={14} />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIsEditingName(false);
-                          setNameError(null);
-                        }}
-                        className="p-1.5 rounded-lg bg-[#2a241d] text-stone-300 hover:text-white cursor-pointer"
-                        title="ပယ်ဖျက်မည်"
-                        aria-label="ပယ်ဖျက်မည်"
-                      >
-                        <X size={14} />
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="flex items-center gap-2">
-                      <span className="font-bold text-white text-sm leading-snug">
-                        {playerProfile.name}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setNameInput(playerProfile.name);
-                          setIsEditingName(true);
-                        }}
-                        className="text-[#a99f8e] hover:text-amber-300 p-1 rounded-md hover:bg-[#27221b] transition cursor-pointer"
-                        title="အမည်ပြောင်းမည်"
-                        aria-label="အမည်ပြောင်းမည်"
-                      >
-                        <Edit2 size={13} />
-                      </button>
-                    </div>
-                  )}
-                  {nameError && <div className="text-[11px] text-rose-400 mt-0.5">{nameError}</div>}
-                  <div className="text-[11px] text-[#b7ad9d] flex items-center gap-2 mt-0.5 flex-wrap leading-snug">
-                    <span>
-                      {playerProfile.gender === 'female' ? 'အမျိုးသမီး ကစားသမား' : 'အမျိုးသား ကစားသမား'}
-                    </span>
-                    <span>•</span>
-                    <span
-                      className={`flex items-center gap-1 ${
-                        cloudSyncStatus.status === 'error'
-                          ? 'text-rose-400'
-                          : cloudSyncStatus.status === 'pending_offline'
-                          ? 'text-orange-400'
-                          : 'text-emerald-400'
-                      }`}
-                    >
-                      <Cloud size={12} />
-                      <span>
-                        {cloudSyncStatus.status === 'saving'
-                          ? 'Cloud သိမ်းနေသည်...'
-                          : cloudSyncStatus.status === 'error'
-                          ? 'Cloud Sync ချို့ယွင်းချက်ရှိသည်'
-                          : cloudSyncStatus.status === 'pending_offline'
-                          ? 'အော့ဖ်လိုင်းဖြစ်နေ၍ စက်ထဲသိမ်းထားသည်'
-                          : 'Firebase Cloud သိမ်းဆည်းမှု စနစ်အလုပ်လုပ်နေသည်'}
-                      </span>
-                    </span>
-                  </div>
-                </div>
+          {/* Compact Account & Cloud Sync Strip (Profile details live in PlayerProfileModal) */}
+          <div className={`p-3.5 ${UI_THEME.subCard} flex items-center justify-between gap-3 flex-wrap`}>
+            <div className="min-w-0 space-y-0.5">
+              <div className="text-xs font-bold text-stone-200">
+                အကောင့်နှင့် Cloud Sync အခြေအနေ
               </div>
-
-              {user && (
-                <button
-                  type="button"
-                  onClick={() => signOutUser()}
-                  className="px-3 py-1.5 rounded-xl border border-[#453c30] bg-[#1d1914] hover:border-rose-500/50 hover:bg-rose-500/10 text-stone-200 hover:text-rose-300 text-xs font-medium transition flex items-center gap-1.5 cursor-pointer"
-                  title="Google အကောင့်မှ ထွက်မည်"
-                >
-                  <LogOut size={13} />
-                  <span>အကောင့်ထွက်မည်</span>
-                </button>
-              )}
+              <div
+                className={`text-[11px] flex items-center gap-1.5 ${
+                  cloudSyncStatus.status === 'error'
+                    ? 'text-rose-400'
+                    : cloudSyncStatus.status === 'pending_offline'
+                    ? 'text-orange-400'
+                    : 'text-emerald-400'
+                }`}
+              >
+                <Cloud size={12} />
+                <span>
+                  {cloudSyncStatus.status === 'saving'
+                    ? 'Cloud သိမ်းနေသည်...'
+                    : cloudSyncStatus.status === 'error'
+                    ? 'Cloud Sync ချို့ယွင်းချက်ရှိသည်'
+                    : cloudSyncStatus.status === 'pending_offline'
+                    ? 'အော့ဖ်လိုင်းဖြစ်နေ၍ စက်ထဲသိမ်းထားသည်'
+                    : 'Firebase Cloud သိမ်းဆည်းမှု စနစ်အလုပ်လုပ်နေသည်'}
+                </span>
+              </div>
             </div>
+
+            {user && (
+              <button
+                type="button"
+                onClick={() => signOutUser()}
+                className="px-3 py-1.5 rounded-xl border border-[#453c30] bg-[#1d1914] hover:border-rose-500/50 hover:bg-rose-500/10 text-stone-200 hover:text-rose-300 text-xs font-medium transition flex items-center gap-1.5 cursor-pointer"
+                title="Google အကောင့်မှ ထွက်မည်"
+              >
+                <LogOut size={13} />
+                <span>အကောင့်ထွက်မည်</span>
+              </button>
+            )}
           </div>
 
           {/* Audio Setting */}

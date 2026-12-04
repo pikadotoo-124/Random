@@ -12,7 +12,7 @@ import {
 } from '../../src/game/constants';
 import { CraftingRecipe, InventorySlot, ItemId } from '../../src/game/types';
 
-export const MAX_INVENTORY_SLOTS = 24;
+export const MAX_INVENTORY_SLOTS = 48;
 export const MAX_STORAGE_BOX_SLOTS = 40;
 
 export const CRAFTING_RECIPE_MAP = new Map<string, CraftingRecipe>(

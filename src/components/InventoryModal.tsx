@@ -21,6 +21,11 @@ import {
   getClothingItemById,
   isStarterTool,
 } from '../game/constants';
+import {
+  CropSeedItemId,
+  getCropByHarvestItemId,
+  getCropBySeedItemId,
+} from '../game/farming/cropCatalog';
 import { ClothingEquipResult, ClothingSystem } from '../game/systems/ClothingSystem';
 import { InventorySystem } from '../game/systems/InventorySystem';
 import {
@@ -40,6 +45,7 @@ interface InventoryModalProps {
   inventory: InventorySystem;
   onClose: () => void;
   onSelectBuilding?: (type: any) => void;
+  onSelectSeed?: (seedItemId: CropSeedItemId) => void;
   isOnlineInventoryAvailable?: boolean;
   onDiscardItem?: (
     itemId: ItemId,
@@ -73,6 +79,7 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
   inventory,
   onClose,
   onSelectBuilding,
+  onSelectSeed,
   isOnlineInventoryAvailable = true,
   onDiscardItem,
   playerGender = 'male',
@@ -83,6 +90,7 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
   onUnequipAllClothing,
 }) => {
   const [activeTab, setActiveTab] = useState<'backpack' | 'wardrobe'>('backpack');
+  const [backpackFilter, setBackpackFilter] = useState<'all' | 'seeds' | 'crops' | 'other'>('all');
   const [selectedSlotIndex, setSelectedSlotIndex] = useState<number | null>(
     inventory.slots.length > 0 ? 0 : null
   );
@@ -107,6 +115,29 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
   const slots = inventory.slots;
   const totalSlots = inventory.maxSlots;
 
+  const seedCount = useMemo(
+    () => slots.filter((s) => ITEMS[s.item]?.category === 'seed').length,
+    [slots]
+  );
+  const cropCount = useMemo(
+    () => slots.filter((s) => ITEMS[s.item]?.category === 'crop').length,
+    [slots]
+  );
+
+  const filteredIndexedSlots = useMemo(
+    () =>
+      slots
+        .map((slot, index) => ({ slot, index }))
+        .filter(({ slot }) => {
+          const cat = ITEMS[slot.item]?.category;
+          if (backpackFilter === 'seeds') return cat === 'seed';
+          if (backpackFilter === 'crops') return cat === 'crop';
+          if (backpackFilter === 'other') return cat !== 'seed' && cat !== 'crop';
+          return true;
+        }),
+    [slots, backpackFilter]
+  );
+
   useEffect(() => {
     if (slots.length === 0) {
       if (selectedSlotIndex !== null) setSelectedSlotIndex(null);
@@ -118,6 +149,8 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
   const selectedSlot = selectedSlotIndex !== null ? slots[selectedSlotIndex] : null;
   const selectedDef = selectedSlot ? ITEMS[selectedSlot.item] : null;
   const isSelectedStarter = selectedDef ? isStarterTool(selectedDef.id) : false;
+  const selectedSeedCrop = selectedDef ? getCropBySeedItemId(selectedDef.id) : undefined;
+  const selectedHarvestCrop = selectedDef ? getCropByHarvestItemId(selectedDef.id) : undefined;
 
   const ownedItems = useMemo(
     () =>
@@ -196,7 +229,7 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
     <div className={UI_THEME.backdrop} onClick={onClose}>
       <div
         onClick={(e) => e.stopPropagation()}
-        className={`${UI_THEME.panel} max-w-2xl`}
+        className={`${UI_THEME.panel} max-w-2xl sm:max-w-3xl`}
       >
         {/* Header */}
         <div className={UI_THEME.header}>
@@ -264,46 +297,114 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
         {activeTab === 'backpack' ? (
           <div className="grid grid-cols-1 md:grid-cols-3 p-4 sm:p-6 gap-4 sm:gap-5 overflow-y-auto">
             {/* Inventory Grid */}
-            <div className="md:col-span-2">
-              <div className="grid grid-cols-4 sm:grid-cols-6 gap-2 sm:gap-2.5">
-                {Array.from({ length: totalSlots }).map((_, index) => {
-                  const slot = slots[index];
-                  const def = slot ? ITEMS[slot.item] : null;
-                  const isSelected = selectedSlotIndex === index;
-
-                  return (
-                    <button
-                      key={index}
-                      type="button"
-                      onClick={() => {
-                        setSelectedSlotIndex(slot ? index : null);
-                        setBackpackFeedback(null);
-                      }}
-                      aria-label={def ? `${def.name} (${slot.quantity})` : `အကွက် ${index + 1}`}
-                      className={`relative aspect-square min-h-[48px] rounded-xl border flex flex-col items-center justify-center p-1.5 transition cursor-pointer select-none ${
-                        isSelected
-                          ? 'border-amber-400 bg-amber-500/15 ring-2 ring-amber-400/30 shadow-inner'
-                          : slot
-                          ? 'border-[#453c30] bg-[#241f19] hover:border-[#6c5e4b] hover:bg-[#2c261f]'
-                          : 'border-[#2f2921] bg-[#13100d]/70 hover:border-[#3e362b]'
-                      }`}
-                    >
-                      {slot && def ? (
-                        <>
-                          <span className="text-2xl mb-0.5 drop-shadow-sm">{def.icon}</span>
-                          <span className="absolute bottom-1 right-1.5 font-mono text-[11px] font-bold text-stone-100 bg-[#14110e]/90 border border-[#3d352a] px-1 rounded leading-tight">
-                            {slot.quantity}
-                          </span>
-                        </>
-                      ) : (
-                        <span className="text-[10px] text-[#564c3f] font-mono">
-                          {index + 1}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
+            <div className="md:col-span-2 space-y-3">
+              {/* Backpack Category Separation Filter */}
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                {[
+                  { id: 'all' as const, label: `အားလုံး (${slots.length})` },
+                  { id: 'seeds' as const, label: `🌱 မျိုးစေ့ (${seedCount})` },
+                  { id: 'crops' as const, label: `🌾 သီးနှံ (${cropCount})` },
+                  { id: 'other' as const, label: '🛠️ ကိရိယာ/အခြား' },
+                ].map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => {
+                      setBackpackFilter(tab.id);
+                      if (tab.id !== 'all') {
+                        const first = slots.findIndex((s) => {
+                          const cat = ITEMS[s.item]?.category;
+                          if (tab.id === 'seeds') return cat === 'seed';
+                          if (tab.id === 'crops') return cat === 'crop';
+                          return cat !== 'seed' && cat !== 'crop';
+                        });
+                        setSelectedSlotIndex(first >= 0 ? first : null);
+                      }
+                    }}
+                    className={`px-2.5 py-1.5 min-h-[36px] rounded-lg text-[11px] font-bold whitespace-nowrap border transition cursor-pointer shrink-0 ${
+                      backpackFilter === tab.id
+                        ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
+                        : 'bg-[#171410] border-[#332c23] text-[#b7ad9d] hover:text-white'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
               </div>
+
+              {backpackFilter === 'all' ? (
+                <div className="grid grid-cols-4 sm:grid-cols-6 gap-1.5 sm:gap-2 max-h-[42vh] sm:max-h-[46vh] overflow-y-auto pr-1">
+                  {Array.from({ length: totalSlots }).map((_, index) => {
+                    const slot = slots[index];
+                    const def = slot ? ITEMS[slot.item] : null;
+                    const isSelected = selectedSlotIndex === index;
+
+                    return (
+                      <button
+                        key={index}
+                        type="button"
+                        onClick={() => {
+                          setSelectedSlotIndex(slot ? index : null);
+                          setBackpackFeedback(null);
+                        }}
+                        aria-label={def ? `${def.name} (${slot.quantity})` : `အကွက် ${index + 1}`}
+                        className={`relative aspect-square min-h-[44px] rounded-xl border flex flex-col items-center justify-center p-1 transition cursor-pointer select-none ${
+                          isSelected
+                            ? 'border-amber-400 bg-amber-500/15 ring-2 ring-amber-400/30 shadow-inner'
+                            : slot
+                            ? 'border-[#453c30] bg-[#241f19] hover:border-[#6c5e4b] hover:bg-[#2c261f]'
+                            : 'border-[#2f2921] bg-[#13100d]/70 hover:border-[#3e362b]'
+                        }`}
+                      >
+                        {slot && def ? (
+                          <>
+                            <span className="text-xl mb-0.5 drop-shadow-sm">{def.icon}</span>
+                            <span className="absolute bottom-1 right-1 font-mono text-[10px] font-bold tabular-nums text-stone-100 bg-[#14110e]/90 border border-[#3d352a] px-1 rounded leading-tight">
+                              {slot.quantity}
+                            </span>
+                          </>
+                        ) : (
+                          <span className="text-[10px] text-[#564c3f] font-mono tabular-nums">
+                            {index + 1}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : filteredIndexedSlots.length === 0 ? (
+                <div className={`${UI_THEME.subCard} p-6 text-center text-xs text-[#9e9484]`}>
+                  ဤအမျိုးအစားထဲတွင် ပစ္စည်းမရှိသေးပါ။
+                </div>
+              ) : (
+                <div className="grid grid-cols-4 sm:grid-cols-6 gap-1.5 sm:gap-2 max-h-[42vh] sm:max-h-[46vh] overflow-y-auto pr-1">
+                  {filteredIndexedSlots.map(({ slot, index }) => {
+                    const def = ITEMS[slot.item];
+                    const isSelected = selectedSlotIndex === index;
+                    return (
+                      <button
+                        key={index}
+                        type="button"
+                        onClick={() => {
+                          setSelectedSlotIndex(index);
+                          setBackpackFeedback(null);
+                        }}
+                        aria-label={`${def.name} (${slot.quantity})`}
+                        className={`relative aspect-square min-h-[44px] rounded-xl border flex flex-col items-center justify-center p-1 transition cursor-pointer select-none ${
+                          isSelected
+                            ? 'border-amber-400 bg-amber-500/15 ring-2 ring-amber-400/30 shadow-inner'
+                            : 'border-[#453c30] bg-[#241f19] hover:border-[#6c5e4b] hover:bg-[#2c261f]'
+                        }`}
+                      >
+                        <span className="text-xl mb-0.5 drop-shadow-sm">{def.icon}</span>
+                        <span className="absolute bottom-1 right-1 font-mono text-[10px] font-bold tabular-nums text-stone-100 bg-[#14110e]/90 border border-[#3d352a] px-1 rounded leading-tight">
+                          {slot.quantity}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             {/* Item Details Panel */}
@@ -348,6 +449,26 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                       <span>အများဆုံးထည့်နိုင်မှု:</span>
                       <span className="font-mono text-stone-200">{selectedDef.maxStack}</span>
                     </div>
+                    {selectedSeedCrop && (
+                      <>
+                        <div className="flex justify-between gap-2">
+                          <span>ကြီးထွားချိန်:</span>
+                          <span className="font-mono text-emerald-300">{selectedSeedCrop.growthDays} ရက်</span>
+                        </div>
+                        <div className="flex justify-between gap-2">
+                          <span>ရိတ်သိမ်းထွက်နှုန်း:</span>
+                          <span className="font-mono text-amber-300">
+                            x{selectedSeedCrop.harvestYield} ({selectedSeedCrop.sellPrice}🪙/ခု)
+                          </span>
+                        </div>
+                      </>
+                    )}
+                    {selectedHarvestCrop && (
+                      <div className="flex justify-between gap-2">
+                        <span>သီးနှံအမျိုးအစား:</span>
+                        <span className="font-semibold text-emerald-300">{selectedHarvestCrop.nameEn}</span>
+                      </div>
+                    )}
                     {!isSelectedStarter && (
                       <div className="flex justify-between gap-2">
                         <span>စုစုပေါင်းတန်ဖိုး:</span>
@@ -359,6 +480,19 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                   </div>
 
                   <div className="space-y-2">
+                    {selectedSeedCrop && onSelectSeed && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSelectSeed(selectedSeedCrop.seedItemId);
+                          onClose();
+                        }}
+                        className={`w-full py-2.5 min-h-[44px] px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 ${UI_THEME.primaryGreenBtn}`}
+                      >
+                        <span>🌱 မြေကွက်တွင် စိုက်ပျိုးမည်</span>
+                        <ArrowRight size={14} />
+                      </button>
+                    )}
                     {selectedDef.category === 'building' && onSelectBuilding && (
                       <button
                         type="button"

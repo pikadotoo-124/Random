@@ -58,6 +58,11 @@ export const BuildMenuModal: React.FC<BuildMenuModalProps> = ({
     [activeCategory]
   );
 
+  const spearRecipe = useMemo(
+    () => craftingSystem.recipes.find((r) => r.id === 'craft_hunting_spear'),
+    [craftingSystem.recipes]
+  );
+
   const rodRecipe = useMemo(
     () => craftingSystem.recipes.find((r) => r.id === 'craft_rod'),
     [craftingSystem.recipes]
@@ -241,9 +246,126 @@ export const BuildMenuModal: React.FC<BuildMenuModalProps> = ({
             </div>
           )}
 
-          {/* Tools & Gear Tab */}
+          {/* Tools & Weapons Tab */}
           {activeCategory === 'tools_weapons' ? (
             <div className="space-y-3.5">
+              {spearRecipe && (
+                <div className={`${UI_THEME.subCard} p-4 space-y-3 border-amber-500/35`}>
+                  {(() => {
+                    const spearDef = ITEMS.hunting_spear;
+                    const hasSpear = inventory.hasItem('hunting_spear', 1);
+                    const craftCheck = craftingSystem.canCraft(
+                      spearRecipe,
+                      inventory,
+                      isNearWorkbench,
+                      false
+                    );
+                    const canFit = inventory.canFitItem('hunting_spear', 1);
+                    const canCraftSpear = !hasSpear && craftCheck.can && canFit && !busyRecipeId;
+                    const totalNeeded = spearRecipe.ingredients.reduce(
+                      (sum, ing) => sum + ing.quantity,
+                      0
+                    );
+
+                    return (
+                      <>
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                          <div className="flex items-start gap-3 min-w-0">
+                            <div className="w-13 h-13 rounded-xl bg-amber-950/45 border border-amber-500/40 flex items-center justify-center text-3xl shrink-0">
+                              {spearDef.icon}
+                            </div>
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <h3 className="text-sm font-bold text-white leading-snug">
+                                  {spearDef.name}
+                                </h3>
+                                {hasSpear ? (
+                                  <span className="text-[11px] px-2 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 font-bold">
+                                    အိတ်ထဲတွင် ရှိပြီး
+                                  </span>
+                                ) : (
+                                  <span className="text-[11px] px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/30 text-amber-300 font-mono">
+                                    ဆိုင်ဈေး: 400 🪙
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-xs text-[#b7ad9d] mt-1 leading-relaxed">
+                                🐊 မိချောင်း အထူးလက်နက် (34 DMG · ၃ ချက်) — စုစုပေါင်း သယံဇာတ {totalNeeded} ခုဖြင့် လက်မှုခုံ [33,25] တွင် ဖန်တီးနိုင်သည်
+                              </p>
+                              {!hasSpear && !craftCheck.can && craftCheck.reason && (
+                                <div className="text-[11px] text-amber-300 mt-1">
+                                  ⚠️ {craftCheck.reason}
+                                </div>
+                              )}
+                              {!hasSpear && craftCheck.can && !canFit && (
+                                <div className="text-[11px] text-rose-300 mt-1">
+                                  ⚠️ အိတ်ထဲတွင် နေရာလွတ်မရှိပါ
+                                </div>
+                              )}
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            disabled={!canCraftSpear}
+                            onClick={() => void handleCraftIntoBag(spearRecipe.id, spearDef.name)}
+                            className={`py-2.5 px-4 min-h-[42px] rounded-xl text-xs font-bold flex items-center justify-center gap-2 shrink-0 whitespace-nowrap ${
+                              canCraftSpear
+                                ? UI_THEME.primaryAmberBtn
+                                : UI_THEME.disabledBtn
+                            }`}
+                          >
+                            <Hammer size={14} />
+                            <span>
+                              {hasSpear
+                                ? 'ပိုင်ဆိုင်ပြီး'
+                                : busyRecipeId === spearRecipe.id
+                                ? 'ဖန်တီးနေသည်...'
+                                : !isNearWorkbench
+                                ? 'လက်မှုခုံ [33,25] လိုအပ်'
+                                : 'လှံ ဖန်တီးမည်'}
+                            </span>
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                          {spearRecipe.ingredients.map((ing) => {
+                            const ingDef = ITEMS[ing.item];
+                            const have = inventory.getItemCount(ing.item);
+                            const ok = have >= ing.quantity;
+                            return (
+                              <div
+                                key={ing.item}
+                                className="p-2.5 rounded-lg bg-[#1a1612] border border-[#322b22] text-xs space-y-0.5"
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="flex items-center gap-1.5 text-stone-100 font-semibold min-w-0 truncate">
+                                    <span>{ingDef.icon}</span>
+                                    <span className="truncate">{ingDef.name}</span>
+                                  </span>
+                                  <span
+                                    className={`font-mono font-bold tabular-nums shrink-0 ${
+                                      ok ? 'text-emerald-400' : 'text-rose-400'
+                                    }`}
+                                  >
+                                    {have}/{ing.quantity}
+                                  </span>
+                                </div>
+                                {!ok && (
+                                  <div className="text-[11px] text-amber-300/90 pl-5">
+                                    {getResourceSourceHintMy(ing.item)}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </>
+                    );
+                  })()}
+                </div>
+              )}
+
               {rodRecipe && (
                 <div className={`${UI_THEME.subCard} p-4 space-y-3`}>
                   {(() => {
@@ -290,7 +412,7 @@ export const BuildMenuModal: React.FC<BuildMenuModalProps> = ({
                             type="button"
                             disabled={!canCraftRod}
                             onClick={() => void handleCraftIntoBag(rodRecipe.id, rodDef.name)}
-                            className={`py-2.5 px-4 rounded-xl text-xs font-bold flex items-center justify-center gap-2 shrink-0 ${
+                            className={`py-2.5 px-4 rounded-xl text-xs font-bold flex items-center justify-center gap-2 shrink-0 whitespace-nowrap ${
                               canCraftRod
                                 ? 'bg-gradient-to-r from-sky-600 to-sky-500 hover:from-sky-500 hover:to-sky-400 text-white border border-sky-400/35 cursor-pointer'
                                 : UI_THEME.disabledBtn
@@ -323,7 +445,7 @@ export const BuildMenuModal: React.FC<BuildMenuModalProps> = ({
                                     <span>{ingDef.name}</span>
                                   </span>
                                   <span
-                                    className={`font-mono font-bold ${
+                                    className={`font-mono font-bold tabular-nums ${
                                       ok ? 'text-emerald-400' : 'text-rose-400'
                                     }`}
                                   >

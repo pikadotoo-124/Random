@@ -4,6 +4,7 @@
  */
 
 import { AUNTY_GYI_CATALOG, ITEMS, MERCHANT_CATALOG } from '../constants';
+import { CROP_CATALOG_LIST } from '../farming/cropCatalog';
 import { BuildingType, ItemId } from '../types';
 
 export type BuildMenuCategoryId =
@@ -458,6 +459,19 @@ export function buildShopDirectoryEntries(): ShopDirectoryEntry[] {
           : id === 'night_mushroom'
           ? 'ညအချိန် တောအုပ်သစ်ပင်အောက်တွင်သာ ခူးဆွတ်နိုင်သော ရှားပါးမှို (ဖန်တီး၍မရပါ)'
           : 'တောအုပ်နှင့် ကျောက်ဆောင်များမှ စုဆောင်းနိုင်သည်',
+    });
+  }
+
+  // 2B. Farming Crops (20 Species) -> Food (grains, vegetables, fruits) & Raw Materials (decorative flowers)
+  for (const crop of CROP_CATALOG_LIST) {
+    entries.push({
+      id: crop.cropItemId,
+      name: `${crop.nameMy} (${crop.nameEn})`,
+      icon: crop.cropIcon,
+      group: crop.category === 'flowers' ? 'raw_materials' : 'food',
+      sellPrice: crop.sellPrice,
+      shopLabel: tradeableMarketPlace,
+      note: `🌱 မျိုးစေ့ဝယ်ဈေး: 🪙 ${crop.seedPrice} • ကြီးထွားချိန် ${crop.growthDays} ရက် • ထွက်နှုန်း x${crop.harvestYield}`,
     });
   }
 

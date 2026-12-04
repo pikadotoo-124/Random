@@ -1,0 +1,131 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { PlayerPresenceState } from '../../src/game/multiplayer/types';
+import { ClothingSystem } from '../../src/game/systems/ClothingSystem';
+import {
+  buildVerifiedCollections,
+  EMPTY_PROFILE_POST_SECTION_STATE,
+} from '../../src/game/systems/CollectionSystem';
+import { resolveVerifiedTitleState } from '../../src/game/systems/TitleSystem';
+import { PlacedBuilding, PublicPlayerProfile } from '../../src/game/types';
+import { KnownPlayerRecord } from '../admin/adminService';
+import {
+  DOPlayerSaveRecord,
+  DOStorageAdapter,
+  getPlayerSaveStorageKey,
+} from '../save/playerSaveFoundation';
+
+const VALID_TARGET_UID_REGEX = /^[a-zA-Z0-9_\-:.]{1,128}$/;
+
+export interface PublicProfileLookupResult {
+  ok: boolean;
+  statusCode: number;
+  code?: string;
+  reason?: string;
+  profile?: PublicPlayerProfile;
+}
+
+/**
+ * Resolves a strictly stripped, server-verified Public Player Profile DTO.
+ * Never returns coins/gold, inventory, email, raw login credentials, stats, cooldown timestamps, or coordinates.
+ */
+export async function buildServerVerifiedPublicProfile(params: {
+  targetUid: unknown;
+  onlinePlayers: ReadonlyMap<string, PlayerPresenceState>;
+  placedBuildings: readonly PlacedBuilding[];
+  knownPlayers?: ReadonlyMap<string, KnownPlayerRecord>;
+  storage?: DOStorageAdapter;
+}): Promise<PublicProfileLookupResult> {
+  const targetUid = typeof params.targetUid === 'string' ? params.targetUid.trim() : '';
+  if (!targetUid || !VALID_TARGET_UID_REGEX.test(targetUid)) {
+    return {
+      ok: false,
+      statusCode: 400,
+      code: 'INVALID_TARGET_UID',
+      reason: 'ကစားသမား ID မှားယွင်းနေပါသည်။',
+    };
+  }
+
+  const onlinePlayer = params.onlinePlayers.get(targetUid);
+  const knownPlayer = params.knownPlayers?.get(targetUid);
+
+  let doRecord: DOPlayerSaveRecord | undefined;
+  if (params.storage) {
+    try {
+      doRecord = await params.storage.get<DOPlayerSaveRecord | undefined>(
+        getPlayerSaveStorageKey(targetUid)
+      );
+      if (doRecord && doRecord.uid !== targetUid) {
+        doRecord = undefined;
+      }
+    } catch {
+      doRecord = undefined;
+    }
+  }
+
+  if (!onlinePlayer && !doRecord && !knownPlayer) {
+    return {
+      ok: false,
+      statusCode: 404,
+      code: 'PLAYER_NOT_FOUND',
+      reason: 'ကစားသမား၏ အများမြင် ပရိုဖိုင်ကို ရှာမတွေ့ပါ။',
+    };
+  }
+
+  const gender: 'male' | 'female' =
+    onlinePlayer?.gender === 'female' ||
+    (!onlinePlayer &&
+      (doRecord?.player?.gender === 'female' || knownPlayer?.gender === 'female'))
+      ? 'female'
+      : 'male';
+
+  const displayName =
+    doRecord?.player?.name ||
+    onlinePlayer?.playerName ||
+    knownPlayer?.playerName ||
+    'ကစားသမား';
+
+  const equippedClothing = ClothingSystem.normalizeEquippedClothing(
+    onlinePlayer?.equippedClothing ?? doRecord?.player?.equippedClothing,
+    undefined,
+    gender
+  );
+
+  const titleState = resolveVerifiedTitleState({
+    ownedTitleIds: doRecord?.player?.ownedTitleIds,
+    equippedTitleId: doRecord?.player?.equippedTitleId,
+  });
+
+  const collections = buildVerifiedCollections({
+    targetUid,
+    placedBuildings: params.placedBuildings,
+    ownedVehicleIds: doRecord?.player?.ownedVehicleIds,
+    ownedOtherAssetIds: doRecord?.player?.ownedOtherAssetIds,
+  });
+
+  // Construct strictly stripped public DTO (whitelist only)
+  const profile: PublicPlayerProfile = {
+    targetId: targetUid,
+    displayName,
+    gender,
+    isOnline: Boolean(onlinePlayer),
+    equippedClothing,
+    equippedTitle: titleState.equippedTitle,
+    collections,
+    postsState: {
+      posts: [],
+      canPost: false,
+      placeholderTitle: EMPTY_PROFILE_POST_SECTION_STATE.placeholderTitle,
+      placeholderSubtitle: EMPTY_PROFILE_POST_SECTION_STATE.placeholderSubtitle,
+    },
+  };
+
+  return {
+    ok: true,
+    statusCode: 200,
+    profile,
+  };
+}

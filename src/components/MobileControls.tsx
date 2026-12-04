@@ -4,12 +4,10 @@
  */
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Backpack, Hammer, Map as MapIcon, UtensilsCrossed } from 'lucide-react';
 
 interface MobileControlsProps {
   onJoystickMove: (x: number, y: number) => void;
   onInteract: () => void;
-  onOpenModal: (modal: 'inventory' | 'food' | 'building' | 'map') => void;
   hasNearbyInteraction?: boolean;
   isBuildMode?: boolean;
   isModalOpen?: boolean;
@@ -29,7 +27,6 @@ function detectTouchOrMobileViewport(): boolean {
 export const MobileControls: React.FC<MobileControlsProps> = ({
   onJoystickMove,
   onInteract,
-  onOpenModal,
   hasNearbyInteraction = false,
   isBuildMode = false,
   isModalOpen = false,
@@ -260,66 +257,13 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
         />
       </div>
 
-      {/* Bottom-Right: Quick Touch Action Buttons */}
+      {/* Bottom-Right: Dedicated [E] Action Button (clear of screen edge & joystick) */}
       {!isBuildMode && (
         <div
           onTouchStart={stopCanvasLeak}
           onPointerDown={stopCanvasLeak}
-          className={`pointer-events-auto flex items-end touch-none ${
-            isCompactLandscape ? 'gap-2.5' : 'flex-col gap-2.5'
-          }`}
+          className="pointer-events-auto flex items-end touch-none"
         >
-          <div className={`flex items-center ${isCompactLandscape ? 'gap-2 pb-1' : 'gap-2'}`}>
-            <button
-              type="button"
-              aria-label="ကမ္ဘာ့မြေပုံ"
-              title="ကမ္ဘာ့မြေပုံ"
-              onClick={(e) => {
-                e.stopPropagation();
-                onOpenModal('map');
-              }}
-              className="w-11 h-11 rounded-full bg-[#1a1713]/92 border border-[#4a4134] hover:border-[#6a5c4a] flex items-center justify-center text-indigo-400 active:scale-90 transition shadow-lg cursor-pointer"
-            >
-              <MapIcon size={18} />
-            </button>
-            <button
-              type="button"
-              aria-label="အစားအသောက်နှင့် ချက်ပြုတ်ခြင်း"
-              title="အစားအသောက်"
-              onClick={(e) => {
-                e.stopPropagation();
-                onOpenModal('food');
-              }}
-              className="w-11 h-11 rounded-full bg-[#1a1713]/92 border border-[#4a4134] hover:border-[#6a5c4a] flex items-center justify-center text-orange-400 active:scale-90 transition shadow-lg cursor-pointer"
-            >
-              <UtensilsCrossed size={18} />
-            </button>
-            <button
-              type="button"
-              aria-label="ဆောက်လုပ် & ဖန်တီးခြင်း"
-              title="ဆောက်လုပ် & ဖန်တီး"
-              onClick={(e) => {
-                e.stopPropagation();
-                onOpenModal('building');
-              }}
-              className="w-11 h-11 rounded-full bg-[#1a1713]/92 border border-[#4a4134] hover:border-[#6a5c4a] flex items-center justify-center text-emerald-400 active:scale-90 transition shadow-lg cursor-pointer"
-            >
-              <Hammer size={18} />
-            </button>
-            <button
-              type="button"
-              aria-label="ခရီးသွားလွယ်အိတ်"
-              title="ပစ္စည်းအိတ်"
-              onClick={(e) => {
-                e.stopPropagation();
-                onOpenModal('inventory');
-              }}
-              className="w-11 h-11 rounded-full bg-[#1a1713]/92 border border-[#4a4134] hover:border-[#6a5c4a] flex items-center justify-center text-amber-400 active:scale-90 transition shadow-lg cursor-pointer"
-            >
-              <Backpack size={18} />
-            </button>
-          </div>
-
           <button
             type="button"
             aria-label="လုပ်ဆောင်မည်"

@@ -48,8 +48,9 @@ import {
 } from '../systems/FarmPlotOwnershipSystem';
 import { InventorySystem } from '../systems/InventorySystem';
 import { MapSystem } from '../systems/MapSystem';
-import { NetworkSystem } from '../systems/NetworkSystem';
+import { NetworkSystem, RemotePlayer } from '../systems/NetworkSystem';
 import { ResourceSystem } from '../systems/ResourceSystem';
+import { resolveVerifiedTitleState } from '../systems/TitleSystem';
 import {
   AmbientLifeSystem,
   WILDLIFE_POOL_CONFIG,
@@ -76,6 +77,13 @@ import {
   STEP7_LANDMARK_PROPS,
   WorldComposition,
 } from '../systems/WorldComposition';
+import {
+  CROP_GROWTH_STAGE_LABELS_MY,
+  CropSeedItemId,
+  getCropById,
+  getCropBySeedItemId,
+  getCropSpriteTextureKey,
+} from '../farming/cropCatalog';
 import { PixelArtGenerator } from '../textures/PixelArtGenerator';
 import {
   ActionToolKind,
@@ -83,6 +91,7 @@ import {
   BuildingType,
   ClothingEquipmentSlot,
   EquippedClothingState,
+  FarmCropTilesMap,
   FarmPlotDefinition,
   FenceRotation,
   GuidanceRequirementItem,
@@ -91,9 +100,11 @@ import {
   MovementMode,
   NightMushroomNodeSnapshot,
   PlacedBuilding,
+  PlantedCropTileState,
   PlayerProfile,
   ResourceNode,
   TileType,
+  TitleDefinition,
   WildlifeStateSnapshot,
   WorldClockSnapshot,
   ZoneDefinition,
@@ -213,6 +224,26 @@ export class WorldScene extends Phaser.Scene {
   private lastWildlifeAttackSentAt = 0;
   private lastMushroomGatherSentAt = 0;
   private lastRainAudioBurstAt = 0;
+
+  // Step 61: 20-Crop Farming Planting Mode, Visual Sync & Harvest/Water Interactions
+  public activeSeedItemId: CropSeedItemId | null = null;
+  public onPlantingSeedChange?: (seedItemId: CropSeedItemId | null) => void;
+  private nearbyHarvestCrop: PlantedCropTileState | null = null;
+  private nearbyDryCrop: PlantedCropTileState | null = null;
+  private seedPreviewHighlight: Phaser.GameObjects.Sprite | null = null;
+  private seedPreviewSprite: Phaser.GameObjects.Sprite | null = null;
+  private seedTargetTile: { tx: number; ty: number } = { tx: 30, ty: 30 };
+  private lastCropActionSentAt = 0;
+  private cropTileVisuals: Map<
+    string,
+    {
+      state: PlantedCropTileState;
+      wetOverlay: Phaser.GameObjects.Image;
+      sprite: Phaser.GameObjects.Sprite;
+      sparkle: Phaser.GameObjects.Image | null;
+      phase: number;
+    }
+  > = new Map();
 
   // Tracking last saved tile / interaction target
   private lastReportedTileX = -999;
@@ -722,6 +753,7 @@ export class WorldScene extends Phaser.Scene {
   private pinchStartDist = 0;
   private pinchStartZoom = 1.0;
   private pinchCooldownUntil = 0;
+  private pendingRemotePlayerTap: { id: string; downX: number; downY: number } | null = null;
 
   // Movement sync & ambient animation trackers
   private netPositionAccumMs = 0;
@@ -819,6 +851,7 @@ export class WorldScene extends Phaser.Scene {
   public onSelectPlacedBuilding?: (building: PlacedBuilding) => void;
   public onToggleGate?: (buildingId: string) => void;
   public onSelectFarmPlot?: (plot: FarmPlotDefinition) => void;
+  public onSelectRemotePlayer?: (player: RemotePlayer) => void;
   public isSceneReady = false;
   public onSceneReady?: () => void;
 
@@ -955,6 +988,14 @@ export class WorldScene extends Phaser.Scene {
     this.lastWildlifeAttackSentAt = 0;
     this.lastMushroomGatherSentAt = 0;
     this.lastRainAudioBurstAt = 0;
+    this.activeSeedItemId = null;
+    this.nearbyHarvestCrop = null;
+    this.nearbyDryCrop = null;
+    this.seedPreviewHighlight = null;
+    this.seedPreviewSprite = null;
+    this.seedTargetTile = { tx: 30, ty: 30 };
+    this.lastCropActionSentAt = 0;
+    this.cropTileVisuals.clear();
     this.playerClothingLayerSlots = {};
     this.guidanceCooldowns.clear();
 
@@ -3007,12 +3048,20 @@ export class WorldScene extends Phaser.Scene {
     this.playerToolSprite.setDepth((this.playerTileX + this.playerTileY) * 100 + 54);
     this.playerToolSprite.setVisible(false);
 
-    // Player floating name tag (kept crisp above atmosphere overlay)
+    const initialTitleState = resolveVerifiedTitleState({
+      ownedTitleIds: this.playerProfile.ownedTitleIds,
+      equippedTitleId: this.playerProfile.equippedTitleId,
+    });
+
+    // Player floating name tag (kept crisp above atmosphere overlay; renders title only when owned+equipped)
     this.playerNameText = createCrispWorldText(
       this,
       x,
       y - 32,
-      this.playerProfile.name || 'ကစားသမား',
+      WorldScene.formatPlayerNameplateText(
+        this.playerProfile.name || 'ကစားသမား',
+        initialTitleState.equippedTitle
+      ),
       'player'
     )
       .setOrigin(0.5)
@@ -3025,6 +3074,66 @@ export class WorldScene extends Phaser.Scene {
     this.fishingGraphics = this.add.graphics().setDepth(9995);
 
     this.applyEquippedClothing(this.playerProfile.equippedClothing);
+  }
+
+  public static formatPlayerNameplateText(
+    name: string,
+    title?: TitleDefinition | null
+  ): string {
+    const cleanName = name || 'ကစားသမား';
+    if (!title) return cleanName;
+    const titleLabel = (title.nameMy || title.name || '').trim();
+    if (!titleLabel) return cleanName;
+    const prefix = title.icon ? `${title.icon} ` : '';
+    return `${prefix}[${titleLabel}] ${cleanName}`;
+  }
+
+  public refreshLocalPlayerNameplate(): void {
+    if (!this.playerNameText) return;
+    const titleState = resolveVerifiedTitleState({
+      ownedTitleIds: this.playerProfile.ownedTitleIds,
+      equippedTitleId: this.playerProfile.equippedTitleId,
+    });
+    this.playerNameText.setText(
+      WorldScene.formatPlayerNameplateText(
+        this.playerProfile.name || 'ကစားသမား',
+        titleState.equippedTitle
+      )
+    );
+  }
+
+  private findRemotePlayerHitAtWorldPoint(worldX: number, worldY: number): string | null {
+    const pad = this.isTouchViewportActive() ? 10 : 5;
+    let bestId: string | null = null;
+    let bestDepth = -Infinity;
+
+    for (const [id, entry] of this.remotePlayerSprites) {
+      if (!entry.sprite.visible) continue;
+      if (!this.networkSystem.remotePlayers.has(id)) continue;
+
+      const sb = entry.sprite.getBounds();
+      const nb = entry.nameText.getBounds();
+      const hitSprite =
+        worldX >= sb.left - pad &&
+        worldX <= sb.right + pad &&
+        worldY >= sb.top - pad &&
+        worldY <= sb.bottom + pad;
+      const hitName =
+        worldX >= nb.left - pad &&
+        worldX <= nb.right + pad &&
+        worldY >= nb.top - pad &&
+        worldY <= nb.bottom + pad;
+
+      if (hitSprite || hitName) {
+        const depthScore = entry.sprite.depth;
+        if (depthScore >= bestDepth) {
+          bestDepth = depthScore;
+          bestId = id;
+        }
+      }
+    }
+
+    return bestId;
   }
 
   private syncOutfitLayerSprites(
@@ -3131,6 +3240,7 @@ export class WorldScene extends Phaser.Scene {
       const tileX = typeof peer.tileX === 'number' ? peer.tileX : (peer.positionX ?? 30);
       const tileY = typeof peer.tileY === 'number' ? peer.tileY : (peer.positionY ?? 30);
       const displayName = peer.name || peer.playerName || 'ကစားသမား';
+      const formattedName = WorldScene.formatPlayerNameplateText(displayName, peer.equippedTitle);
       const dir = (peer.direction || peer.facingDirection || 'down') as 'down' | 'left' | 'right' | 'up';
       const { x, y } = MapSystem.tileToWorld(tileX, tileY);
 
@@ -3146,15 +3256,17 @@ export class WorldScene extends Phaser.Scene {
       sprite.setOrigin(0.5, 0.90);
       sprite.setScale(0.5);
       sprite.setDepth((tileX + tileY) * 100 + 52);
+      sprite.setInteractive({ useHandCursor: true });
 
       const toolSprite = this.add.sprite(x, y, 'tool_axe');
       toolSprite.setScale(0.76);
       toolSprite.setDepth((tileX + tileY) * 100 + 54);
       toolSprite.setVisible(false);
 
-      const nameText = createCrispWorldText(this, x, y - 30, displayName, 'remotePlayer')
+      const nameText = createCrispWorldText(this, x, y - 30, formattedName, 'remotePlayer')
         .setOrigin(0.5)
         .setDepth(25049);
+      nameText.setInteractive({ useHandCursor: true });
 
       const clothingLayers: Partial<Record<ClothingEquipmentSlot, Phaser.GameObjects.Sprite>> = {};
       this.syncOutfitLayerSprites(
@@ -3190,6 +3302,12 @@ export class WorldScene extends Phaser.Scene {
       const { player } = evt.payload;
       const syncedPeer = this.networkSystem.remotePlayers.get(player.playerId) || player;
       const entry = this.getOrCreateRemoteSprite(player.playerId, syncedPeer);
+      entry.nameText.setText(
+        WorldScene.formatPlayerNameplateText(
+          syncedPeer.name || player.playerName || 'ကစားသမား',
+          syncedPeer.equippedTitle
+        )
+      );
       this.syncOutfitLayerSprites(
         entry.clothingLayers,
         syncedPeer.equippedClothing,
@@ -3220,6 +3338,24 @@ export class WorldScene extends Phaser.Scene {
           entry.clothingLayers,
           entry.sprite,
           (peer.tileX + peer.tileY) * 100 + 52
+        );
+      }
+    });
+
+    // 1C. Authoritative Player Rename Sync
+    this.networkSystem.on('player_renamed', (evt) => {
+      const { playerId, playerName } = evt.payload || {};
+      if (!playerId || typeof playerName !== 'string') return;
+      if (playerId === this.networkSystem.localPlayerId) {
+        this.playerProfile.name = playerName;
+        this.refreshLocalPlayerNameplate();
+        return;
+      }
+      const entry = this.remotePlayerSprites.get(playerId);
+      const peer = this.networkSystem.remotePlayers.get(playerId);
+      if (entry) {
+        entry.nameText.setText(
+          WorldScene.formatPlayerNameplateText(playerName, peer?.equippedTitle)
         );
       }
     });
@@ -3641,6 +3777,9 @@ export class WorldScene extends Phaser.Scene {
       if (Array.isArray(state.nightMushrooms)) {
         this.syncNightMushroomStates(state.nightMushrooms as NightMushroomNodeSnapshot[]);
       }
+      if (state.farmCropTiles) {
+        this.syncFarmCropTiles(state.farmCropTiles as FarmCropTilesMap);
+      }
       if (state.benchSeats) {
         syncLocalBenchSeat(state.benchSeats);
       }
@@ -3831,6 +3970,18 @@ export class WorldScene extends Phaser.Scene {
       }
     });
 
+    this.networkSystem.on('farm_crops_sync', (evt) => {
+      if (evt.payload?.farmCropTiles) {
+        this.syncFarmCropTiles(evt.payload.farmCropTiles as FarmCropTilesMap);
+      }
+    });
+
+    this.networkSystem.on('crop_action_result', (evt) => {
+      if (evt.payload?.farmCropTiles) {
+        this.syncFarmCropTiles(evt.payload.farmCropTiles as FarmCropTilesMap);
+      }
+    });
+
     // 7. Full Room State Hydration
     this.networkSystem.on('room_state', (evt) => {
       applyRoomState(evt.payload);
@@ -3846,6 +3997,9 @@ export class WorldScene extends Phaser.Scene {
     }
     if (this.networkSystem.nightMushrooms.length > 0) {
       this.syncNightMushroomStates(this.networkSystem.nightMushrooms);
+    }
+    if (Object.keys(this.networkSystem.farmCropTiles || {}).length > 0) {
+      this.syncFarmCropTiles(this.networkSystem.farmCropTiles);
     }
   }
 
@@ -3929,11 +4083,13 @@ export class WorldScene extends Phaser.Scene {
         }
       });
 
-      // ESC: Cancel Build Mode or active Fishing if active
+      // ESC: Cancel Build Mode, Seed Planting Mode, or active Fishing if active
       this.input.keyboard.on('keydown-ESC', () => {
         if (this.isShortcutBlocked()) return;
         if (this.fishingState) {
           this.cancelFishing(false);
+        } else if (this.activeSeedItemId) {
+          this.setPlantingSeed(null);
         } else if (this.buildModeType) {
           this.setBuildMode(null);
         }
@@ -3953,13 +4109,14 @@ export class WorldScene extends Phaser.Scene {
       }
     );
 
-    // Pointer click/tap for mouse movement or building preview pinning (NO auto-confirm!)
+    // Pointer click/tap for mouse movement, remote player inspection, or building preview pinning
     this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
       if (this.isUiOverlayOpen) return;
       const p1 = this.input.pointer1;
       const p2 = this.input.pointer2;
       if (p1.isDown && p2.isDown) {
         this.isPinching = true;
+        this.pendingRemotePlayerTap = null;
         this.pinchStartDist = Math.max(12, Math.hypot(p1.x - p2.x, p1.y - p2.y));
         this.pinchStartZoom = this.camTargetZoom;
         this.pinchCooldownUntil = Date.now() + 240;
@@ -3970,6 +4127,15 @@ export class WorldScene extends Phaser.Scene {
       const worldPoint = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
       const { tx, ty } = MapSystem.worldToTile(worldPoint.x, worldPoint.y);
 
+      if (!this.buildModeType && !this.activeSeedItemId) {
+        const hitRemoteId = this.findRemotePlayerHitAtWorldPoint(worldPoint.x, worldPoint.y);
+        if (hitRemoteId) {
+          this.pendingRemotePlayerTap = { id: hitRemoteId, downX: pointer.x, downY: pointer.y };
+          return;
+        }
+      }
+      this.pendingRemotePlayerTap = null;
+
       if (this.buildModeType) {
         // Cooldown check to prevent accidental click-through from UI modals
         if (Date.now() < this.placementCooldown) return;
@@ -3978,6 +4144,16 @@ export class WorldScene extends Phaser.Scene {
         this.isPlacementPinned = true;
         this.selectedPlacementTile = { tx, ty };
         this.updateBuildPreview(tx, ty);
+      } else if (this.activeSeedItemId) {
+        if (Date.now() < this.placementCooldown) return;
+        this.seedTargetTile = { tx, ty };
+        this.updateSeedPreview(tx, ty);
+        const plantDist = Math.hypot(this.playerTileX - tx, this.playerTileY - ty);
+        if (plantDist <= 3.5) {
+          void this.attemptPlantSeed(tx, ty);
+        } else {
+          this.walkTowardsTile(tx, ty);
+        }
       } else {
         // Check if player clicked directly on an existing placed building!
         const clickedBuilding = this.buildingSystem.buildings.find(b =>
@@ -4012,6 +4188,43 @@ export class WorldScene extends Phaser.Scene {
             this.walkTowardsTile(clickedBuilding.tileX, clickedBuilding.tileY);
             return;
           }
+        }
+
+        // Check if player clicked directly on a planted crop tile BEFORE opening plot signboard modal
+        const clickedCrop = this.cropTileVisuals.get(`${tx},${ty}`)?.state || this.networkSystem.farmCropTiles[`${tx},${ty}`];
+        if (clickedCrop) {
+          const cropDist = Math.hypot(this.playerTileX - tx, this.playerTileY - ty);
+          if (cropDist <= 2.35) {
+            const effectiveUid = this.networkSystem.localPlayerId || this.playerProfile.name;
+            const plot = getFarmPlotAtTile(tx, ty);
+            const plotOwner = plot ? this.buildingSystem.farmPlotOwners[plot.id] : undefined;
+            const isOwner = Boolean(
+              effectiveUid && (plotOwner ? plotOwner.ownerId === effectiveUid : clickedCrop.ownerId === effectiveUid)
+            );
+            const spec = getCropById(clickedCrop.cropId);
+            if (isOwner && clickedCrop.stage >= 4) {
+              void this.triggerCropHarvest(clickedCrop);
+            } else if (isOwner && !clickedCrop.wateredToday) {
+              void this.triggerCropWater(clickedCrop);
+            } else if (spec) {
+              const pct = Math.round((clickedCrop.growthProgressRatio || 0) * 100);
+              const stageTxt = CROP_GROWTH_STAGE_LABELS_MY[clickedCrop.stage] || '';
+              const waterBadge = clickedCrop.wateredToday ? ' • 💧 ရေလောင်းပြီး' : ' • ☀️ ရေလိုအပ်';
+              SoundSynth.playRustle();
+              this.spawnFloatingText(
+                tx,
+                ty,
+                `${spec.cropIcon} ${spec.nameMy} (${pct}%)${clickedCrop.stage < 4 ? waterBadge : ''}`,
+                clickedCrop.stage >= 4 ? '#fde047' : clickedCrop.wateredToday ? '#7dd3fc' : '#fde68a'
+              );
+              if (stageTxt && !isOwner) {
+                this.onPlacementNotice?.(`${spec.nameMy} — ${stageTxt}`, 'info');
+              }
+            }
+            return;
+          }
+          this.walkTowardsTile(tx, ty);
+          return;
         }
 
         // Check if player clicked on a Farming District Plot or its Entrance Signboard
@@ -4063,13 +4276,35 @@ export class WorldScene extends Phaser.Scene {
       if (this.buildModeType && !this.isPlacementPinned && !pointer.wasTouch) {
         this.selectedPlacementTile = { tx, ty };
         this.updateBuildPreview(tx, ty);
+      } else if (this.activeSeedItemId && !pointer.wasTouch) {
+        this.seedTargetTile = { tx, ty };
+        this.updateSeedPreview(tx, ty);
       }
     });
 
-    this.input.on('pointerup', () => {
+    this.input.on('pointerup', (pointer: Phaser.Input.Pointer) => {
       if (this.isPinching && (!this.input.pointer1.isDown || !this.input.pointer2.isDown)) {
         this.isPinching = false;
         this.pinchCooldownUntil = Date.now() + 220;
+        this.pendingRemotePlayerTap = null;
+        return;
+      }
+
+      const tap = this.pendingRemotePlayerTap;
+      this.pendingRemotePlayerTap = null;
+      if (
+        tap &&
+        !this.isUiOverlayOpen &&
+        !this.buildModeType &&
+        !this.activeSeedItemId &&
+        Date.now() >= this.pinchCooldownUntil &&
+        Math.hypot(pointer.x - tap.downX, pointer.y - tap.downY) <= 14
+      ) {
+        const peer = this.networkSystem.remotePlayers.get(tap.id);
+        if (peer && this.onSelectRemotePlayer) {
+          SoundSynth.playRustle();
+          this.onSelectRemotePlayer(peer);
+        }
       }
     });
   }
@@ -4202,7 +4437,16 @@ export class WorldScene extends Phaser.Scene {
     }
     this.buildGhostSprite = this.add.sprite(0, 0, 'obj_house_small').setVisible(false).setAlpha(0.75).setDepth(25041);
 
-    // Draw isometric outline of Buildable Zones (Homestead 40..114 + owned Farm Plots for fences)
+    // Step 61: Seed planting tile preview highlight & seedling ghost
+    this.seedPreviewHighlight = this.add.sprite(0, 0, 'grid_valid').setVisible(false).setDepth(25039);
+    this.seedPreviewSprite = this.add
+      .sprite(0, 0, 'crop_wheat_s1')
+      .setOrigin(0.5, 0.8)
+      .setAlpha(0.8)
+      .setVisible(false)
+      .setDepth(25040);
+
+    // Draw isometric outline of Buildable Zones (Homestead 40..114 + owned Farm Plots for fences & crops)
     this.buildableZoneGraphics = this.add.graphics().setDepth(25035).setVisible(false);
     this.redrawBuildableZoneGraphics();
   }
@@ -4212,21 +4456,23 @@ export class WorldScene extends Phaser.Scene {
     if (!g) return;
     g.clear();
 
-    const { minX, minY, maxX, maxY } = BUILDABLE_ZONE_BOUNDS;
-    const nw = MapSystem.tileToWorld(minX, minY);
-    const ne = MapSystem.tileToWorld(maxX, minY);
-    const se = MapSystem.tileToWorld(maxX, maxY);
-    const sw = MapSystem.tileToWorld(minX, maxY);
-    g.lineStyle(3, 0x34d399, 0.72);
-    g.beginPath();
-    g.moveTo(nw.x, nw.y);
-    g.lineTo(ne.x + 32, ne.y + 16);
-    g.lineTo(se.x, se.y + 32);
-    g.lineTo(sw.x - 32, sw.y + 16);
-    g.closePath();
-    g.strokePath();
+    if (this.buildModeType) {
+      const { minX, minY, maxX, maxY } = BUILDABLE_ZONE_BOUNDS;
+      const nw = MapSystem.tileToWorld(minX, minY);
+      const ne = MapSystem.tileToWorld(maxX, minY);
+      const se = MapSystem.tileToWorld(maxX, maxY);
+      const sw = MapSystem.tileToWorld(minX, maxY);
+      g.lineStyle(3, 0x34d399, 0.72);
+      g.beginPath();
+      g.moveTo(nw.x, nw.y);
+      g.lineTo(ne.x + 32, ne.y + 16);
+      g.lineTo(se.x, se.y + 32);
+      g.lineTo(sw.x - 32, sw.y + 16);
+      g.closePath();
+      g.strokePath();
+    }
 
-    if (this.buildModeType && isFenceBuildingType(this.buildModeType)) {
+    if (this.activeSeedItemId || (this.buildModeType && isFenceBuildingType(this.buildModeType))) {
       const effectiveUid = this.networkSystem?.localPlayerId || this.playerProfile?.name;
       const owners = this.buildingSystem?.farmPlotOwners || {};
       for (const plot of FARM_PLOTS) {
@@ -4819,6 +5065,9 @@ export class WorldScene extends Phaser.Scene {
   }
 
   public setBuildMode(type: BuildingType | null, movingBuildingId?: string): void {
+    if (type && this.activeSeedItemId) {
+      this.setPlantingSeed(null);
+    }
     this.buildModeType = type;
     this.movingBuildingId = movingBuildingId || null;
     this.isPlacementPinned = false;
@@ -4828,7 +5077,9 @@ export class WorldScene extends Phaser.Scene {
       this.buildRotation = 0;
       for (const h of this.buildGridHighlights) h.setVisible(false);
       if (this.buildGhostSprite) this.buildGhostSprite.setVisible(false);
-      if (this.buildableZoneGraphics) this.buildableZoneGraphics.setVisible(false);
+      if (this.buildableZoneGraphics && !this.activeSeedItemId) {
+        this.buildableZoneGraphics.setVisible(false);
+      }
       if (this.onPlacementStatusChange) {
         this.onPlacementStatusChange({
           active: false,
@@ -5449,6 +5700,22 @@ export class WorldScene extends Phaser.Scene {
           this.onStateChanged?.();
         }
       }
+      return;
+    }
+
+    // 3A. Step 61: Seed Planting Mode, Ripe Crop Harvest & Dry Crop Watering
+    if (this.activeSeedItemId) {
+      void this.attemptPlantSeed(this.seedTargetTile.tx, this.seedTargetTile.ty);
+      return;
+    }
+
+    if (this.nearbyHarvestCrop) {
+      void this.triggerCropHarvest(this.nearbyHarvestCrop);
+      return;
+    }
+
+    if (this.nearbyDryCrop) {
+      void this.triggerCropWater(this.nearbyDryCrop);
       return;
     }
 
@@ -6312,6 +6579,7 @@ export class WorldScene extends Phaser.Scene {
     this.updateStep6EnvironmentAndWildlife(time, dt, delta);
     this.updateServerWildlifeVisuals(time, dt);
     this.updateNightMushroomVisuals(time);
+    this.updateCropVisualAnimations(time);
 
     // Read current directional input first so movement never gets frozen stubbornly during gather actions
     let keyX = 0;
@@ -7190,6 +7458,41 @@ export class WorldScene extends Phaser.Scene {
       }
     }
 
+    this.nearbyHarvestCrop = null;
+    this.nearbyDryCrop = null;
+    const effectiveCropUid = this.networkSystem.localPlayerId || this.playerProfile.name;
+    let bestHarvestDist = 1.65;
+    let bestDryDist = 1.65;
+    for (const entry of this.cropTileVisuals.values()) {
+      const c = entry.state;
+      const plot = getFarmPlotAtTile(c.tx, c.ty);
+      const plotOwner = plot ? this.buildingSystem.farmPlotOwners[plot.id] : undefined;
+      const isMineCrop = Boolean(
+        effectiveCropUid && (plotOwner ? plotOwner.ownerId === effectiveCropUid : c.ownerId === effectiveCropUid)
+      );
+      if (!isMineCrop) continue;
+      const d = Math.hypot(ptx - c.tx, pty - c.ty);
+      if (c.stage >= 4 && d <= bestHarvestDist) {
+        bestHarvestDist = d;
+        this.nearbyHarvestCrop = c;
+      } else if (c.stage < 4 && !c.wateredToday && d <= bestDryDist) {
+        bestDryDist = d;
+        this.nearbyDryCrop = c;
+      }
+    }
+
+    if (this.activeSeedItemId) {
+      const targetPlot = getFarmPlotAtTile(this.seedTargetTile.tx, this.seedTargetTile.ty);
+      if (!targetPlot && getFarmPlotAtTile(Math.round(ptx), Math.round(pty))) {
+        const standingX = Math.round(ptx);
+        const standingY = Math.round(pty);
+        this.seedTargetTile = { tx: standingX, ty: standingY };
+        this.updateSeedPreview(standingX, standingY);
+      } else {
+        this.updateSeedPreview(this.seedTargetTile.tx, this.seedTargetTile.ty);
+      }
+    }
+
     const buildGatherPrompt = (node: ResourceNode) => {
       let actionWord = 'ရိတ်သိမ်းမည်';
       let subtitleWord = 'စတင်ရိတ်သိမ်းရန်';
@@ -7267,6 +7570,37 @@ export class WorldScene extends Phaser.Scene {
         subtitle: gate.isOpen ? 'ပိတ်ရန် [E] နှိပ်ပါ' : 'ဖွင့်ရန် [E] နှိပ်ပါ',
         actionKey: 'E',
         targetId: `gate_${gate.id}_${gate.isOpen ? 'open' : 'closed'}`,
+      });
+    } else if (this.activeSeedItemId) {
+      const seedSpec = getCropBySeedItemId(this.activeSeedItemId);
+      this.emitInteractionPrompt({
+        type: 'crop_plant',
+        title: seedSpec ? `${seedSpec.seedIcon} ${seedSpec.nameMy} စိုက်ပျိုးမည်` : '🌱 မျိုးစေ့စိုက်ပျိုးမည်',
+        subtitle: 'မြေကွက်ပေါ်နှိပ်ပါ သို့မဟုတ် [E] နှိပ်ပါ',
+        actionKey: 'E',
+        targetId: `crop_plant_${this.activeSeedItemId}_${this.seedTargetTile.tx}_${this.seedTargetTile.ty}`,
+      });
+    } else if (this.nearbyHarvestCrop) {
+      const crop = this.nearbyHarvestCrop;
+      const spec = getCropById(crop.cropId);
+      this.emitInteractionPrompt({
+        type: 'crop_harvest',
+        title: spec
+          ? `${spec.cropIcon} ${spec.nameMy} ရိတ်သိမ်းမည် (+${spec.harvestYield})`
+          : '🌾 သီးနှံရိတ်သိမ်းမည်',
+        subtitle: 'ရင့်ကျက်ပြီး — ရိတ်သိမ်းရန် [E] နှိပ်ပါ',
+        actionKey: 'E',
+        targetId: `crop_harvest_${crop.key}_${crop.stage}`,
+      });
+    } else if (this.nearbyDryCrop) {
+      const crop = this.nearbyDryCrop;
+      const spec = getCropById(crop.cropId);
+      this.emitInteractionPrompt({
+        type: 'crop_water',
+        title: spec ? `💧 ${spec.nameMy} ရေလောင်းမည်` : '💧 အပင်ရေလောင်းမည်',
+        subtitle: 'ယနေ့ ရေမလောင်းရသေးပါ — [E] နှိပ်ပါ',
+        actionKey: 'E',
+        targetId: `crop_water_${crop.key}_${crop.stage}`,
       });
     } else if (this.nearbyPlacedBuilding) {
       const b = this.nearbyPlacedBuilding;
@@ -7732,6 +8066,440 @@ export class WorldScene extends Phaser.Scene {
       this.spawnFloatingText(node.tileX, node.tileY, `🍄 +1 ${ITEMS[node.itemId]?.name || 'ညမှိုထူး'}`, '#c084fc');
       this.onResourceGathered?.();
       this.onStateChanged?.();
+    }
+  }
+
+  public syncFarmCropTiles(map: FarmCropTilesMap): void {
+    if (!this.add) return;
+    const seenKeys = new Set<string>();
+
+    for (const [key, rawCrop] of Object.entries(map || {})) {
+      if (!rawCrop) continue;
+      const spec = getCropById(rawCrop.cropId);
+      if (!spec) continue;
+      seenKeys.add(key);
+
+      const texKey = getCropSpriteTextureKey(spec.id, rawCrop.stage);
+      const wp = MapSystem.tileToWorld(rawCrop.tx, rawCrop.ty);
+      const baseDepth = (rawCrop.tx + rawCrop.ty) * 100;
+      const existing = this.cropTileVisuals.get(key);
+
+      if (existing) {
+        const prevStage = existing.state.stage;
+        existing.state = { ...rawCrop };
+        existing.wetOverlay.setVisible(Boolean(rawCrop.wateredToday));
+        if (existing.sprite.texture.key !== texKey) {
+          existing.sprite.setTexture(texKey);
+        }
+        if (prevStage !== rawCrop.stage) {
+          existing.sprite.setScale(1.18, 0.84);
+          this.tweens.add({
+            targets: existing.sprite,
+            scaleX: 1,
+            scaleY: 1,
+            duration: 280,
+            ease: 'Back.easeOut',
+          });
+        }
+        if (rawCrop.stage >= 4) {
+          if (!existing.sparkle) {
+            existing.sparkle = this.add
+              .image(wp.x + 8, wp.y - 8, 'fx_harvest_sparkle')
+              .setOrigin(0.5)
+              .setDepth(baseDepth + 54);
+          }
+          existing.sparkle.setVisible(true);
+        } else if (existing.sparkle) {
+          existing.sparkle.setVisible(false);
+        }
+        continue;
+      }
+
+      const wetOverlay = this.add
+        .image(wp.x, wp.y + 16, 'tile_farmland_wet')
+        .setOrigin(0.5)
+        .setDepth(10)
+        .setVisible(Boolean(rawCrop.wateredToday));
+
+      const sprite = this.add
+        .sprite(wp.x, wp.y + 18, texKey)
+        .setOrigin(0.5, 0.8)
+        .setDepth(baseDepth + 36)
+        .setScale(0.35);
+
+      this.tweens.add({
+        targets: sprite,
+        scaleX: 1,
+        scaleY: 1,
+        duration: 260,
+        ease: 'Back.easeOut',
+      });
+
+      const sparkle =
+        rawCrop.stage >= 4
+          ? this.add
+              .image(wp.x + 8, wp.y - 8, 'fx_harvest_sparkle')
+              .setOrigin(0.5)
+              .setDepth(baseDepth + 54)
+          : null;
+
+      this.cropTileVisuals.set(key, {
+        state: { ...rawCrop },
+        wetOverlay,
+        sprite,
+        sparkle,
+        phase: (rawCrop.tx * 0.73 + rawCrop.ty * 0.41) % (Math.PI * 2),
+      });
+    }
+
+    for (const [key, entry] of this.cropTileVisuals.entries()) {
+      if (!seenKeys.has(key)) {
+        entry.wetOverlay.destroy();
+        entry.sprite.destroy();
+        entry.sparkle?.destroy();
+        this.cropTileVisuals.delete(key);
+      }
+    }
+  }
+
+  private updateCropVisualAnimations(time: number): void {
+    const rainIntensity = this.currentAtmosphereSnapshot?.effectiveRainIntensity ?? 0;
+    const windMul = 1 + rainIntensity * 0.45;
+    for (const entry of this.cropTileVisuals.values()) {
+      const stage = entry.state.stage;
+      if (stage >= 1) {
+        const amp = stage === 1 ? 0.025 : stage === 2 ? 0.04 : stage === 3 ? 0.052 : 0.062;
+        const sway = Math.sin(time * 0.0024 * windMul + entry.phase) * amp * windMul;
+        entry.sprite.setRotation(sway);
+      } else if (entry.sprite.rotation !== 0) {
+        entry.sprite.setRotation(0);
+      }
+
+      if (entry.sparkle && stage >= 4) {
+        const wp = MapSystem.tileToWorld(entry.state.tx, entry.state.ty);
+        const bob = Math.sin(time * 0.005 + entry.phase) * 2.5;
+        entry.sparkle.setPosition(wp.x + 8, wp.y - 9 + bob);
+        const pulse = 0.78 + 0.28 * Math.sin(time * 0.007 + entry.phase);
+        entry.sparkle.setScale(pulse);
+        entry.sparkle.setAlpha(0.65 + 0.35 * Math.sin(time * 0.006 + entry.phase));
+      }
+    }
+  }
+
+  public setPlantingSeed(seedItemId: CropSeedItemId | null): void {
+    if (seedItemId && this.buildModeType) {
+      this.setBuildMode(null);
+    }
+
+    this.activeSeedItemId = seedItemId;
+    this.placementCooldown = Date.now() + 220;
+
+    if (!seedItemId) {
+      this.seedPreviewHighlight?.setVisible(false);
+      this.seedPreviewSprite?.setVisible(false);
+      if (this.buildableZoneGraphics && !this.buildModeType) {
+        this.buildableZoneGraphics.setVisible(false);
+      }
+      this.onPlantingSeedChange?.(null);
+      return;
+    }
+
+    if (this.buildableZoneGraphics) {
+      this.redrawBuildableZoneGraphics();
+      this.buildableZoneGraphics.setVisible(true);
+    }
+
+    const ox = this.playerDirection === 'right' ? 1 : this.playerDirection === 'left' ? -1 : 0;
+    const oy = this.playerDirection === 'down' ? 1 : this.playerDirection === 'up' ? -1 : 0;
+    const frontX = Math.round(this.playerTileX + ox);
+    const frontY = Math.round(this.playerTileY + oy);
+    const standX = Math.round(this.playerTileX);
+    const standY = Math.round(this.playerTileY);
+    const initTile = getFarmPlotAtTile(frontX, frontY)
+      ? { tx: frontX, ty: frontY }
+      : { tx: standX, ty: standY };
+
+    this.seedTargetTile = initTile;
+    this.updateSeedPreview(initTile.tx, initTile.ty);
+    this.onPlantingSeedChange?.(seedItemId);
+  }
+
+  private validateClientPlantTarget(
+    tx: number,
+    ty: number,
+    seedItemId: CropSeedItemId
+  ): { valid: boolean; reason?: string } {
+    if (!this.inventorySystem.hasItem(seedItemId, 1)) {
+      return { valid: false, reason: 'အိတ်ထဲတွင် မျိုးစေ့ မရှိတော့ပါ' };
+    }
+    const plot = getFarmPlotAtTile(tx, ty);
+    if (!plot) {
+      return {
+        valid: false,
+        reason: 'ပိုင်ဆိုင်ထားသော စိုက်ပျိုးမြေကွက်အတွင်း၌သာ စိုက်ပျိုးနိုင်ပါသည်',
+      };
+    }
+    const effectiveUid = this.networkSystem.localPlayerId || this.playerProfile.name;
+    const owner = this.buildingSystem.farmPlotOwners[plot.id];
+    if (!owner) {
+      return { valid: false, reason: 'ဤမြေကွက်ကို မဝယ်ယူရသေးပါ' };
+    }
+    if (owner.ownerId !== effectiveUid) {
+      return { valid: false, reason: `${owner.ownerName} ပိုင်ဆိုင်သော မြေကွက်ဖြစ်ပါသည်` };
+    }
+    const occupiedBuilding = this.buildingSystem.buildings.some(
+      (b) => tx >= b.tileX && tx < b.tileX + (b.width || 1) && ty >= b.tileY && ty < b.tileY + (b.height || 1)
+    );
+    if (occupiedBuilding) {
+      return { valid: false, reason: 'အဆောက်အအုံ/ခြံစည်းရိုးရှိသော အကွက်တွင် စိုက်၍မရပါ' };
+    }
+    const key = `${tx},${ty}`;
+    if (this.cropTileVisuals.has(key) || this.networkSystem.farmCropTiles[key]) {
+      return { valid: false, reason: 'ဤအကွက်တွင် အပင်စိုက်ပျိုးပြီးသား ဖြစ်နေပါသည်' };
+    }
+    return { valid: true };
+  }
+
+  public updateSeedPreview(tx: number, ty: number): void {
+    if (!this.activeSeedItemId || !this.seedPreviewHighlight || !this.seedPreviewSprite) return;
+    const spec = getCropBySeedItemId(this.activeSeedItemId);
+    if (!spec) return;
+
+    const wp = MapSystem.tileToWorld(tx, ty);
+    const check = this.validateClientPlantTarget(tx, ty, this.activeSeedItemId);
+
+    this.seedPreviewHighlight.setPosition(wp.x, wp.y + 16);
+    this.seedPreviewHighlight.setTexture(check.valid ? 'grid_valid' : 'grid_invalid');
+    this.seedPreviewHighlight.setVisible(true);
+
+    this.seedPreviewSprite.setTexture(getCropSpriteTextureKey(spec.id, 1));
+    this.seedPreviewSprite.setPosition(wp.x, wp.y + 18);
+    this.seedPreviewSprite.setTint(check.valid ? 0x4ade80 : 0xf87171);
+    this.seedPreviewSprite.setAlpha(check.valid ? 0.85 : 0.65);
+    this.seedPreviewSprite.setVisible(true);
+  }
+
+  private async attemptPlantSeed(tx: number, ty: number): Promise<void> {
+    const seedId = this.activeSeedItemId;
+    if (!seedId) return;
+
+    const now = Date.now();
+    if (now - this.lastCropActionSentAt < 380) return;
+    this.lastCropActionSentAt = now;
+
+    if (this.networkSystem.status !== 'connected') {
+      SoundSynth.playRustle();
+      this.spawnFloatingText(tx, ty, 'အွန်လိုင်းဆာဗာ ချိတ်ဆက်ထားမှ စိုက်ပျိုးနိုင်ပါသည်', '#fbbf24');
+      return;
+    }
+
+    const check = this.validateClientPlantTarget(tx, ty, seedId);
+    if (!check.valid) {
+      SoundSynth.playRustle();
+      this.spawnFloatingText(tx, ty, check.reason || 'ဤနေရာတွင် စိုက်ပျိုး၍မရပါ', '#f87171');
+      return;
+    }
+
+    const dx = tx - this.playerTileX;
+    const dy = ty - this.playerTileY;
+    if (Math.abs(dx) >= Math.abs(dy)) {
+      if (Math.abs(dx) > 0.05) this.playerDirection = dx >= 0 ? 'right' : 'left';
+    } else {
+      if (Math.abs(dy) > 0.05) this.playerDirection = dy >= 0 ? 'down' : 'up';
+    }
+
+    const res = await this.networkSystem.plantCrop(tx, ty, seedId);
+    if (res.farmCropTiles) {
+      this.syncFarmCropTiles(res.farmCropTiles);
+    }
+    if (res.ok) {
+      const spec = getCropBySeedItemId(seedId);
+      SoundSynth.playPlant();
+      this.spawnCropActionEffects(tx, ty, 'plant');
+      this.spawnFloatingText(
+        tx,
+        ty,
+        `🌱 ${spec?.nameMy || 'သီးနှံ'} စိုက်ပျိုးပြီး!`,
+        '#4ade80'
+      );
+      const remaining = Array.isArray(res.inventorySlots)
+        ? res.inventorySlots.reduce((sum, s) => (s.item === seedId ? sum + s.quantity : sum), 0)
+        : this.inventorySystem.getItemCount(seedId);
+      if (remaining <= 0) {
+        this.setPlantingSeed(null);
+      } else {
+        this.updateSeedPreview(this.seedTargetTile.tx, this.seedTargetTile.ty);
+      }
+    } else {
+      SoundSynth.playRustle();
+      this.spawnFloatingText(tx, ty, res.reason || 'စိုက်ပျိုး၍မရပါ', '#fbbf24');
+    }
+  }
+
+  private async triggerCropWater(crop: PlantedCropTileState): Promise<void> {
+    const now = Date.now();
+    if (now - this.lastCropActionSentAt < 380) return;
+    this.lastCropActionSentAt = now;
+
+    if (this.networkSystem.status !== 'connected') {
+      SoundSynth.playRustle();
+      this.spawnFloatingText(crop.tx, crop.ty, 'အွန်လိုင်းဆာဗာ ချိတ်ဆက်ထားမှ ရေလောင်းနိုင်ပါသည်', '#fbbf24');
+      return;
+    }
+
+    const dx = crop.tx - this.playerTileX;
+    const dy = crop.ty - this.playerTileY;
+    if (Math.abs(dx) >= Math.abs(dy)) {
+      if (Math.abs(dx) > 0.05) this.playerDirection = dx >= 0 ? 'right' : 'left';
+    } else {
+      if (Math.abs(dy) > 0.05) this.playerDirection = dy >= 0 ? 'down' : 'up';
+    }
+
+    const res = await this.networkSystem.waterCrop(crop.tx, crop.ty);
+    if (res.farmCropTiles) {
+      this.syncFarmCropTiles(res.farmCropTiles);
+    }
+    if (res.ok) {
+      const spec = getCropById(crop.cropId);
+      SoundSynth.playWater();
+      this.spawnCropActionEffects(crop.tx, crop.ty, 'water');
+      this.spawnFloatingText(
+        crop.tx,
+        crop.ty,
+        `💧 ${spec?.nameMy || 'အပင်'} ရေလောင်းပြီး!`,
+        '#38bdf8'
+      );
+    } else {
+      SoundSynth.playRustle();
+      this.spawnFloatingText(crop.tx, crop.ty, res.reason || 'ရေလောင်း၍မရပါ', '#fbbf24');
+    }
+  }
+
+  private async triggerCropHarvest(crop: PlantedCropTileState): Promise<void> {
+    const now = Date.now();
+    if (now - this.lastCropActionSentAt < 380) return;
+    this.lastCropActionSentAt = now;
+
+    if (this.networkSystem.status !== 'connected') {
+      SoundSynth.playRustle();
+      this.spawnFloatingText(crop.tx, crop.ty, 'အွန်လိုင်းဆာဗာ ချိတ်ဆက်ထားမှ ရိတ်သိမ်းနိုင်ပါသည်', '#fbbf24');
+      return;
+    }
+
+    const spec = getCropById(crop.cropId);
+    if (spec && !this.inventorySystem.canFitItem(spec.cropItemId, spec.harvestYield)) {
+      SoundSynth.playRustle();
+      this.spawnFloatingText(crop.tx, crop.ty, '🎒 အိတ်ထဲတွင် နေရာလွတ်မရှိပါ', '#f87171');
+      return;
+    }
+
+    const dx = crop.tx - this.playerTileX;
+    const dy = crop.ty - this.playerTileY;
+    if (Math.abs(dx) >= Math.abs(dy)) {
+      if (Math.abs(dx) > 0.05) this.playerDirection = dx >= 0 ? 'right' : 'left';
+    } else {
+      if (Math.abs(dy) > 0.05) this.playerDirection = dy >= 0 ? 'down' : 'up';
+    }
+
+    const res = await this.networkSystem.harvestCrop(crop.tx, crop.ty);
+    if (res.farmCropTiles) {
+      this.syncFarmCropTiles(res.farmCropTiles);
+    }
+    if (res.ok) {
+      SoundSynth.playHarvest();
+      this.spawnCropActionEffects(crop.tx, crop.ty, 'harvest');
+      const qty = res.quantity ?? spec?.harvestYield ?? 1;
+      const label = spec ? `${spec.cropIcon} ${spec.nameMy}` : 'သီးနှံ';
+      this.spawnFloatingText(crop.tx, crop.ty, `✨ +${qty} ${label}`, '#fde047');
+    } else {
+      SoundSynth.playRustle();
+      this.spawnFloatingText(crop.tx, crop.ty, res.reason || 'ရိတ်သိမ်း၍မရပါ', '#fbbf24');
+    }
+  }
+
+  private spawnCropActionEffects(
+    tx: number,
+    ty: number,
+    kind: 'plant' | 'water' | 'harvest'
+  ): void {
+    const wp = MapSystem.tileToWorld(tx, ty);
+    const depth = (tx + ty) * 100 + 68;
+
+    if (kind === 'plant') {
+      for (let i = 0; i < 5; i++) {
+        const angle = -Math.PI * 0.9 + (i / 4) * Math.PI * 0.8 + (Math.random() - 0.5) * 0.25;
+        const dist = 8 + Math.random() * 10;
+        const clod = this.add.image(wp.x + (Math.random() - 0.5) * 8, wp.y + 12, 'fx_soil_clod');
+        clod.setDepth(depth);
+        this.tweens.add({
+          targets: clod,
+          x: clod.x + Math.cos(angle) * dist,
+          y: clod.y + Math.sin(angle) * dist + 5,
+          alpha: 0,
+          angle: (Math.random() - 0.5) * 180,
+          duration: 340,
+          ease: 'Quad.easeOut',
+          onComplete: () => clod.destroy(),
+        });
+      }
+      return;
+    }
+
+    if (kind === 'water') {
+      const ripple = this.add
+        .image(wp.x, wp.y + 15, 'fx_water_rain_ripple')
+        .setDepth(depth - 40)
+        .setScale(0.45)
+        .setAlpha(0.85);
+      this.tweens.add({
+        targets: ripple,
+        scaleX: 1.25,
+        scaleY: 1.25,
+        alpha: 0,
+        duration: 420,
+        ease: 'Quad.easeOut',
+        onComplete: () => ripple.destroy(),
+      });
+
+      for (let i = 0; i < 6; i++) {
+        const drop = this.add
+          .image(wp.x + (Math.random() - 0.5) * 18, wp.y - 6 - Math.random() * 8, 'fx_rain_splash')
+          .setTint(0x38bdf8)
+          .setDepth(depth)
+          .setScale(0.75);
+        this.tweens.add({
+          targets: drop,
+          y: wp.y + 14 + Math.random() * 4,
+          alpha: 0,
+          scale: 0.4,
+          duration: 320 + i * 28,
+          ease: 'Quad.easeIn',
+          onComplete: () => drop.destroy(),
+        });
+      }
+      return;
+    }
+
+    // Harvest scythe swing + golden sparkle & foliage burst
+    this.localCombatTool = 'scythe';
+    this.localCombatSwingStartedAt = this.time.now;
+    this.localCombatSwingUntil = this.time.now + 340;
+    for (let i = 0; i < 6; i++) {
+      const angle = (i / 6) * Math.PI * 2;
+      const dist = 12 + Math.random() * 12;
+      const tex = i % 2 === 0 ? 'fx_harvest_sparkle' : 'fx_chip_grass';
+      const sp = this.add.image(wp.x, wp.y + 4, tex).setDepth(depth);
+      this.tweens.add({
+        targets: sp,
+        x: wp.x + Math.cos(angle) * dist,
+        y: wp.y + Math.sin(angle) * dist * 0.65 - 6,
+        alpha: 0,
+        scale: 0.5,
+        angle: (Math.random() - 0.5) * 160,
+        duration: 420,
+        ease: 'Cubic.easeOut',
+        onComplete: () => sp.destroy(),
+      });
     }
   }
 

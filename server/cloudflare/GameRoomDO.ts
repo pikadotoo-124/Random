@@ -14,6 +14,7 @@ import {
 import { MAP_CONFIG } from '../../src/game/constants';
 import { FarmCropTilesMap, FarmPlotWaterStateMap, PlacedBuilding } from '../../src/game/types';
 import { ClothingSystem } from '../../src/game/systems/ClothingSystem';
+import { resolveVerifiedTitleState } from '../../src/game/systems/TitleSystem';
 import { LAKESIDE_DOUBLE_BENCHES, getLakesideBenchById } from '../../src/game/data/LakesideBenches';
 import { isFenceBuildingType, normalizeFenceRotation } from '../../src/game/systems/FenceTopology';
 import {
@@ -22,6 +23,7 @@ import {
   validateDismantleAction,
   validateServerOrClientBuild,
 } from '../../src/game/systems/LandOwnershipSystem';
+import { buildServerVerifiedPublicProfile } from '../player/publicProfileService';
 import { verifyFirebaseIdToken } from '../auth/tokenVerifier';
 import { fetchVerifiedFirestorePlayerEconomy } from '../farm/firestoreGoldSync';
 import { EconomyPersistPayload, FarmPlotServerLedger } from '../farm/farmPlotService';
@@ -1290,6 +1292,225 @@ export class GameRoomDO {
         });
       }
 
+      if (url.pathname === '/api/player/rename') {
+        const renameCors = buildAuthenticatedSaveCorsHeaders(
+          request.headers.get('Origin'),
+          url.origin
+        );
+        const respondRename = (body: any, status = 200, extra?: Record<string, string>) =>
+          new Response(JSON.stringify(body), {
+            status,
+            headers: {
+              'Content-Type': 'application/json',
+              ...renameCors,
+              ...(extra || {}),
+            },
+          });
+
+        if (request.method === 'OPTIONS') {
+          return new Response(null, {
+            status: 204,
+            headers: { ...renameCors, 'Access-Control-Allow-Methods': 'POST, OPTIONS' },
+          });
+        }
+        if (request.method !== 'POST') {
+          return respondRename({ ok: false, error: 'Method not allowed.' }, 405);
+        }
+
+        const authHeader = request.headers.get('Authorization') || '';
+        const tokenMatch = authHeader.match(/^Bearer\s+(.+)$/i);
+        if (!tokenMatch || !tokenMatch[1]) {
+          return respondRename({ ok: false, code: 'AUTH_REQUIRED', error: 'Unauthorized.' }, 401);
+        }
+
+        const fbTarget = this.resolveFirebaseTarget();
+        if (!fbTarget.ok) {
+          return respondRename({ ok: false, code: fbTarget.code, error: fbTarget.error }, fbTarget.statusCode);
+        }
+
+        const verifyFn = this.testHooks?.tokenVerifier || verifyFirebaseIdToken;
+        const tokenResult = await verifyFn(tokenMatch[1].trim(), fbTarget.projectId);
+        if (!tokenResult.valid || !tokenResult.claims) {
+          return respondRename({ ok: false, code: 'AUTH_FAILED', error: 'Invalid Firebase ID token.' }, 401);
+        }
+
+        const verifiedUid = tokenResult.claims.uid;
+        const stagingGate = checkStagingAccess({
+          env: this.env as unknown as Record<string, unknown>,
+          uid: verifiedUid,
+          email: tokenResult.claims.email,
+          emailVerified: tokenResult.claims.email_verified,
+        });
+        if (!stagingGate.allowed) {
+          return respondRename({ ok: false, code: stagingGate.code, error: stagingGate.error }, stagingGate.statusCode);
+        }
+
+        const rate = this.rateLimiter.check(`player_rename:${verifiedUid}`, 15, 60000);
+        if (!rate.allowed) {
+          return respondRename(
+            { ok: false, code: 'RATE_LIMITED', error: 'အမည်ပြောင်းလဲမှု ကြိမ်နှုန်း များနေပါသည်။ ခဏစောင့်ပါ။' },
+            429,
+            { 'Retry-After': String(rate.retryAfterSeconds) }
+          );
+        }
+
+        let body: any = null;
+        try {
+          body = await request.json();
+        } catch {
+          return respondRename({ ok: false, code: 'INVALID_JSON', error: 'Invalid JSON request body.' }, 400);
+        }
+
+        const claimedUid =
+          typeof body?.uid === 'string' && body.uid.trim() ? body.uid.trim() : undefined;
+        const onlinePeer = this.players.get(verifiedUid);
+        const renameRes = await this.saveFoundation.renamePlayerInDO({
+          storage: this.state.storage,
+          farmLedger: this.farmLedger,
+          authenticatedUid: verifiedUid,
+          targetUid: claimedUid,
+          newName: body?.newName,
+          fallbackPlayer: onlinePeer
+            ? {
+                name: onlinePeer.playerName,
+                gender: onlinePeer.gender,
+                positionX: onlinePeer.positionX,
+                positionY: onlinePeer.positionY,
+                equippedClothing: onlinePeer.equippedClothing,
+              }
+            : undefined,
+        });
+
+        if (renameRes.ok && renameRes.playerName) {
+          if (onlinePeer) {
+            onlinePeer.playerName = renameRes.playerName;
+            onlinePeer.lastUpdate = Date.now();
+          }
+          const knownChanged = upsertKnownPlayerRecord(this.knownPlayers, {
+            uid: verifiedUid,
+            playerName: renameRes.playerName,
+            gender: onlinePeer?.gender || renameRes.record?.player.gender || 'male',
+            lastSeenAt: Date.now(),
+          });
+          if (knownChanged) {
+            void this.persistKnownPlayers();
+          }
+          this.broadcast({
+            type: 's:player_renamed',
+            payload: {
+              playerId: verifiedUid,
+              playerName: renameRes.playerName,
+              lastNameChangedAt: renameRes.lastNameChangedAt ?? null,
+            },
+          });
+        }
+
+        return respondRename(
+          {
+            ok: renameRes.ok,
+            ...(renameRes.playerName ? { playerName: renameRes.playerName } : {}),
+            ...(renameRes.lastNameChangedAt !== undefined
+              ? { lastNameChangedAt: renameRes.lastNameChangedAt }
+              : {}),
+            ...(renameRes.nextEligibleAt !== undefined
+              ? { nextEligibleAt: renameRes.nextEligibleAt }
+              : {}),
+            ...(renameRes.remainingDays !== undefined
+              ? { remainingDays: renameRes.remainingDays }
+              : {}),
+            ...(renameRes.saveRevision !== undefined
+              ? { saveRevision: renameRes.saveRevision }
+              : {}),
+            ...(renameRes.code ? { code: renameRes.code } : {}),
+            ...(renameRes.error ? { error: renameRes.error } : {}),
+          },
+          renameRes.statusCode
+        );
+      }
+
+      if (url.pathname === '/api/player/public-profile') {
+        const pubCors = buildAuthenticatedSaveCorsHeaders(
+          request.headers.get('Origin'),
+          url.origin
+        );
+        const respondPublic = (body: any, status = 200, extra?: Record<string, string>) =>
+          new Response(JSON.stringify(body), {
+            status,
+            headers: {
+              'Content-Type': 'application/json',
+              'Cache-Control': 'no-store',
+              ...pubCors,
+              ...(extra || {}),
+            },
+          });
+
+        if (request.method === 'OPTIONS') {
+          return new Response(null, {
+            status: 204,
+            headers: { ...pubCors, 'Access-Control-Allow-Methods': 'GET, OPTIONS' },
+          });
+        }
+        if (request.method !== 'GET') {
+          return respondPublic({ ok: false, error: 'Method not allowed.' }, 405);
+        }
+
+        const authHeader = request.headers.get('Authorization') || '';
+        const tokenMatch = authHeader.match(/^Bearer\s+(.+)$/i);
+        if (!tokenMatch || !tokenMatch[1]) {
+          return respondPublic({ ok: false, code: 'AUTH_REQUIRED', error: 'Unauthorized.' }, 401);
+        }
+
+        const fbTarget = this.resolveFirebaseTarget();
+        if (!fbTarget.ok) {
+          return respondPublic({ ok: false, code: fbTarget.code, error: fbTarget.error }, fbTarget.statusCode);
+        }
+
+        const verifyFn = this.testHooks?.tokenVerifier || verifyFirebaseIdToken;
+        const tokenResult = await verifyFn(tokenMatch[1].trim(), fbTarget.projectId);
+        if (!tokenResult.valid || !tokenResult.claims) {
+          return respondPublic({ ok: false, code: 'AUTH_FAILED', error: 'Invalid Firebase ID token.' }, 401);
+        }
+
+        const verifiedUid = tokenResult.claims.uid;
+        const stagingGate = checkStagingAccess({
+          env: this.env as unknown as Record<string, unknown>,
+          uid: verifiedUid,
+          email: tokenResult.claims.email,
+          emailVerified: tokenResult.claims.email_verified,
+        });
+        if (!stagingGate.allowed) {
+          return respondPublic({ ok: false, code: stagingGate.code, error: stagingGate.error }, stagingGate.statusCode);
+        }
+
+        const rate = this.rateLimiter.check(`public_profile:${verifiedUid}`, 60, 60000);
+        if (!rate.allowed) {
+          return respondPublic(
+            { ok: false, code: 'RATE_LIMITED', error: 'Too many profile lookups. Please wait a moment.' },
+            429,
+            { 'Retry-After': String(rate.retryAfterSeconds) }
+          );
+        }
+
+        const targetUid = url.searchParams.get('targetId') || url.searchParams.get('uid') || '';
+        const lookup = await buildServerVerifiedPublicProfile({
+          targetUid,
+          onlinePlayers: this.players,
+          placedBuildings: this.placedBuildings,
+          knownPlayers: this.knownPlayers,
+          storage: this.state.storage,
+        });
+
+        return respondPublic(
+          {
+            ok: lookup.ok,
+            ...(lookup.profile ? { profile: lookup.profile } : {}),
+            ...(lookup.code ? { code: lookup.code } : {}),
+            ...(lookup.reason ? { reason: lookup.reason } : {}),
+          },
+          lookup.statusCode
+        );
+      }
+
       if (url.pathname === '/api/player/save-foundation/status') {
         const statusCors = buildAuthenticatedSaveCorsHeaders(
           request.headers.get('Origin'),
@@ -1810,7 +2031,13 @@ export class GameRoomDO {
         }
 
         const isOwnerUser = isVerifiedOwnerClaims(authResult.claims);
-        const playerName = (profile?.name || authResult.claims.name || 'Settler').slice(0, 16);
+        const existingSavedRecord = await this.saveFoundation.getPlayerSave(this.state.storage, verifiedUid);
+        const playerName = (
+          existingSavedRecord?.player.name ||
+          profile?.name ||
+          authResult.claims.name ||
+          'Settler'
+        ).slice(0, 16);
 
         // Enforce server-side ban check (Owner can never be locked out)
         const banRecord = !isOwnerUser ? this.bannedUsers.get(verifiedUid) : undefined;
@@ -1887,10 +2114,14 @@ export class GameRoomDO {
 
         const gender = profile?.gender === 'female' ? 'female' : 'male';
         const equippedClothing = ClothingSystem.normalizeEquippedClothing(
-          profile?.equippedClothing,
+          profile?.equippedClothing ?? existingSavedRecord?.player.equippedClothing,
           undefined,
           gender
         );
+        const titleState = resolveVerifiedTitleState({
+          ownedTitleIds: existingSavedRecord?.player.ownedTitleIds,
+          equippedTitleId: existingSavedRecord?.player.equippedTitleId,
+        });
         const rawDir = profile?.facingDirection;
         const facingDirection: 'down' | 'left' | 'right' | 'up' =
           rawDir === 'up' || rawDir === 'left' || rawDir === 'right' || rawDir === 'down'
@@ -1905,6 +2136,7 @@ export class GameRoomDO {
           facingDirection,
           movementState: 'idle',
           equippedClothing,
+          equippedTitle: titleState.equippedTitle,
           color: gender === 'female' ? '#10b981' : '#3b82f6',
           lastUpdate: Date.now(),
         };
@@ -3172,7 +3404,7 @@ export class GameRoomDO {
 
         const newRecord = createPlantedCropRecord({
           uid: playerId,
-          ownerName: player?.playerName || this.knownPlayers.get(playerId)?.name || 'Settler',
+          ownerName: player?.playerName || this.knownPlayers.get(playerId)?.playerName || 'Settler',
           tx,
           ty,
           plot: val.plot,
@@ -3411,6 +3643,130 @@ export class GameRoomDO {
             },
           });
         }
+        break;
+      }
+
+      case 'c:rename_player': {
+        const playerId = this.sockets.get(ws);
+        if (!playerId) return;
+        const player = this.players.get(playerId);
+
+        const rate = this.rateLimiter.check(`ws_rename:${playerId}`, 12, 60000);
+        if (!rate.allowed) {
+          ws.send(
+            JSON.stringify({
+              type: 's:rename_result',
+              payload: {
+                ok: false,
+                code: 'RATE_LIMITED',
+                reason: 'ခဏစောင့်ပြီးမှ ထပ်မံကြိုးစားပါ။',
+              },
+            })
+          );
+          return;
+        }
+
+        const renameRes = await this.saveFoundation.renamePlayerInDO({
+          storage: this.state.storage,
+          farmLedger: this.farmLedger,
+          authenticatedUid: playerId,
+          newName: msg.payload?.newName,
+          fallbackPlayer: player
+            ? {
+                name: player.playerName,
+                gender: player.gender,
+                positionX: player.positionX,
+                positionY: player.positionY,
+                equippedClothing: player.equippedClothing,
+              }
+            : undefined,
+        });
+
+        ws.send(
+          JSON.stringify({
+            type: 's:rename_result',
+            payload: {
+              ok: renameRes.ok,
+              playerName: renameRes.playerName,
+              lastNameChangedAt: renameRes.lastNameChangedAt ?? null,
+              nextEligibleAt: renameRes.nextEligibleAt ?? null,
+              remainingDays: renameRes.remainingDays,
+              code: renameRes.code,
+              reason: renameRes.error,
+            },
+          })
+        );
+
+        if (renameRes.ok && renameRes.playerName) {
+          if (player) {
+            player.playerName = renameRes.playerName;
+            player.lastUpdate = Date.now();
+          }
+          const knownChanged = upsertKnownPlayerRecord(this.knownPlayers, {
+            uid: playerId,
+            playerName: renameRes.playerName,
+            gender: player?.gender || renameRes.record?.player.gender || 'male',
+            lastSeenAt: Date.now(),
+          });
+          if (knownChanged) {
+            void this.persistKnownPlayers();
+          }
+          this.broadcast({
+            type: 's:player_renamed',
+            payload: {
+              playerId,
+              playerName: renameRes.playerName,
+              lastNameChangedAt: renameRes.lastNameChangedAt ?? null,
+            },
+          });
+        }
+        break;
+      }
+
+      case 'c:get_public_profile': {
+        const playerId = this.sockets.get(ws);
+        if (!playerId) return;
+        const targetPlayerId =
+          typeof msg.payload?.targetPlayerId === 'string'
+            ? msg.payload.targetPlayerId.trim()
+            : '';
+
+        const rate = this.rateLimiter.check(`ws_pub_prof:${playerId}`, 60, 60000);
+        if (!rate.allowed) {
+          ws.send(
+            JSON.stringify({
+              type: 's:public_profile',
+              payload: {
+                ok: false,
+                targetPlayerId,
+                code: 'RATE_LIMITED',
+                reason: 'ခဏစောင့်ပြီးမှ ထပ်မံကြည့်ရှုပါ။',
+              },
+            })
+          );
+          return;
+        }
+
+        const lookup = await buildServerVerifiedPublicProfile({
+          targetUid: targetPlayerId,
+          onlinePlayers: this.players,
+          placedBuildings: this.placedBuildings,
+          knownPlayers: this.knownPlayers,
+          storage: this.state.storage,
+        });
+
+        ws.send(
+          JSON.stringify({
+            type: 's:public_profile',
+            payload: {
+              ok: lookup.ok,
+              targetPlayerId,
+              ...(lookup.profile ? { profile: lookup.profile } : {}),
+              ...(lookup.code ? { code: lookup.code } : {}),
+              ...(lookup.reason ? { reason: lookup.reason } : {}),
+            },
+          })
+        );
         break;
       }
     }

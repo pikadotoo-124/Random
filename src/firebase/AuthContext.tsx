@@ -10,6 +10,10 @@ import { CloudSaveRequestError, CloudSaveService, DOLoadResult, UserProfileDoc }
 import { fetchLaunchStatus } from './officialLaunchService';
 import { fetchSessionCheck } from './adminService';
 import { ActiveAnnouncement } from '../game/multiplayer/types';
+import {
+  getNameChangeCooldownStatus,
+  validatePlayerName,
+} from '../game/systems/PlayerIdentitySystem';
 import { CloudSyncState, CURRENT_SAVE_VERSION, SaveSystem, SavedGameState } from '../game/systems/SaveSystem';
 
 export interface BanStatusInfo {
@@ -34,7 +38,8 @@ interface AuthContextType {
   signInWithGoogle: () => Promise<void>;
   signOutUser: () => Promise<void>;
   createProfileAndStart: (playerName: string, gender: 'male' | 'female') => Promise<void>;
-  updateName: (newName: string) => Promise<void>;
+  updateName: (newName: string) => Promise<{ playerName: string; lastNameChangedAt: number | null }>;
+  syncAuthoritativeRename: (playerName: string, lastNameChangedAt?: number | null) => void;
   reloadGameState: () => Promise<void>;
   retryInitialLoad: () => Promise<void>;
   retryCloudSave: () => Promise<boolean>;
@@ -628,27 +633,84 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  // Update Player Name
-  const updateName = async (newName: string) => {
-    if (!user || !profile) return;
-    const trimmed = newName.trim();
-    if (trimmed.length < 3 || trimmed.length > 16) {
-      throw new Error('Player Name must be between 3 and 16 characters.');
+  // Sync local auth context state after server-confirmed rename (e.g. via WS or HTTP)
+  const syncAuthoritativeRename = useCallback(
+    (playerName: string, lastNameChangedAt?: number | null) => {
+      if (!mountedRef.current) return;
+      setProfile((prev) =>
+        prev
+          ? {
+              ...prev,
+              playerName,
+              ...(lastNameChangedAt !== undefined ? { lastNameChangedAt } : {}),
+            }
+          : prev
+      );
+      setGameState((prev) =>
+        prev
+          ? {
+              ...prev,
+              player: {
+                ...prev.player,
+                name: playerName,
+                ...(lastNameChangedAt !== undefined ? { lastNameChangedAt } : {}),
+              },
+            }
+          : prev
+      );
+    },
+    []
+  );
+
+  // Update Player Name (Server-Authoritative 30-day cooldown)
+  const updateName = async (
+    newName: string
+  ): Promise<{ playerName: string; lastNameChangedAt: number | null }> => {
+    if (!user || !profile) {
+      throw new Error('အကောင့်ဝင်ရောက်ထားခြင်း မရှိသေးပါ။');
     }
 
-    try {
-      if (CloudSaveService.isDOPrimaryEnabled()) {
-        if (!stagingFirebaseConfigError) {
-          await CloudSaveService.updatePlayerName(user.uid, trimmed).catch(() => undefined);
-        }
-      } else {
-        await CloudSaveService.updatePlayerName(user.uid, trimmed);
-      }
-      setProfile((prev) => (prev ? { ...prev, playerName: trimmed } : null));
-    } catch (err) {
-      console.error('Failed to update name:', err);
-      throw err;
+    const currentCooldownRef =
+      profile.lastNameChangedAt ?? gameState?.player?.lastNameChangedAt ?? null;
+    const validation = validatePlayerName(newName, profile.playerName);
+    if (!validation.valid) {
+      throw new Error(validation.reason || 'အမည် မှားယွင်းနေပါသည်။');
     }
+
+    const localCooldown = getNameChangeCooldownStatus(currentCooldownRef);
+    if (!localCooldown.eligible) {
+      throw new Error(
+        `အမည်ပြောင်းလဲခွင့် ၃၀ ရက် စောင့်ဆိုင်းရန် လိုအပ်ပါသေးသည် (${localCooldown.remainingDays} ရက် ကျန်ပါသေးသည်)။`
+      );
+    }
+
+    if (CloudSaveService.isDOPrimaryEnabled()) {
+      const renameRes = await CloudSaveService.renamePlayerInDO(
+        user.uid,
+        validation.normalizedName
+      );
+      if (!renameRes.ok || !renameRes.playerName) {
+        throw new Error(
+          renameRes.error || 'အမည်ပြောင်းလဲမှု မအောင်မြင်ပါ။ ထပ်မံကြိုးစားပါ။'
+        );
+      }
+
+      const nextName = renameRes.playerName;
+      const nextChangedAt = renameRes.lastNameChangedAt ?? Date.now();
+      syncAuthoritativeRename(nextName, nextChangedAt);
+
+      if (!stagingFirebaseConfigError) {
+        void CloudSaveService.updatePlayerName(user.uid, nextName, nextChangedAt).catch(
+          () => undefined
+        );
+      }
+      return { playerName: nextName, lastNameChangedAt: nextChangedAt };
+    }
+
+    const nowMs = Date.now();
+    await CloudSaveService.updatePlayerName(user.uid, validation.normalizedName, nowMs);
+    syncAuthoritativeRename(validation.normalizedName, nowMs);
+    return { playerName: validation.normalizedName, lastNameChangedAt: nowMs };
   };
 
   // Reload Game State
@@ -721,6 +783,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         signOutUser,
         createProfileAndStart,
         updateName,
+        syncAuthoritativeRename,
         reloadGameState,
         retryInitialLoad,
         retryCloudSave,

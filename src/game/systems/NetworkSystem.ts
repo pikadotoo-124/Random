@@ -23,6 +23,8 @@ import {
   NightMushroomNodeSnapshot,
   PlacedBuilding,
   PlantedCropTileState,
+  PublicPlayerProfile,
+  TitleDefinition,
   WildlifeStateSnapshot,
   WorldClockSnapshot,
 } from '../types';
@@ -43,6 +45,7 @@ export interface RemotePlayer {
   action?: 'gathering' | 'building' | 'fishing' | 'idle';
   actionTool?: ActionToolKind;
   equippedClothing?: EquippedClothingState;
+  equippedTitle?: TitleDefinition | null;
   seatedBenchId?: string;
   seatedSeatIndex?: 0 | 1;
   color: string;
@@ -53,6 +56,9 @@ export type NetworkEventType =
   | 'player_joined'
   | 'player_moved'
   | 'player_outfit'
+  | 'player_renamed'
+  | 'rename_result'
+  | 'public_profile'
   | 'player_left'
   | 'building_placed'
   | 'building_dismantled'
@@ -339,6 +345,7 @@ export class NetworkSystem {
                 undefined,
                 p.gender
               ),
+              equippedTitle: p.equippedTitle ?? null,
               seatedBenchId: p.seatedBenchId,
               seatedSeatIndex: p.seatedSeatIndex,
               color: p.color,
@@ -389,6 +396,7 @@ export class NetworkSystem {
               undefined,
               player.gender
             ),
+            equippedTitle: player.equippedTitle ?? null,
             color: player.color,
           });
         }
@@ -658,6 +666,35 @@ export class NetworkSystem {
           this.farmCropTiles = { ...msg.payload.farmCropTiles };
         }
         this.emit('crop_action_result', msg.payload);
+        break;
+      }
+
+      case 's:rename_result': {
+        if (msg.payload?.ok && msg.payload.playerName && this.cachedAuthData?.profile) {
+          this.cachedAuthData.profile.name = msg.payload.playerName;
+        }
+        this.emit('rename_result', msg.payload);
+        break;
+      }
+
+      case 's:player_renamed': {
+        const { playerId, playerName, lastNameChangedAt } = msg.payload;
+        if (playerId === this.localPlayerId) {
+          if (this.cachedAuthData?.profile) {
+            this.cachedAuthData.profile.name = playerName;
+          }
+        } else {
+          const peer = this.remotePlayers.get(playerId);
+          if (peer) {
+            peer.name = playerName;
+          }
+        }
+        this.emit('player_renamed', { playerId, playerName, lastNameChangedAt });
+        break;
+      }
+
+      case 's:public_profile': {
+        this.emit('public_profile', msg.payload);
         break;
       }
 
@@ -1375,6 +1412,79 @@ export class NetworkSystem {
 
   public harvestCrop(tx: number, ty: number) {
     return this.sendCropAction('c:harvest_crop', { tx, ty });
+  }
+
+  /**
+   * Request a strictly public, server-verified profile for a target player via WebSocket
+   */
+  public requestPublicProfile(
+    targetPlayerId: string,
+    timeoutMs = 5000
+  ): Promise<{ ok: boolean; profile?: PublicPlayerProfile; code?: string; reason?: string }> {
+    const cleanId = targetPlayerId.trim();
+    if (!cleanId || !this.socket || this.socket.readyState !== WebSocket.OPEN) {
+      return Promise.resolve({
+        ok: false,
+        code: 'OFFLINE',
+        reason: 'အွန်လိုင်းဆာဗာနှင့် ချိတ်ဆက်မှု မရှိသေးပါ။',
+      });
+    }
+
+    return new Promise((resolve) => {
+      let done = false;
+      let timer: any = null;
+      let unsubResult: (() => void) | null = null;
+      let unsubStatus: (() => void) | null = null;
+
+      const finish = (res: {
+        ok: boolean;
+        profile?: PublicPlayerProfile;
+        code?: string;
+        reason?: string;
+      }) => {
+        if (done) return;
+        done = true;
+        if (timer) clearTimeout(timer);
+        if (unsubResult) unsubResult();
+        if (unsubStatus) unsubStatus();
+        resolve(res);
+      };
+
+      timer = setTimeout(() => {
+        finish({
+          ok: false,
+          code: 'TIMEOUT',
+          reason: 'ပရိုဖိုင် ဖတ်ယူချိန် ကျော်လွန်သွားပါသည်။',
+        });
+      }, timeoutMs);
+
+      unsubResult = this.on('public_profile', (evt) => {
+        const p = evt.payload;
+        if (!p || p.targetPlayerId !== cleanId) return;
+        finish({
+          ok: Boolean(p.ok),
+          profile: p.profile,
+          code: p.code,
+          reason: p.reason,
+        });
+      });
+
+      unsubStatus = this.on('status_changed', (evt) => {
+        const st = evt.payload?.status || evt.payload;
+        if (st !== 'connected') {
+          finish({
+            ok: false,
+            code: 'OFFLINE',
+            reason: 'ချိတ်ဆက်မှု ပြတ်တောက်သွားပါသည်',
+          });
+        }
+      });
+
+      this.send({
+        type: 'c:get_public_profile',
+        payload: { targetPlayerId: cleanId },
+      });
+    });
   }
 
   /**

@@ -16,6 +16,8 @@ import {
   NightMushroomNodeSnapshot,
   PlacedBuilding,
   PlantedCropTileState,
+  PublicPlayerProfile,
+  TitleDefinition,
   WildlifeKind,
   WildlifeStateSnapshot,
   WorldClockSnapshot,
@@ -32,6 +34,7 @@ export interface PlayerPresenceState {
   animationState?: 'none' | 'gathering' | 'building' | 'fishing';
   actionTool?: ActionToolKind;
   equippedClothing?: EquippedClothingState;
+  equippedTitle?: TitleDefinition | null;
   seatedBenchId?: string;
   seatedSeatIndex?: 0 | 1;
   color: string;
@@ -259,6 +262,18 @@ export type ClientMessage =
         txId?: string;
         tx: number;
         ty: number;
+      };
+    }
+  | {
+      type: 'c:rename_player';
+      payload: {
+        newName: string;
+      };
+    }
+  | {
+      type: 'c:get_public_profile';
+      payload: {
+        targetPlayerId: string;
       };
     };
 
@@ -599,6 +614,36 @@ export type ServerMessage =
         crop?: PlantedCropTileState | null;
         inventorySlots?: InventorySlot[];
         farmCropTiles?: FarmCropTilesMap;
+      };
+    }
+  | {
+      type: 's:rename_result';
+      payload: {
+        ok: boolean;
+        playerName?: string;
+        lastNameChangedAt?: number | null;
+        nextEligibleAt?: number | null;
+        remainingDays?: number;
+        code?: string;
+        reason?: string;
+      };
+    }
+  | {
+      type: 's:player_renamed';
+      payload: {
+        playerId: string;
+        playerName: string;
+        lastNameChangedAt?: number | null;
+      };
+    }
+  | {
+      type: 's:public_profile';
+      payload: {
+        ok: boolean;
+        targetPlayerId: string;
+        profile?: PublicPlayerProfile;
+        code?: string;
+        reason?: string;
       };
     }
   | {

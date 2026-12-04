@@ -12,7 +12,7 @@ export class InventorySystem {
   public coins: number;
   public onUpdate?: () => void;
 
-  constructor(maxSlots = 24, initialCoins = 20) {
+  constructor(maxSlots = 48, initialCoins = 20) {
     this.maxSlots = maxSlots;
     this.coins = initialCoins;
     this.slots = [];

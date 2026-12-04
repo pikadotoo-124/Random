@@ -18,6 +18,7 @@ import {
   PlayerProfile,
   PlayerStats,
   PlayerWorldChanges,
+  PublicPlayerProfile,
 } from '../game/types';
 import { MAP_CONFIG } from '../game/constants';
 import { BuildingSystem } from '../game/systems/BuildingSystem';
@@ -32,6 +33,29 @@ export interface UserProfileDoc {
   createdAt: string;
   lastLoginAt: string;
   gameVersion: number;
+  lastNameChangedAt?: number | null;
+  ownedTitleIds?: string[];
+  equippedTitleId?: string | null;
+}
+
+export interface DORenameResult {
+  ok: boolean;
+  status: number;
+  playerName?: string;
+  lastNameChangedAt?: number | null;
+  nextEligibleAt?: number | null;
+  remainingDays?: number;
+  saveRevision?: number;
+  code?: string;
+  error?: string;
+}
+
+export interface PublicProfileFetchResult {
+  ok: boolean;
+  status: number;
+  profile?: PublicPlayerProfile;
+  code?: string;
+  reason?: string;
 }
 
 export interface PlayerStateDoc {
@@ -453,6 +477,17 @@ export class CloudSaveService {
         typeof data.profile.gameVersion === 'number'
           ? data.profile.gameVersion
           : CURRENT_SAVE_VERSION,
+      lastNameChangedAt:
+        typeof data.profile.lastNameChangedAt === 'number'
+          ? data.profile.lastNameChangedAt
+          : null,
+      ownedTitleIds: Array.isArray(data.profile.ownedTitleIds)
+        ? data.profile.ownedTitleIds
+        : [],
+      equippedTitleId:
+        typeof data.profile.equippedTitleId === 'string'
+          ? data.profile.equippedTitleId
+          : null,
     };
 
     const normalizedState = SaveSystem.migrateGameState(
@@ -581,6 +616,17 @@ export class CloudSaveService {
         typeof data.profile.gameVersion === 'number'
           ? data.profile.gameVersion
           : CURRENT_SAVE_VERSION,
+      lastNameChangedAt:
+        typeof data.profile.lastNameChangedAt === 'number'
+          ? data.profile.lastNameChangedAt
+          : null,
+      ownedTitleIds: Array.isArray(data.profile.ownedTitleIds)
+        ? data.profile.ownedTitleIds
+        : [],
+      equippedTitleId:
+        typeof data.profile.equippedTitleId === 'string'
+          ? data.profile.equippedTitleId
+          : null,
     };
 
     return {
@@ -655,14 +701,222 @@ export class CloudSaveService {
   }
 
   /**
-   * Update player name in profile
+   * Authoritative 30-day player rename via POST /api/player/rename.
    */
-  public static async updatePlayerName(uid: string, newName: string): Promise<void> {
+  public static async renamePlayerInDO(
+    uid: string,
+    newName: string,
+    options?: Pick<CloudSaveOptions, 'baseUrlOverride' | 'idTokenOverride' | 'fetchImpl'>
+  ): Promise<DORenameResult> {
+    const fetchFn = options?.fetchImpl || fetch;
+    const base =
+      options?.baseUrlOverride !== undefined
+        ? options.baseUrlOverride
+        : resolveServerHttpBaseUrl();
+
+    const { idToken, currentUser } = await this.resolveAuthToken(uid, options);
+    let idTokenForRetry = idToken;
+
+    const postRename = async (token: string, allowNetworkRetry = true): Promise<Response> => {
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      let timedOut = false;
+      const timer = controller
+        ? setTimeout(() => {
+            timedOut = true;
+            controller.abort();
+          }, 10000)
+        : null;
+      try {
+        return await fetchFn(`${base}/api/player/rename`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ uid, newName: newName.trim() }),
+          cache: 'no-store',
+          ...(controller ? { signal: controller.signal } : {}),
+        });
+      } catch (networkErr: any) {
+        if (allowNetworkRetry && !timedOut) {
+          await this.waitForBackendWarmup(Boolean(options?.fetchImpl));
+          return postRename(token, false);
+        }
+        return {
+          ok: false,
+          status: 0,
+          headers: new Headers(),
+          text: async () =>
+            JSON.stringify({
+              ok: false,
+              code: 'NETWORK_ERROR',
+              error: this.formatNetworkErrorMessage(networkErr, timedOut, 'updating player name'),
+            }),
+        } as unknown as Response;
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    };
+
+    let res = await postRename(idToken);
+    if (res.status === 401 && !options?.idTokenOverride && currentUser && currentUser.uid === uid) {
+      const refreshed = await currentUser.getIdToken(true).catch(() => '');
+      if (refreshed) {
+        idTokenForRetry = refreshed;
+        res = await postRename(refreshed);
+      }
+    }
+
+    let parsed = await this.parseJsonResponse(res);
+    if (this.isTransientHtmlWarmup(res.status, parsed.isNonJsonHtmlFallback)) {
+      await this.waitForBackendWarmup(Boolean(options?.fetchImpl));
+      res = await postRename(idTokenForRetry);
+      parsed = await this.parseJsonResponse(res);
+    }
+
+    const { data, isNonJsonHtmlFallback } = parsed;
+    if (isNonJsonHtmlFallback || !data || typeof data !== 'object') {
+      return {
+        ok: false,
+        status: res.status || 503,
+        code: 'BACKEND_ROUTE_UNAVAILABLE',
+        error: 'ဆာဗာနှင့် ချိတ်ဆက်၍ အမည်ပြောင်းလဲ၍ မရနိုင်သေးပါ။',
+      };
+    }
+
+    return {
+      ok: Boolean(res.ok && data.ok),
+      status: res.status,
+      playerName: typeof data.playerName === 'string' ? data.playerName : undefined,
+      lastNameChangedAt:
+        typeof data.lastNameChangedAt === 'number' ? data.lastNameChangedAt : null,
+      nextEligibleAt:
+        typeof data.nextEligibleAt === 'number' ? data.nextEligibleAt : null,
+      remainingDays: typeof data.remainingDays === 'number' ? data.remainingDays : undefined,
+      saveRevision: typeof data.saveRevision === 'number' ? data.saveRevision : undefined,
+      code: typeof data.code === 'string' ? data.code : undefined,
+      error: typeof data.error === 'string' ? data.error : undefined,
+    };
+  }
+
+  /**
+   * Fetches strictly public-only player profile via GET /api/player/public-profile.
+   */
+  public static async fetchPublicProfile(
+    uid: string,
+    targetPlayerId: string,
+    options?: Pick<CloudSaveOptions, 'baseUrlOverride' | 'idTokenOverride' | 'fetchImpl'>
+  ): Promise<PublicProfileFetchResult> {
+    const cleanTarget = targetPlayerId.trim();
+    if (!cleanTarget) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'INVALID_TARGET_UID',
+        reason: 'ကစားသမား ID မှားယွင်းနေပါသည်။',
+      };
+    }
+
+    const fetchFn = options?.fetchImpl || fetch;
+    const base =
+      options?.baseUrlOverride !== undefined
+        ? options.baseUrlOverride
+        : resolveServerHttpBaseUrl();
+
+    const { idToken, currentUser } = await this.resolveAuthToken(uid, options);
+    let idTokenForRetry = idToken;
+
+    const getProfile = async (token: string, allowNetworkRetry = true): Promise<Response> => {
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      let timedOut = false;
+      const timer = controller
+        ? setTimeout(() => {
+            timedOut = true;
+            controller.abort();
+          }, 8000)
+        : null;
+      try {
+        return await fetchFn(
+          `${base}/api/player/public-profile?targetId=${encodeURIComponent(cleanTarget)}`,
+          {
+            method: 'GET',
+            headers: {
+              Authorization: `Bearer ${token}`,
+            },
+            cache: 'no-store',
+            ...(controller ? { signal: controller.signal } : {}),
+          }
+        );
+      } catch (networkErr: any) {
+        if (allowNetworkRetry && !timedOut) {
+          await this.waitForBackendWarmup(Boolean(options?.fetchImpl));
+          return getProfile(token, false);
+        }
+        return {
+          ok: false,
+          status: 0,
+          headers: new Headers(),
+          text: async () =>
+            JSON.stringify({
+              ok: false,
+              code: 'NETWORK_ERROR',
+              reason: this.formatNetworkErrorMessage(networkErr, timedOut, 'loading public profile'),
+            }),
+        } as unknown as Response;
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    };
+
+    let res = await getProfile(idToken);
+    if (res.status === 401 && !options?.idTokenOverride && currentUser && currentUser.uid === uid) {
+      const refreshed = await currentUser.getIdToken(true).catch(() => '');
+      if (refreshed) {
+        idTokenForRetry = refreshed;
+        res = await getProfile(refreshed);
+      }
+    }
+
+    let parsed = await this.parseJsonResponse(res);
+    if (this.isTransientHtmlWarmup(res.status, parsed.isNonJsonHtmlFallback)) {
+      await this.waitForBackendWarmup(Boolean(options?.fetchImpl));
+      res = await getProfile(idTokenForRetry);
+      parsed = await this.parseJsonResponse(res);
+    }
+
+    const { data, isNonJsonHtmlFallback } = parsed;
+    if (isNonJsonHtmlFallback || !data || typeof data !== 'object') {
+      return {
+        ok: false,
+        status: res.status || 503,
+        code: 'BACKEND_ROUTE_UNAVAILABLE',
+        reason: 'အများမြင် ပရိုဖိုင် ဖတ်ယူ၍ မရနိုင်သေးပါ။',
+      };
+    }
+
+    return {
+      ok: Boolean(res.ok && data.ok),
+      status: res.status,
+      profile: data.profile as PublicPlayerProfile | undefined,
+      code: typeof data.code === 'string' ? data.code : undefined,
+      reason: typeof data.reason === 'string' ? data.reason : undefined,
+    };
+  }
+
+  /**
+   * Update player name in Firestore profile (legacy / secondary sync)
+   */
+  public static async updatePlayerName(
+    uid: string,
+    newName: string,
+    lastNameChangedAt?: number
+  ): Promise<void> {
     this.assertClientFirestoreAllowed();
     const path = `users/${uid}`;
     try {
       await updateDoc(doc(db, 'users', uid), {
         playerName: newName.trim(),
+        ...(typeof lastNameChangedAt === 'number' ? { lastNameChangedAt } : {}),
       });
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, path);

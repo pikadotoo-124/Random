@@ -7,6 +7,12 @@ import firebaseAppletConfig from '../../firebase-applet-config.json';
 import { MAP_CONFIG } from '../../src/game/constants';
 import { ClothingSystem } from '../../src/game/systems/ClothingSystem';
 import {
+  getNameChangeCooldownStatus,
+  NAME_CHANGE_COOLDOWN_MS,
+  validatePlayerName,
+} from '../../src/game/systems/PlayerIdentitySystem';
+import { resolveVerifiedTitleState } from '../../src/game/systems/TitleSystem';
+import {
   EquippedClothingState,
   FacingDirection,
   FarmPlotOwnersMap,
@@ -53,6 +59,7 @@ const VALID_TOOLS = new Set<string>([
   'pickaxe_basic',
   'scythe_basic',
   'rod_basic',
+  'hunting_spear',
 ]);
 
 export interface DOStorageAdapter {
@@ -82,6 +89,11 @@ export interface DOPlayerSaveRecord {
     currentTool: string | null;
     facingDirection: FacingDirection;
     equippedClothing: EquippedClothingState;
+    lastNameChangedAt?: number | null;
+    ownedTitleIds?: string[];
+    equippedTitleId?: string | null;
+    ownedVehicleIds?: string[];
+    ownedOtherAssetIds?: string[];
   };
   position: {
     tileX: number;
@@ -206,6 +218,19 @@ export interface DOPlayerSaveWriteResult {
   storageKey: string;
   saveRevision: number;
   lastSavedAt: string;
+  record?: DOPlayerSaveRecord;
+}
+
+export interface DORenamePlayerResult {
+  ok: boolean;
+  statusCode: number;
+  code?: string;
+  error?: string;
+  playerName?: string;
+  lastNameChangedAt?: number | null;
+  nextEligibleAt?: number | null;
+  remainingDays?: number;
+  saveRevision?: number;
   record?: DOPlayerSaveRecord;
 }
 
@@ -1048,10 +1073,13 @@ export class PlayerSaveFoundationService {
             : params.input.gender === 'male'
             ? 'male'
             : existing?.player.gender || 'male';
-        const name =
-          typeof params.input.playerName === 'string' && params.input.playerName.trim()
-            ? params.input.playerName.trim().slice(0, 16)
-            : existing?.player.name || 'Settler';
+        // Security: Once a player save exists in DO, /api/player/save NEVER mutates player.name;
+        // renames must pass through the authoritative 30-day cooldown rename endpoint.
+        const name = existing?.player.name
+          ? existing.player.name
+          : typeof params.input.playerName === 'string' && params.input.playerName.trim()
+          ? params.input.playerName.trim().slice(0, 16)
+          : 'Settler';
         const facingDirection = normalizeDirection(
           params.input.facingDirection ?? existing?.position.facingDirection
         );
@@ -1101,6 +1129,19 @@ export class PlayerSaveFoundationService {
             currentTool,
             facingDirection,
             equippedClothing,
+            lastNameChangedAt: existing?.player.lastNameChangedAt ?? null,
+            ...(Array.isArray(existing?.player.ownedTitleIds)
+              ? { ownedTitleIds: [...existing.player.ownedTitleIds] }
+              : {}),
+            ...(existing?.player.equippedTitleId !== undefined
+              ? { equippedTitleId: existing.player.equippedTitleId }
+              : {}),
+            ...(Array.isArray(existing?.player.ownedVehicleIds)
+              ? { ownedVehicleIds: [...existing.player.ownedVehicleIds] }
+              : {}),
+            ...(Array.isArray(existing?.player.ownedOtherAssetIds)
+              ? { ownedOtherAssetIds: [...existing.player.ownedOtherAssetIds] }
+              : {}),
           },
           position: {
             tileX: clampCoord(params.input.positionX, 'x', existing?.position.tileX ?? 30),
@@ -1559,6 +1600,182 @@ export class PlayerSaveFoundationService {
       }
     }
   }
+
+  /**
+   * Authoritative 30-day player name change handler.
+   * Failed validations, cooldown locks, UID mismatches, or storage write errors NEVER consume cooldown.
+   */
+  public async renamePlayerInDO(params: {
+    storage: DOStorageAdapter;
+    farmLedger?: FarmPlotServerLedger;
+    authenticatedUid: string | null | undefined;
+    targetUid?: string | null;
+    newName: unknown;
+    nowMs?: number;
+    fallbackPlayer?: {
+      name: string;
+      gender: 'male' | 'female';
+      positionX?: number;
+      positionY?: number;
+      equippedClothing?: EquippedClothingState;
+    };
+  }): Promise<DORenamePlayerResult> {
+    const access = validateAuthenticatedUidAccess({
+      authenticatedUid: params.authenticatedUid,
+      targetUid: params.targetUid,
+    });
+    if (!access.ok) {
+      return {
+        ok: false,
+        statusCode: access.statusCode,
+        code: access.code,
+        error: access.error,
+      };
+    }
+
+    const uid = access.uid;
+    const storageKey = getPlayerSaveStorageKey(uid);
+    const prevTail = this.saveTailByUid.get(uid) || Promise.resolve();
+
+    const task = prevTail
+      .catch(() => undefined)
+      .then(async (): Promise<DORenamePlayerResult> => {
+        const nowMs =
+          typeof params.nowMs === 'number' && Number.isFinite(params.nowMs) && params.nowMs > 0
+            ? Math.floor(params.nowMs)
+            : Date.now();
+
+        const existing = await this.getPlayerSave(params.storage, uid);
+        const currentName = existing?.player.name || params.fallbackPlayer?.name;
+
+        if (!existing && !params.fallbackPlayer) {
+          return {
+            ok: false,
+            statusCode: 404,
+            code: 'PLAYER_SAVE_NOT_FOUND',
+            error: 'ကစားသမား Save အချက်အလက် မတွေ့ရှိသေးပါ။',
+          };
+        }
+
+        const validation = validatePlayerName(params.newName, currentName);
+        if (!validation.valid) {
+          return {
+            ok: false,
+            statusCode: 400,
+            code: validation.code || 'INVALID_NAME',
+            error: validation.reason || 'အမည် မှားယွင်းနေပါသည်။',
+            lastNameChangedAt: existing?.player.lastNameChangedAt ?? null,
+          };
+        }
+
+        const cooldown = getNameChangeCooldownStatus(existing?.player.lastNameChangedAt, nowMs);
+        if (!cooldown.eligible) {
+          return {
+            ok: false,
+            statusCode: 429,
+            code: 'NAME_CHANGE_COOLDOWN',
+            error: `အမည်ပြောင်းလဲခွင့် ၃၀ ရက် စောင့်ဆိုင်းရန် လိုအပ်ပါသေးသည် (${cooldown.remainingDays} ရက် ကျန်ပါသေးသည်)။`,
+            lastNameChangedAt: cooldown.lastChangedAt,
+            nextEligibleAt: cooldown.nextEligibleAt,
+            remainingDays: cooldown.remainingDays,
+          };
+        }
+
+        const nowIso = new Date(nowMs).toISOString();
+        const gender: 'male' | 'female' =
+          existing?.player.gender || (params.fallbackPlayer?.gender === 'female' ? 'female' : 'male');
+
+        const baseRecord: DOPlayerSaveRecord = existing
+          ? existing
+          : {
+              schemaVersion: FOUNDATION_SAVE_VERSION,
+              uid,
+              saveRevision: 0,
+              lastSavedAt: nowIso,
+              lastClientTimestamp: nowMs,
+              currentZone: 'Central Plaza (Main City)',
+              player: {
+                name: params.fallbackPlayer?.name || 'Settler',
+                gender,
+                skinTone: gender === 'female' ? '#f59e0b' : '#d97706',
+                hairColor: gender === 'female' ? '#78350f' : '#292524',
+                clothesColor: gender === 'female' ? '#10b981' : '#3b82f6',
+                currentTool: 'axe_basic',
+                facingDirection: 'down',
+                equippedClothing: ClothingSystem.normalizeEquippedClothing(
+                  params.fallbackPlayer?.equippedClothing,
+                  params.farmLedger?.getPlayerOwnedClothing(uid),
+                  gender
+                ),
+                lastNameChangedAt: null,
+              },
+              position: {
+                tileX: clampCoord(params.fallbackPlayer?.positionX, 'x', 30),
+                tileY: clampCoord(params.fallbackPlayer?.positionY, 'y', 30),
+                facingDirection: 'down',
+              },
+              playerStats: getDefaultStats(),
+              playerWorldChanges: {
+                tutorialCompleted: false,
+                discoveredZones: ['Central Plaza (Main City)'],
+              },
+              migration: {
+                status: 'active_do_primary',
+                source: 'do_direct',
+                migratedAt: nowIso,
+                economyPreservedFromDO: params.farmLedger
+                  ? params.farmLedger.isEconomyFullyVerified(uid)
+                  : false,
+                legacyPersonalBuildingsCount: 0,
+              },
+            };
+
+        const nextRevision = (baseRecord.saveRevision || 0) + 1;
+        const updatedRecord: DOPlayerSaveRecord = {
+          ...baseRecord,
+          saveRevision: nextRevision,
+          lastSavedAt: nowIso,
+          lastClientTimestamp: Math.max(nowMs, baseRecord.lastClientTimestamp || 0),
+          player: {
+            ...baseRecord.player,
+            name: validation.normalizedName,
+            lastNameChangedAt: nowMs,
+          },
+        };
+
+        try {
+          await params.storage.put(storageKey, updatedRecord);
+        } catch (err: any) {
+          return {
+            ok: false,
+            statusCode: 500,
+            code: 'DO_SAVE_FAILED',
+            error: err?.message || 'အမည်အသစ် သိမ်းဆည်းရာတွင် အမှားဖြစ်ပေါ်နေပါသည်။',
+            lastNameChangedAt: existing?.player.lastNameChangedAt ?? null,
+          };
+        }
+
+        return {
+          ok: true,
+          statusCode: 200,
+          playerName: validation.normalizedName,
+          lastNameChangedAt: nowMs,
+          nextEligibleAt: nowMs + NAME_CHANGE_COOLDOWN_MS,
+          remainingDays: 0,
+          saveRevision: nextRevision,
+          record: updatedRecord,
+        };
+      });
+
+    this.saveTailByUid.set(uid, task);
+    try {
+      return await task;
+    } finally {
+      if (this.saveTailByUid.get(uid) === task) {
+        this.saveTailByUid.delete(uid);
+      }
+    }
+  }
 }
 
 /**
@@ -1582,6 +1799,10 @@ export function buildHydratedClientBundleFromDO(params: {
     authoritativeOwnedClothing,
     record.player.gender
   );
+  const titleState = resolveVerifiedTitleState({
+    ownedTitleIds: record.player.ownedTitleIds,
+    equippedTitleId: record.player.equippedTitleId,
+  });
 
   const ownersMap = farmLedger.serializeOwners();
   const ownedFarmPlots = Object.values(ownersMap)
@@ -1607,6 +1828,9 @@ export function buildHydratedClientBundleFromDO(params: {
       createdAt: record.migration?.migratedAt || record.lastSavedAt,
       lastLoginAt: new Date().toISOString(),
       gameVersion: FOUNDATION_SAVE_VERSION,
+      lastNameChangedAt: record.player.lastNameChangedAt ?? null,
+      ownedTitleIds: titleState.ownedTitleIds,
+      equippedTitleId: titleState.equippedTitleId,
     },
     gameState: {
       version: FOUNDATION_SAVE_VERSION,
@@ -1617,6 +1841,15 @@ export function buildHydratedClientBundleFromDO(params: {
         coins: authoritativeGold,
         ownedClothing: authoritativeOwnedClothing,
         equippedClothing: authoritativeEquipped,
+        lastNameChangedAt: record.player.lastNameChangedAt ?? null,
+        ownedTitleIds: titleState.ownedTitleIds,
+        equippedTitleId: titleState.equippedTitleId,
+        ownedVehicleIds: Array.isArray(record.player.ownedVehicleIds)
+          ? [...record.player.ownedVehicleIds]
+          : [],
+        ownedOtherAssetIds: Array.isArray(record.player.ownedOtherAssetIds)
+          ? [...record.player.ownedOtherAssetIds]
+          : [],
       },
       position: {
         ...record.position,

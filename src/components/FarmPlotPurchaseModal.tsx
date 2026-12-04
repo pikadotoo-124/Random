@@ -25,6 +25,11 @@ interface FarmPlotPurchaseModalProps {
   currentUserId?: string;
   playerCoins: number;
   connectionStatus: ConnectionStatus;
+  cropSummary?: {
+    plantedCount: number;
+    dryCount: number;
+    readyCount: number;
+  };
   onPurchase: (plotId: string) => Promise<{
     ok: boolean;
     message: string;
@@ -35,6 +40,7 @@ interface FarmPlotPurchaseModalProps {
     message: string;
   }>;
   onBuildFence: () => void;
+  onOpenBagForSeeds?: () => void;
   onClose: () => void;
 }
 
@@ -47,9 +53,11 @@ export const FarmPlotPurchaseModal: React.FC<FarmPlotPurchaseModalProps> = ({
   currentUserId,
   playerCoins,
   connectionStatus,
+  cropSummary,
   onPurchase,
   onWaterPlot,
   onBuildFence,
+  onOpenBagForSeeds,
   onClose,
 }) => {
   const [isPurchasing, setIsPurchasing] = useState(false);
@@ -257,6 +265,24 @@ export const FarmPlotPurchaseModal: React.FC<FarmPlotPurchaseModalProps> = ({
                 )}
               </div>
             )}
+
+            {isOwned && cropSummary && (
+              <div className="pt-2 border-t border-[#342d24] flex items-center justify-between gap-2 text-xs flex-wrap">
+                <span className="text-[#b7ad9d] flex items-center gap-1.5">
+                  <Sprout size={13} className="text-emerald-400 shrink-0" />
+                  <span>စိုက်ပျိုးထားသော သီးနှံ</span>
+                </span>
+                <div className="flex items-center gap-2 font-mono font-semibold text-stone-200">
+                  <span>{cropSummary.plantedCount} ပင်</span>
+                  {cropSummary.readyCount > 0 && (
+                    <span className="text-amber-300">✨ {cropSummary.readyCount} ရိတ်သိမ်းနိုင်</span>
+                  )}
+                  {cropSummary.dryCount > 0 && (
+                    <span className="text-sky-300">💧 {cropSummary.dryCount} ရေလို</span>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Ownership Rules Hint */}
@@ -332,13 +358,26 @@ export const FarmPlotPurchaseModal: React.FC<FarmPlotPurchaseModalProps> = ({
                 </button>
               )}
               <div className="flex flex-col sm:flex-row gap-2">
+                {onOpenBagForSeeds && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenBagForSeeds();
+                    }}
+                    className={`flex-1 py-2.5 px-4 min-h-[44px] rounded-xl text-xs font-bold flex items-center justify-center gap-2 ${UI_THEME.primaryAmberBtn}`}
+                  >
+                    <Sprout size={16} />
+                    <span>မျိုးစေ့စိုက်ပျိုးမည်</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
                     onClose();
                     onBuildFence();
                   }}
-                  className={`flex-1 py-2.5 px-4 rounded-xl text-xs font-bold flex items-center justify-center gap-2 ${UI_THEME.primaryGreenBtn}`}
+                  className={`flex-1 py-2.5 px-4 min-h-[44px] rounded-xl text-xs font-bold flex items-center justify-center gap-2 ${UI_THEME.primaryGreenBtn}`}
                 >
                   <Fence size={16} />
                   <span>ခြံစည်းရိုး ဆောက်လုပ်မည်</span>
@@ -346,7 +385,7 @@ export const FarmPlotPurchaseModal: React.FC<FarmPlotPurchaseModalProps> = ({
                 <button
                   type="button"
                   onClick={onClose}
-                  className="px-4 py-2.5 rounded-xl text-xs font-semibold bg-[#27221b] hover:bg-[#352d24] border border-[#463c2f] text-stone-200 transition cursor-pointer"
+                  className="px-4 py-2.5 min-h-[44px] rounded-xl text-xs font-semibold bg-[#27221b] hover:bg-[#352d24] border border-[#463c2f] text-stone-200 transition cursor-pointer"
                 >
                   ပိတ်မည်
                 </button>
