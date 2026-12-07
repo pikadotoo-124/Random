@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { BuildingType, FenceRotation, PlacedBuilding } from '../types';
+import { BuildingType, FenceGateBuildingType, FenceRotation, LampBuildingType, PlacedBuilding } from '../types';
 import { InventorySystem } from './InventorySystem';
 import { MapSystem } from './MapSystem';
 
@@ -24,9 +24,29 @@ export const FENCE_RAW_FIBER_COST = 1;
 
 export type ModularFenceType =
   | 'fence_wood'
-  | 'fence_gate'
+  | FenceGateBuildingType
   | 'fence_gate_post'
   | 'fence_corner_post';
+
+export const FENCE_GATE_TYPES: readonly FenceGateBuildingType[] = [
+  'fence_gate',
+  'fence_gate_tall',
+  'fence_gate_double',
+  'fence_gate_decorative',
+  'fence_gate_heavy',
+];
+
+export const VALID_LAMP_TYPES: readonly LampBuildingType[] = [
+  'lantern',
+  'lamp_tall_wood',
+  'lamp_rustic_farm',
+  'lamp_garden',
+  'lamp_stone_wood',
+  'lamp_fence_small',
+];
+
+const FENCE_GATE_SET = new Set<string>(FENCE_GATE_TYPES);
+const LAMP_TYPE_SET = new Set<string>(VALID_LAMP_TYPES);
 
 export interface FenceVisualMaskInfo {
   mask: number;
@@ -52,21 +72,29 @@ export function normalizeFenceRotation(rot?: number): FenceRotation {
   return (((Math.round(rot) % 4) + 4) % 4) as FenceRotation;
 }
 
+export function isFenceGateType(type: BuildingType | string | undefined | null): type is FenceGateBuildingType {
+  return typeof type === 'string' && FENCE_GATE_SET.has(type);
+}
+
+export function isLampBuildingType(type: BuildingType | string | undefined | null): type is LampBuildingType {
+  return typeof type === 'string' && LAMP_TYPE_SET.has(type);
+}
+
 export function isFenceBuildingType(type: BuildingType | string): type is ModularFenceType {
   return (
     type === 'fence_wood' ||
-    type === 'fence_gate' ||
+    isFenceGateType(type) ||
     type === 'fence_gate_post' ||
     type === 'fence_corner_post'
   );
 }
 
-export function isFenceGateType(type: BuildingType | string): boolean {
-  return type === 'fence_gate';
-}
-
 export function isFencePostType(type: BuildingType | string): boolean {
   return type === 'fence_gate_post' || type === 'fence_corner_post';
+}
+
+export function getCornerPostLampOverlayTextureKey(lampType: LampBuildingType): string {
+  return `fx_corner_lamp_${lampType}`;
 }
 
 export function buildFenceCoordSet(
@@ -83,7 +111,7 @@ export function buildFenceCoordSet(
 
 /**
  * Computes isometric connection bitmask and visual texture key for modular fence components
- * (`fence_wood`, `fence_gate`, `fence_gate_post`, `fence_corner_post`) at `(tileX, tileY)`.
+ * (`fence_wood`, all fence gates, `fence_gate_post`, `fence_corner_post`) at `(tileX, tileY)`.
  */
 export function computeFenceConnectionMask(
   buildingsOrSet: ReadonlyArray<Pick<PlacedBuilding, 'type' | 'tileX' | 'tileY'>> | ReadonlySet<string>,
@@ -108,10 +136,10 @@ export function computeFenceConnectionMask(
   const braced = normRot >= 2;
   const fallbackMask = normRot % 2 === 0 ? FENCE_BIT_NW | FENCE_BIT_SE : FENCE_BIT_NE | FENCE_BIT_SW;
 
-  if (type === 'fence_gate') {
+  if (isFenceGateType(type)) {
     const axis = normRot % 2 === 0 ? 'nw_se' : 'ne_sw';
     const mask = rawMask === 0 ? fallbackMask : rawMask;
-    const textureKey = `obj_fence_gate_${isOpen ? 'open' : 'closed'}_${axis}`;
+    const textureKey = `obj_${type}_${isOpen ? 'open' : 'closed'}_${axis}`;
     return {
       mask,
       rawMask,
@@ -158,6 +186,14 @@ export function getFenceRawMaterialRequirement(fenceType: ModularFenceType = 'fe
   switch (fenceType) {
     case 'fence_gate':
       return { wood: 3, stone: 1, fiber: 1 };
+    case 'fence_gate_tall':
+      return { wood: 4, stone: 2, fiber: 1 };
+    case 'fence_gate_double':
+      return { wood: 5, stone: 2, fiber: 2 };
+    case 'fence_gate_decorative':
+      return { wood: 4, stone: 2, fiber: 2 };
+    case 'fence_gate_heavy':
+      return { wood: 6, stone: 3, fiber: 2 };
     case 'fence_gate_post':
       return { wood: 2, stone: 1, fiber: 0 };
     case 'fence_corner_post':

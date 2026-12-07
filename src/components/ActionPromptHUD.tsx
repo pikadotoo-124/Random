@@ -97,6 +97,10 @@ export const ActionPromptHUD: React.FC<ActionPromptHUDProps> = ({
         return <Signpost className="text-amber-300" size={14} />;
       case 'farm_plot':
         return <Sprout className="text-emerald-400" size={14} />;
+      case 'farmer_shop':
+        return <Sprout className="text-emerald-400" size={14} />;
+      case 'water_well':
+        return <Droplets className="text-sky-400" size={14} />;
       case 'crop_plant':
         return <Sprout className="text-emerald-400" size={14} />;
       case 'crop_water':

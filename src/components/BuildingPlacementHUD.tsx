@@ -4,7 +4,8 @@
  */
 
 import React from 'react';
-import { Check, X, Move, AlertCircle, MapPin, RotateCw } from 'lucide-react';
+import { Check, X, Move, AlertCircle, MapPin, RotateCw, Sparkles } from 'lucide-react';
+import { getModularBuildingSpec } from '../game/data/BuildingCatalog';
 import { isFenceBuildingType } from '../game/systems/FenceTopology';
 import { BuildingType, FenceRotation } from '../game/types';
 import { UI_THEME } from './uiTheme';
@@ -18,6 +19,7 @@ interface BuildingPlacementHUDProps {
   valid: boolean;
   reason?: string;
   stockLabel?: string;
+  comboHint?: string;
   onRotate?: () => void;
   onConfirm: () => void;
   onCancel: () => void;
@@ -32,43 +34,16 @@ export const BuildingPlacementHUD: React.FC<BuildingPlacementHUDProps> = ({
   valid,
   reason,
   stockLabel,
+  comboHint,
   onRotate,
   onConfirm,
   onCancel,
 }) => {
-  const getBuildingLabel = (type: BuildingType) => {
-    switch (type) {
-      case 'house_small':
-        return { name: 'သစ်သားအိမ်ငယ်', size: '၂×၂', icon: '🏡' };
-      case 'house_medium':
-        return { name: 'နှစ်ထပ်သစ်သားအိမ်', size: '၃×၂', icon: '🏘️' };
-      case 'house_large':
-        return { name: 'စံအိမ်ကြီး', size: '၃×၃', icon: '🏰' };
-      case 'fence_wood':
-        return { name: 'သစ်သားခြံစည်းရိုး', size: '၁×၁', icon: '🪵' };
-      case 'fence_gate':
-        return { name: 'ခြံစည်းရိုးတံခါး (Gate)', size: '၁×၁', icon: '🚪' };
-      case 'fence_gate_post':
-        return { name: 'ခြံတံခါးတိုင်', size: '၁×၁', icon: '🪵' };
-      case 'fence_corner_post':
-        return { name: 'ခြံထောင့်တိုင်', size: '၁×၁', icon: '🧱' };
-      case 'campfire':
-        return { name: 'မီးဖို', size: '၁×၁', icon: '🔥' };
-      case 'storage_box':
-        return { name: 'သိုလှောင်သေတ္တာ', size: '၁×၁', icon: '📦' };
-      case 'lantern':
-        return { name: 'မီးအိမ်တိုင်', size: '၁×၁', icon: '🏮' };
-      case 'decor_bench':
-        return { name: 'ဥယျာဉ်ထိုင်ခုံ', size: '၁×၁', icon: '🪑' };
-      case 'decor_flower_pot':
-        return { name: 'ပန်းအိုးအလှ', size: '၁×၁', icon: '🪴' };
-      case 'decor_flowerbed':
-        return { name: 'ပန်းခင်းငယ်', size: '၁×၁', icon: '🌷' };
-      case 'decor_flower_stand':
-        return { name: 'ပန်းစင်အလှ', size: '၁×၁', icon: '💐' };
-      default:
-        return { name: 'အဆောက်အအုံ', size: '၁×၁', icon: '🏗️' };
-    }
+  const spec = getModularBuildingSpec(buildingType);
+  const info = {
+    name: spec?.title || 'အဆောက်အအုံ',
+    size: spec?.sizeLabel || '၁×၁',
+    icon: spec?.icon || '🏗️',
   };
 
   const getRotationLabel = (rot: FenceRotation) => {
@@ -86,7 +61,6 @@ export const BuildingPlacementHUD: React.FC<BuildingPlacementHUDProps> = ({
     }
   };
 
-  const info = getBuildingLabel(buildingType);
   const isFence = isFenceBuildingType(buildingType);
 
   const stopProp = (e: React.SyntheticEvent) => {
@@ -140,6 +114,14 @@ export const BuildingPlacementHUD: React.FC<BuildingPlacementHUDProps> = ({
             </span>
           </div>
         </div>
+
+        {/* Combo Hint Banner (Lamp onto Fence Corner Post) */}
+        {valid && comboHint && (
+          <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-[11px] sm:text-xs font-semibold border bg-amber-950/60 border-amber-500/50 text-amber-200">
+            <Sparkles size={14} className="text-amber-300 shrink-0" />
+            <span className="leading-snug">{comboHint}</span>
+          </div>
+        )}
 
         {/* Validation Status */}
         <div

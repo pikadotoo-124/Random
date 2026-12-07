@@ -444,10 +444,23 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
                       <div className="flex items-center justify-center sm:justify-start gap-1.5">
                         <input
                           type="text"
+                          autoFocus
                           value={nameInput}
                           onChange={(e) => {
                             setNameInput(e.target.value);
                             setNameError(null);
+                          }}
+                          onKeyDown={(e) => {
+                            e.stopPropagation();
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              void handleSaveName();
+                            } else if (e.key === 'Escape') {
+                              e.preventDefault();
+                              setIsEditingName(false);
+                              setNameInput(playerProfile.name);
+                              setNameError(null);
+                            }
                           }}
                           minLength={PLAYER_NAME_MIN_LENGTH}
                           maxLength={PLAYER_NAME_MAX_LENGTH}

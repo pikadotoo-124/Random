@@ -12,13 +12,19 @@ import {
   ChatMessage,
 } from '../../src/game/multiplayer/types';
 import { MAP_CONFIG } from '../../src/game/constants';
-import { FarmCropTilesMap, FarmPlotWaterStateMap, PlacedBuilding } from '../../src/game/types';
+import { FarmCropTilesMap, FarmPlotWaterStateMap, LampBuildingType, PlacedBuilding } from '../../src/game/types';
 import { ClothingSystem } from '../../src/game/systems/ClothingSystem';
 import { resolveVerifiedTitleState } from '../../src/game/systems/TitleSystem';
 import { LAKESIDE_DOUBLE_BENCHES, getLakesideBenchById } from '../../src/game/data/LakesideBenches';
-import { isFenceBuildingType, normalizeFenceRotation } from '../../src/game/systems/FenceTopology';
+import {
+  isFenceBuildingType,
+  isFenceGateType,
+  isLampBuildingType,
+  normalizeFenceRotation,
+} from '../../src/game/systems/FenceTopology';
 import {
   createAuthoritativeServerMap,
+  findAttachableCornerPost,
   getAuthoritativeFootprint,
   validateDismantleAction,
   validateServerOrClientBuild,
@@ -58,6 +64,8 @@ import {
   normalizeFarmPlotWaterState,
   waterFarmPlotManual,
 } from '../world/worldClockAndWeather';
+import { FARMING_SERVICE_ZONE } from '../../src/game/farming/wateringConfig';
+import { sanitizeOwnerName } from '../../src/game/systems/FarmPlotOwnershipSystem';
 import {
   createPlantedCropRecord,
   normalizeFarmCropTiles,
@@ -65,6 +73,7 @@ import {
   validateHarvestCropTarget,
   validatePlantCropTarget,
   waterAllCropsInPlot,
+  waterSelectedCropTilesBatch,
   waterSingleCropTile,
 } from '../farm/cropGrowthService';
 import { ResourceSystem } from '../../src/game/systems/ResourceSystem';
@@ -202,6 +211,7 @@ export class GameRoomDO {
         savedSaveRevisions,
         savedFarmWaterState,
         savedFarmCropTiles,
+        savedWaterBalances,
       ] = await Promise.all([
         this.state.storage.get<any>('farmPlotOwners'),
         this.state.storage.get<Record<string, number>>('playerGoldBalances'),
@@ -210,12 +220,14 @@ export class GameRoomDO {
         this.state.storage.get<Record<string, number>>('playerSaveRevisions'),
         this.state.storage.get<any>('farmPlotWaterState'),
         this.state.storage.get<any>('farmCropTiles'),
+        this.state.storage.get<Record<string, number>>('playerWaterBalances'),
       ]);
       this.farmLedger.hydrateFromStorage(
         savedPlotOwners,
         savedGoldBalances,
         savedInventories,
-        savedOwnedClothing
+        savedOwnedClothing,
+        savedWaterBalances
       );
       this.farmLedger.hydrateSaveRevisions(savedSaveRevisions);
       this.farmPlotWaterState = normalizeFarmPlotWaterState(savedFarmWaterState);
@@ -298,6 +310,19 @@ export class GameRoomDO {
       this.state.storage.put('playerInventories', payload.inventories),
       this.state.storage.put('playerOwnedClothing', payload.ownedClothing),
     ]);
+  }
+
+  private async resolveAuthoritativeOwnerName(playerId: string): Promise<string> {
+    const onlineName = this.players.get(playerId)?.playerName;
+    if (onlineName && onlineName.trim()) {
+      return sanitizeOwnerName(onlineName, 'Settler');
+    }
+    const knownName = this.knownPlayers.get(playerId)?.playerName;
+    if (knownName && knownName.trim()) {
+      return sanitizeOwnerName(knownName, 'Settler');
+    }
+    const savedRecord = await this.saveFoundation.getPlayerSave(this.state.storage, playerId);
+    return sanitizeOwnerName(savedRecord?.player.name, 'Settler');
   }
 
   public getPlayerSaveStorageKey(uid: string): string {
@@ -1395,6 +1420,16 @@ export class GameRoomDO {
           if (knownChanged) {
             void this.persistKnownPlayers();
           }
+          let buildingsUpdated = false;
+          for (const b of this.placedBuildings) {
+            if (b.ownerId === verifiedUid && b.placedBy !== renameRes.playerName) {
+              b.placedBy = renameRes.playerName;
+              buildingsUpdated = true;
+            }
+          }
+          if (buildingsUpdated) {
+            void this.state.storage.put('placedBuildings', this.placedBuildings);
+          }
           this.broadcast({
             type: 's:player_renamed',
             payload: {
@@ -2178,6 +2213,10 @@ export class GameRoomDO {
           farmPlotOwners: this.farmLedger.serializeOwners(),
           farmPlotWaterState: { ...this.farmPlotWaterState },
           farmCropTiles: reconcileAllCropsWithClock({ crops: this.farmCropTiles, clock: joinClock }).nextCrops,
+          playerWater: (() => {
+            const w = this.farmLedger.getPlayerWaterState(verifiedUid);
+            return { units: w.units, maxUnits: w.maxUnits };
+          })(),
           worldClock: joinClock,
           wildlife: this.wildlifeAuthority.getWildlifeSnapshot(),
           nightMushrooms: this.wildlifeAuthority.getNightMushroomsSnapshot(),
@@ -2456,7 +2495,7 @@ export class GameRoomDO {
         const { building, useRawFenceMaterials } = msg.payload || ({} as any);
         if (!building || typeof building.id !== 'string') return;
 
-        const player = this.players.get(playerId);
+        const authoritativePlacedBy = await this.resolveAuthoritativeOwnerName(playerId);
         const existingIdx = this.placedBuildings.findIndex((b) => b.id === building.id);
         const isMove = existingIdx !== -1;
         const prevBuilding = isMove ? this.placedBuildings[existingIdx] : undefined;
@@ -2465,10 +2504,15 @@ export class GameRoomDO {
           tileX: Math.round(building.tileX),
           tileY: Math.round(building.tileY),
           ownerId: playerId,
-          placedBy: building.placedBy || player?.playerName || playerId,
+          placedBy: authoritativePlacedBy,
           rotation: isFenceBuildingType(building.type) ? normalizeFenceRotation(building.rotation) : 0,
-          ...(building.type === 'fence_gate'
+          ...(isFenceGateType(building.type)
             ? { isOpen: isMove ? Boolean(prevBuilding?.isOpen) : Boolean(building.isOpen) }
+            : {}),
+          ...(building.type === 'fence_corner_post' &&
+          isMove &&
+          isLampBuildingType(prevBuilding?.attachedLampType)
+            ? { attachedLampType: prevBuilding!.attachedLampType }
             : {}),
           storage:
             building.type === 'storage_box'
@@ -2477,6 +2521,9 @@ export class GameRoomDO {
                 : []
               : undefined,
         };
+        if (building.type !== 'fence_corner_post') {
+          delete sanitizedBuilding.attachedLampType;
+        }
         const fp = getAuthoritativeFootprint(sanitizedBuilding.type);
         sanitizedBuilding.width = fp.width;
         sanitizedBuilding.height = fp.height;
@@ -2517,6 +2564,17 @@ export class GameRoomDO {
           return;
         }
 
+        const attachTarget = !isMove
+          ? findAttachableCornerPost(
+              this.placedBuildings,
+              sanitizedBuilding.type,
+              sanitizedBuilding.tileX,
+              sanitizedBuilding.tileY,
+              playerId
+            )
+          : null;
+        const broadcastBuilding = attachTarget || sanitizedBuilding;
+
         const commitRes = await this.farmLedger.commitBuildWithWorldAtomic({
           uid: playerId,
           buildingType: sanitizedBuilding.type,
@@ -2525,6 +2583,8 @@ export class GameRoomDO {
           commitWorld: () => {
             if (isMove) {
               this.placedBuildings[existingIdx] = sanitizedBuilding;
+            } else if (attachTarget && isLampBuildingType(sanitizedBuilding.type)) {
+              attachTarget.attachedLampType = sanitizedBuilding.type as LampBuildingType;
             } else {
               this.placedBuildings.push(sanitizedBuilding);
             }
@@ -2532,6 +2592,8 @@ export class GameRoomDO {
           rollbackWorld: () => {
             if (isMove && prevBuilding) {
               this.placedBuildings[existingIdx] = prevBuilding;
+            } else if (attachTarget) {
+              delete attachTarget.attachedLampType;
             } else if (!isMove) {
               const rmIdx = this.placedBuildings.findIndex((b) => b.id === sanitizedBuilding.id);
               if (rmIdx !== -1) this.placedBuildings.splice(rmIdx, 1);
@@ -2587,7 +2649,7 @@ export class GameRoomDO {
         const buildMsg: ServerMessage = {
           type: 's:building_placed',
           payload: {
-            building: sanitizedBuilding,
+            building: broadcastBuilding,
           },
         };
         this.broadcast(buildMsg);
@@ -2638,6 +2700,10 @@ export class GameRoomDO {
         const dismantleRes = await this.farmLedger.commitDismantleWithWorldAtomic({
           uid: playerId,
           buildingType: target.type,
+          extraRefundItem:
+            target.type === 'fence_corner_post' && isLampBuildingType(target.attachedLampType)
+              ? target.attachedLampType
+              : undefined,
           commitWorld: () => {
             const currentIdx = this.placedBuildings.findIndex((b) => b.id === buildingId);
             if (currentIdx !== -1) this.placedBuildings.splice(currentIdx, 1);
@@ -2907,10 +2973,17 @@ export class GameRoomDO {
             ]);
           },
         });
+        const postWaterState = this.farmLedger.getPlayerWaterState(playerId);
         ws.send(
           JSON.stringify({
             type: 's:farm_plot_purchase_result',
-            payload: result,
+            payload: {
+              ...result,
+              playerWater: {
+                units: postWaterState.units,
+                maxUnits: postWaterState.maxUnits,
+              },
+            },
           })
         );
         if (result.ok && result.owner) {
@@ -3009,7 +3082,7 @@ export class GameRoomDO {
         if (!buildingId) return;
 
         const target = this.placedBuildings.find((b) => b.id === buildingId);
-        if (!target || target.type !== 'fence_gate') return;
+        if (!target || !isFenceGateType(target.type)) return;
 
         if (Math.hypot(player.positionX - target.tileX, player.positionY - target.tileY) > 4.2) {
           ws.send(
@@ -3464,6 +3537,70 @@ export class GameRoomDO {
         break;
       }
 
+      case 'c:well_fetch_water': {
+        const playerId = this.sockets.get(ws);
+        if (!playerId) return;
+        const player = this.players.get(playerId);
+        if (!player) return;
+
+        const txId = typeof msg.payload?.txId === 'string' ? msg.payload.txId : undefined;
+        const rate = this.rateLimiter.check(`well_fetch:${playerId}`, 30, 60000);
+        if (!rate.allowed) {
+          const curWater = this.farmLedger.getPlayerWaterState(playerId);
+          ws.send(
+            JSON.stringify({
+              type: 's:well_fetch_result',
+              payload: {
+                ok: false,
+                txId,
+                waterUnits: curWater.units,
+                maxWaterUnits: curWater.maxUnits,
+                code: 'RATE_LIMITED',
+                reason: 'ခဏစောင့်ပြီးမှ ရေခပ်ပါ',
+              },
+            })
+          );
+          return;
+        }
+
+        const dist = Math.hypot(
+          player.positionX - FARMING_SERVICE_ZONE.well.tileX,
+          player.positionY - FARMING_SERVICE_ZONE.well.tileY
+        );
+        if (dist > 3.2) {
+          const curWater = this.farmLedger.getPlayerWaterState(playerId);
+          ws.send(
+            JSON.stringify({
+              type: 's:well_fetch_result',
+              payload: {
+                ok: false,
+                txId,
+                waterUnits: curWater.units,
+                maxWaterUnits: curWater.maxUnits,
+                code: 'WELL_TOO_FAR',
+                reason: '💧 ရွာရေတွင်း (35, 87) အနီးသို့ သွားပြီးမှ ရေခပ်ပါ',
+              },
+            })
+          );
+          return;
+        }
+
+        const fetchRes = await this.farmLedger.fetchWaterFromWellAtomic({
+          uid: playerId,
+          txId,
+          persist: async (waterBalances) => {
+            await this.state.storage.put('playerWaterBalances', waterBalances);
+          },
+        });
+        ws.send(
+          JSON.stringify({
+            type: 's:well_fetch_result',
+            payload: fetchRes,
+          })
+        );
+        break;
+      }
+
       case 'c:water_crop': {
         const playerId = this.sockets.get(ws);
         if (!playerId) return;
@@ -3473,6 +3610,7 @@ export class GameRoomDO {
 
         const rate = this.rateLimiter.check(`crop_act:${playerId}`, 90, 60000);
         if (!rate.allowed) {
+          const curWater = this.farmLedger.getPlayerWaterState(playerId);
           ws.send(
             JSON.stringify({
               type: 's:crop_action_result',
@@ -3482,6 +3620,8 @@ export class GameRoomDO {
                 action: 'water',
                 tx,
                 ty,
+                waterUnits: curWater.units,
+                maxWaterUnits: curWater.maxUnits,
                 code: 'RATE_LIMITED',
                 reason: 'ခဏစောင့်ပြီးမှ ရေလောင်းပါ',
               },
@@ -3492,40 +3632,140 @@ export class GameRoomDO {
 
         const now = Date.now();
         const clock = getServerWorldClockSnapshot(now);
-        const waterRes = waterSingleCropTile({
-          uid: playerId,
-          tx,
-          ty,
-          owners: this.farmLedger.serializeOwners(),
-          crops: this.farmCropTiles,
-          clock,
-          nowMs: now,
-        });
+        const prevSnapshot = { ...this.farmCropTiles };
+        let lastWorldCrop: any = null;
 
-        if (waterRes.ok && waterRes.changed) {
-          this.farmCropTiles = waterRes.nextCrops;
-          await this.state.storage.put('farmCropTiles', this.farmCropTiles);
-        }
+        const commitRes = await this.farmLedger.consumeWaterAndWaterSingleCropAtomic({
+          uid: playerId,
+          commitWorld: () => {
+            const waterRes = waterSingleCropTile({
+              uid: playerId,
+              tx,
+              ty,
+              owners: this.farmLedger.serializeOwners(),
+              crops: this.farmCropTiles,
+              clock,
+              nowMs: now,
+            });
+            lastWorldCrop = waterRes.crop || null;
+            if (waterRes.ok && waterRes.changed) {
+              this.farmCropTiles = waterRes.nextCrops;
+            }
+            return waterRes;
+          },
+          rollbackWorld: () => {
+            this.farmCropTiles = prevSnapshot;
+          },
+          persist: async (waterBalances) => {
+            await Promise.all([
+              this.state.storage.put('farmCropTiles', this.farmCropTiles),
+              this.state.storage.put('playerWaterBalances', waterBalances),
+            ]);
+          },
+        });
 
         ws.send(
           JSON.stringify({
             type: 's:crop_action_result',
             payload: {
-              ok: waterRes.ok,
+              ok: commitRes.ok,
               txId,
               action: 'water',
               tx,
               ty,
-              cropId: waterRes.crop?.cropId,
-              code: waterRes.code,
-              reason: waterRes.reason,
-              crop: waterRes.crop || null,
+              cropId: lastWorldCrop?.cropId,
+              waterUnits: commitRes.waterUnits,
+              maxWaterUnits: commitRes.maxWaterUnits,
+              code: commitRes.code,
+              reason: commitRes.reason,
+              crop: lastWorldCrop,
               farmCropTiles: { ...this.farmCropTiles },
             },
           })
         );
 
-        if (waterRes.ok && waterRes.changed) {
+        if (commitRes.ok) {
+          this.broadcast({
+            type: 's:farm_crops_sync',
+            payload: {
+              farmCropTiles: { ...this.farmCropTiles },
+            },
+          });
+        }
+        break;
+      }
+
+      case 'c:water_crops_batch': {
+        const playerId = this.sockets.get(ws);
+        if (!playerId) return;
+        const txId = typeof msg.payload?.txId === 'string' ? msg.payload.txId : undefined;
+        const rawTiles = Array.isArray(msg.payload?.tiles) ? msg.payload.tiles : [];
+
+        const rate = this.rateLimiter.check(`crop_batch:${playerId}`, 30, 60000);
+        if (!rate.allowed) {
+          const curWater = this.farmLedger.getPlayerWaterState(playerId);
+          ws.send(
+            JSON.stringify({
+              type: 's:water_batch_result',
+              payload: {
+                ok: false,
+                txId,
+                wateredTiles: [],
+                count: 0,
+                waterUnits: curWater.units,
+                maxWaterUnits: curWater.maxUnits,
+                code: 'RATE_LIMITED',
+                reason: 'ခဏစောင့်ပြီးမှ ရေလောင်းပါ',
+              },
+            })
+          );
+          return;
+        }
+
+        const now = Date.now();
+        const clock = getServerWorldClockSnapshot(now);
+        const prevSnapshot = { ...this.farmCropTiles };
+
+        const batchRes = await this.farmLedger.waterCropsBatchAtomic({
+          uid: playerId,
+          txId,
+          executeBatch: (availableWaterUnits) => {
+            const res = waterSelectedCropTilesBatch({
+              uid: playerId,
+              tiles: rawTiles,
+              owners: this.farmLedger.serializeOwners(),
+              crops: this.farmCropTiles,
+              clock,
+              availableWaterUnits,
+              nowMs: now,
+            });
+            if (res.ok && res.changed) {
+              this.farmCropTiles = res.nextCrops;
+            }
+            return res;
+          },
+          rollbackWorld: () => {
+            this.farmCropTiles = prevSnapshot;
+          },
+          persist: async (waterBalances) => {
+            await Promise.all([
+              this.state.storage.put('farmCropTiles', this.farmCropTiles),
+              this.state.storage.put('playerWaterBalances', waterBalances),
+            ]);
+          },
+        });
+
+        ws.send(
+          JSON.stringify({
+            type: 's:water_batch_result',
+            payload: {
+              ...batchRes,
+              farmCropTiles: { ...this.farmCropTiles },
+            },
+          })
+        );
+
+        if (batchRes.ok && batchRes.count > 0 && !batchRes.deduplicated) {
           this.broadcast({
             type: 's:farm_crops_sync',
             payload: {
@@ -3710,6 +3950,16 @@ export class GameRoomDO {
           });
           if (knownChanged) {
             void this.persistKnownPlayers();
+          }
+          let buildingsUpdated = false;
+          for (const b of this.placedBuildings) {
+            if (b.ownerId === playerId && b.placedBy !== renameRes.playerName) {
+              b.placedBy = renameRes.playerName;
+              buildingsUpdated = true;
+            }
+          }
+          if (buildingsUpdated) {
+            void this.state.storage.put('placedBuildings', this.placedBuildings);
           }
           this.broadcast({
             type: 's:player_renamed',

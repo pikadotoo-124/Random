@@ -4,7 +4,7 @@
  */
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Ban, Loader2, Megaphone, X } from 'lucide-react';
+import { Ban, Droplets, Loader2, Megaphone, X } from 'lucide-react';
 import { ChatBox } from './components/ChatBox';
 import { ActionPromptHUD } from './components/ActionPromptHUD';
 import { AdminPanelModal } from './components/AdminPanelModal';
@@ -23,7 +23,6 @@ import { SettingsModal } from './components/SettingsModal';
 import { ShopModal } from './components/ShopModal';
 import { StorageBoxModal } from './components/StorageBoxModal';
 import { TopNavHUD } from './components/TopNavHUD';
-import { CompassHUD } from './components/CompassHUD';
 import { WorldMapModal } from './components/WorldMapModal';
 import { UI_THEME } from './components/uiTheme';
 import type { BuildMenuCategoryId } from './game/data/BuildingCatalog';
@@ -31,7 +30,7 @@ import { CropSeedItemId, getCropBySeedItemId } from './game/farming/cropCatalog'
 import { AuthProvider, useAuth } from './firebase/AuthContext';
 import { CloudSaveService } from './firebase/cloudSaveService';
 import { auth } from './firebase/config';
-import { GameManager } from './game/GameManager';
+import { GameManager, SelectiveWateringHudState } from './game/GameManager';
 import { ActiveAnnouncement, ChatMessage, ConnectionStatus } from './game/multiplayer/types';
 import type { FishingHudState } from './game/scenes/WorldScene';
 import { RemotePlayer } from './game/systems/NetworkSystem';
@@ -138,6 +137,7 @@ function GamePlay() {
     | 'food'
     | 'building'
     | 'shop'
+    | 'farmer_shop'
     | 'shop_info'
     | 'clothing_shop'
     | 'map'
@@ -156,6 +156,15 @@ function GamePlay() {
   const [farmPlotWaterState, setFarmPlotWaterState] = useState<FarmPlotWaterStateMap>({});
   const [farmCropTiles, setFarmCropTiles] = useState<FarmCropTilesMap>({});
   const [activeSeedItemId, setActiveSeedItemId] = useState<CropSeedItemId | null>(null);
+  const [waterState, setWaterState] = useState<{ units: number; maxUnits: number }>({
+    units: 0,
+    maxUnits: 0,
+  });
+  const [selectiveWateringState, setSelectiveWateringState] =
+    useState<SelectiveWateringHudState | null>(null);
+  const [isWaterConfirmOpen, setIsWaterConfirmOpen] = useState<boolean>(false);
+  const [isWaterBatchSubmitting, setIsWaterBatchSubmitting] = useState<boolean>(false);
+  const [waterBatchFeedback, setWaterBatchFeedback] = useState<string | null>(null);
   const [activeBuildingPiece, setActiveBuildingPiece] = useState<BuildingType | null>(null);
   const [placementStatus, setPlacementStatus] = useState<{
     active: boolean;
@@ -167,6 +176,7 @@ function GamePlay() {
     valid: boolean;
     reason?: string;
     stockLabel?: string;
+    comboHint?: string;
   } | null>(null);
   const [placementNotice, setPlacementNotice] = useState<{
     message: string;
@@ -354,6 +364,17 @@ function GamePlay() {
     gm.onPlantingSeedChange = (seedId) => {
       setActiveSeedItemId(seedId);
     };
+    gm.onWaterStateChanged = (nextWater) => {
+      setWaterState(nextWater);
+    };
+    gm.onSelectiveWateringStateChanged = (nextSel) => {
+      setSelectiveWateringState(nextSel.active ? nextSel : null);
+      if (!nextSel.active) {
+        setIsWaterConfirmOpen(false);
+        setWaterBatchFeedback(null);
+      }
+    };
+    setWaterState(gm.getWaterState());
     gm.initGame('phaser-canvas-container');
 
     // Subscribe to inventory updates (shop, crafting, chest transfer, building)
@@ -511,6 +532,9 @@ function GamePlay() {
       gm.networkSystem.on('player_renamed', (evt) => {
         const { playerId, playerName, lastNameChangedAt } = evt.payload || {};
         if (!playerId || typeof playerName !== 'string') return;
+        setSelectedManageBuilding((prev) =>
+          prev && prev.ownerId === playerId ? { ...prev, placedBy: playerName } : prev
+        );
         if (playerId === user.uid) {
           syncAuthoritativeRename(playerName, lastNameChangedAt);
           setPlayerProfile((prev) => ({
@@ -573,6 +597,13 @@ function GamePlay() {
             'ဘားနဘီ ကုန်စုံဆိုင်သို့ သွားပါ',
             'ဆိုင်အနီးသို့ ရောက်မှသာ ဝယ်/ရောင်းပြုလုပ်နိုင်ပါသည်'
           );
+          return;
+        }
+        if (modal === 'farmer_shop') {
+          if (!gm.worldScene?.isNearFarmerNpc) {
+            return;
+          }
+          setActiveModal('farmer_shop');
           return;
         }
         if (modal === 'clothing_shop' && !gm.worldScene?.isNearClothingShop) {
@@ -783,6 +814,7 @@ function GamePlay() {
         isChatOpen ||
         selectedManageBuilding ||
         selectedFarmPlot ||
+        isWaterConfirmOpen ||
         roomFullNotice ||
         kickedNotice
     );
@@ -793,15 +825,17 @@ function GamePlay() {
     isChatOpen,
     selectedManageBuilding,
     selectedFarmPlot,
+    isWaterConfirmOpen,
     roomFullNotice,
     kickedNotice,
   ]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement)?.tagName?.toLowerCase();
-      if (tag === 'input' || tag === 'textarea') {
-        if (e.key === 'Escape') {
+      const targetEl = e.target as HTMLElement | null;
+      const tag = targetEl?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || targetEl?.isContentEditable) {
+        if (e.key === 'Escape' && isChatOpen) {
           setIsChatOpen(false);
         }
         return;
@@ -813,13 +847,17 @@ function GamePlay() {
           !selectedPublicTarget &&
           !selectedManageBuilding &&
           !selectedFarmPlot &&
+          !isWaterConfirmOpen &&
           !roomFullNotice
         ) {
           e.preventDefault();
           handleToggleChat();
         }
       } else if (e.key === 'Escape') {
-        if (selectedFarmPlot) {
+        if (isWaterConfirmOpen) {
+          setIsWaterConfirmOpen(false);
+          setWaterBatchFeedback(null);
+        } else if (selectedFarmPlot) {
           setSelectedFarmPlot(null);
         } else if (selectedManageBuilding) {
           setSelectedManageBuilding(null);
@@ -829,6 +867,8 @@ function GamePlay() {
           setIsChatOpen(false);
         } else if (activeModal) {
           setActiveModal(null);
+        } else if (selectiveWateringState?.active) {
+          gameManagerRef.current?.setSelectiveWateringMode(false);
         }
       }
     };
@@ -842,6 +882,8 @@ function GamePlay() {
     isChatOpen,
     selectedManageBuilding,
     selectedFarmPlot,
+    isWaterConfirmOpen,
+    selectiveWateringState?.active,
     roomFullNotice,
   ]);
 
@@ -862,6 +904,7 @@ function GamePlay() {
       selectedPublicTarget ||
       selectedManageBuilding ||
       selectedFarmPlot ||
+      isWaterConfirmOpen ||
       roomFullNotice ||
       kickedNotice
   );
@@ -915,8 +958,36 @@ function GamePlay() {
         isModalOpen={isAnyOverlayOpen}
       />
 
-      {/* 2.05 Isometric World Compass HUD */}
-      <CompassHUD coords={playerCoords} />
+      {/* 2.05 Carried Water Bucket Indicator (only when player owns farm plots or carries water; Compass removed from gameplay HUD) */}
+      {!isAnyOverlayOpen &&
+        !isBuildActive &&
+        !selectiveWateringState?.active &&
+        (waterState.maxUnits > 0 || waterState.units > 0) && (
+          <div
+            onTouchStart={(e) => e.stopPropagation()}
+            onPointerDown={(e) => e.stopPropagation()}
+            className="fixed top-[56px] sm:top-[64px] left-2.5 sm:left-3 z-20 pointer-events-auto"
+            style={{
+              paddingLeft: 'env(safe-area-inset-left)',
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => gameManagerRef.current?.setSelectiveWateringMode(true)}
+              aria-label="သယ်ဆောင်ထားသော ရေပုံး — ရွေးချယ်ရေလောင်းရန် နှိပ်ပါ"
+              title="ရေလောင်းမည့် မြေကွက်များ ရွေးချယ်ရန် နှိပ်ပါ"
+              className={`flex items-center gap-1.5 ${UI_THEME.hudPill} border-cyan-500/45 hover:border-cyan-400 px-3 py-1.5 min-h-[40px] text-xs font-bold text-cyan-200 hover:bg-[#1e272b]/95 transition active:scale-95 cursor-pointer shadow-lg`}
+            >
+              <Droplets size={14} className="text-cyan-400 shrink-0" />
+              <span className="font-mono tabular-nums">
+                {waterState.units}/{waterState.maxUnits}
+              </span>
+              <span className="hidden sm:inline text-[11px] text-cyan-100/90 font-semibold">
+                ရေလောင်းရန်
+              </span>
+            </button>
+          </div>
+        )}
 
       {/* 2A. Live Game Announcement Banner (takes zero space when no announcement is active) */}
       {activeAnnouncement && activeAnnouncement.id !== dismissedAnnouncementId && (
@@ -1166,25 +1237,44 @@ function GamePlay() {
       {activeModal === 'shop' && gameManagerRef.current && gameManagerRef.current.worldScene?.isNearShop && (
         <ShopModal
           key={`shop-${shopInitialCategory}`}
+          shopMode="town_center"
           inventory={gameManagerRef.current.inventorySystem}
           initialCategory={shopInitialCategory}
           isOnlineShopAvailable={connectionStatus === 'connected' && economyLedgersVerified}
-          onExecuteTrade={(action, itemId, quantity) =>
-            gameManagerRef.current!.executeShopItemTrade(action, itemId, quantity)
+          onExecuteTrade={(action, itemId, quantity, shopSource) =>
+            gameManagerRef.current!.executeShopItemTrade(action, itemId, quantity, shopSource)
           }
           onClose={() => setActiveModal(null)}
         />
       )}
 
+      {/* 7A-NPC. Farmer NPC Seed Shop (Accessible ONLY near Farmer Thomas at 39,90) */}
+      {activeModal === 'farmer_shop' &&
+        gameManagerRef.current &&
+        gameManagerRef.current.worldScene?.isNearFarmerNpc && (
+          <ShopModal
+            key="farmer-npc-shop"
+            shopMode="farmer_npc"
+            inventory={gameManagerRef.current.inventorySystem}
+            initialCategory="seeds"
+            isOnlineShopAvailable={connectionStatus === 'connected' && economyLedgersVerified}
+            onExecuteTrade={(action, itemId, quantity, shopSource) =>
+              gameManagerRef.current!.executeShopItemTrade(action, itemId, quantity, shopSource)
+            }
+            onClose={() => setActiveModal(null)}
+          />
+        )}
+
       {/* 7A. Standalone Read-Only Shop Directory Modal */}
       {activeModal === 'shop_info' && gameManagerRef.current && (
         <ShopModal
+          shopMode="town_center"
           inventory={gameManagerRef.current.inventorySystem}
           isOnlineShopAvailable={false}
           initialTab="info"
           infoOnly
-          onExecuteTrade={(action, itemId, quantity) =>
-            gameManagerRef.current!.executeShopItemTrade(action, itemId, quantity)
+          onExecuteTrade={(action, itemId, quantity, shopSource) =>
+            gameManagerRef.current!.executeShopItemTrade(action, itemId, quantity, shopSource)
           }
           onClose={() => setActiveModal(null)}
         />
@@ -1334,6 +1424,7 @@ function GamePlay() {
           valid={placementStatus.valid}
           reason={placementStatus.reason}
           stockLabel={placementStatus.stockLabel}
+          comboHint={placementStatus.comboHint}
           onRotate={handleRotateBuildPreview}
           onConfirm={() => {
             gameManagerRef.current?.confirmBuildPlacement();
@@ -1347,6 +1438,7 @@ function GamePlay() {
         !activeModal &&
         !selectedManageBuilding &&
         !selectedFarmPlot &&
+        !isWaterConfirmOpen &&
         gameManagerRef.current && (() => {
           const seedSpec = getCropBySeedItemId(activeSeedItemId);
           const seedQty = gameManagerRef.current!.inventorySystem.getItemCount(activeSeedItemId);
@@ -1381,6 +1473,192 @@ function GamePlay() {
             </div>
           );
         })()}
+
+      {/* 12C. Selective Crop Watering Mode HUD Bar */}
+      {selectiveWateringState?.active && !isAnyOverlayOpen && !isBuildActive && (
+        <div
+          className="fixed top-[106px] sm:top-20 left-1/2 -translate-x-1/2 z-30 max-w-lg w-[94%] pointer-events-auto"
+          onTouchStart={(e) => e.stopPropagation()}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <div className={`${UI_THEME.hudPill} border-cyan-500/60 px-3.5 py-2.5 space-y-2 shadow-2xl`}>
+            <div className="flex items-center justify-between gap-2.5 flex-wrap">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="w-8 h-8 rounded-lg bg-cyan-500/20 border border-cyan-400/45 flex items-center justify-center text-cyan-300 shrink-0">
+                  <Droplets size={16} />
+                </div>
+                <div className="min-w-0 leading-snug">
+                  <div className="text-xs font-bold text-cyan-100 truncate font-mono tabular-nums">
+                    💧 ရေပုံး: {selectiveWateringState.currentWater}/{selectiveWateringState.maxCapacity} · ရွေးပြီး {selectiveWateringState.selectedCount} ကွက်
+                  </div>
+                  <div className="text-[11px] text-[#c7beae] truncate">
+                    {selectiveWateringState.currentWater <= 0
+                      ? 'ရေပုံးထဲ ရေမရှိသေးပါ — ရွာရေတွင်း (35, 87) မှ ရေခပ်ပါ'
+                      : 'ရေလိုအပ်သော သီးနှံအကွက်များကို နှိပ်၍ ရွေးချယ်ပါ'}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  disabled={selectiveWateringState.selectedCount <= 0}
+                  onClick={() => {
+                    setWaterBatchFeedback(null);
+                    setIsWaterConfirmOpen(true);
+                  }}
+                  className={`px-3 py-2 min-h-[44px] rounded-xl text-xs font-bold whitespace-nowrap ${
+                    selectiveWateringState.selectedCount > 0
+                      ? 'bg-gradient-to-r from-sky-600 to-cyan-600 hover:from-sky-500 hover:to-cyan-500 text-white border border-sky-400/45 shadow-md active:scale-95 cursor-pointer'
+                      : UI_THEME.disabledBtn
+                  }`}
+                >
+                  💧 ရေလောင်းမည် ({selectiveWateringState.selectedCount})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => gameManagerRef.current?.setSelectiveWateringMode(false)}
+                  className="px-3 py-2 min-h-[44px] rounded-xl bg-[#27221b] hover:bg-rose-950/60 border border-[#453c30] hover:border-rose-500/45 text-xs font-bold text-stone-100 whitespace-nowrap cursor-pointer"
+                >
+                  မလုပ်တော့ပါ
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 12D. Selective Watering Confirmation Modal */}
+      {isWaterConfirmOpen && selectiveWateringState && (
+        <div
+          className={UI_THEME.backdrop}
+          onClick={() => {
+            if (!isWaterBatchSubmitting) {
+              setIsWaterConfirmOpen(false);
+              setWaterBatchFeedback(null);
+            }
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={`${UI_THEME.panel} max-w-md p-5 sm:p-6 space-y-4`}
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-cyan-950/75 border border-cyan-500/45 flex items-center justify-center text-cyan-300 shrink-0">
+                  <Droplets size={20} />
+                </div>
+                <div className="min-w-0">
+                  <h2 className="text-base font-bold text-white leading-snug">
+                    💧 ရွေးချယ်ရေလောင်းမှု အတည်ပြုရန်
+                  </h2>
+                  <p className="text-xs text-[#b7ad9d] leading-snug">
+                    အောက်ပါ ရေပမာဏနှင့် သီးနှံကွက်များကို စစ်ဆေးပါ
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isWaterBatchSubmitting}
+                onClick={() => {
+                  setIsWaterConfirmOpen(false);
+                  setWaterBatchFeedback(null);
+                }}
+                aria-label="ပိတ်မည်"
+                className={UI_THEME.closeBtn}
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className={`${UI_THEME.subCard} p-3.5 space-y-2 text-xs`}>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[#c7beae]">ရေလောင်းနိုင်သော ပမာဏ</span>
+                <span className="font-mono font-bold text-stone-100 tabular-nums">
+                  {selectiveWateringState.maxCapacity} ကွက်
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[#c7beae]">စိုက်ထားသော သီးနှံ</span>
+                <span className="font-mono font-bold text-emerald-300 tabular-nums">
+                  {selectiveWateringState.plantedCount} ကွက်
+                </span>
+              </div>
+              <div className="pt-2 border-t border-[#342d24] flex items-center justify-between gap-2">
+                <span className="text-[#c7beae]">ရေလောင်းမည့် မြေကွက်</span>
+                <span className="font-mono font-bold text-cyan-200 tabular-nums">
+                  {selectiveWateringState.selectedCount} ကွက်
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[#c7beae]">အသုံးပြုမည့်ရေ</span>
+                <span className="font-mono font-bold text-sky-300 tabular-nums">
+                  {selectiveWateringState.selectedCount} ယူနစ်
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[#c7beae]">ကျန်ရှိမည့်ရေ</span>
+                <span className="font-mono font-bold text-amber-200 tabular-nums">
+                  {selectiveWateringState.remainingAfter} ယူနစ်
+                </span>
+              </div>
+            </div>
+
+            {waterBatchFeedback && (
+              <div className="px-3.5 py-2.5 rounded-xl bg-rose-950/60 border border-rose-500/45 text-xs font-semibold text-rose-200 leading-snug">
+                {waterBatchFeedback}
+              </div>
+            )}
+
+            <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={isWaterBatchSubmitting}
+                onClick={() => {
+                  setIsWaterConfirmOpen(false);
+                  setWaterBatchFeedback(null);
+                }}
+                className="px-4 py-2.5 min-h-[44px] rounded-xl text-xs font-semibold bg-[#27221b] hover:bg-[#352d24] border border-[#463c2f] text-stone-200 transition cursor-pointer"
+              >
+                မလုပ်တော့ပါ
+              </button>
+              <button
+                type="button"
+                disabled={isWaterBatchSubmitting || selectiveWateringState.selectedCount <= 0}
+                onClick={async () => {
+                  if (!gameManagerRef.current || isWaterBatchSubmitting) return;
+                  setIsWaterBatchSubmitting(true);
+                  setWaterBatchFeedback(null);
+                  try {
+                    const res = await gameManagerRef.current.submitSelectiveWateringBatch();
+                    if (res.ok) {
+                      setIsWaterConfirmOpen(false);
+                    } else {
+                      setWaterBatchFeedback(res.reason || 'ရေလောင်းမှု မအောင်မြင်ပါ');
+                    }
+                  } finally {
+                    setIsWaterBatchSubmitting(false);
+                  }
+                }}
+                className={`px-5 py-2.5 min-h-[44px] rounded-xl text-xs font-bold flex items-center justify-center gap-2 ${
+                  !isWaterBatchSubmitting && selectiveWateringState.selectedCount > 0
+                    ? 'bg-gradient-to-r from-sky-600 to-cyan-600 hover:from-sky-500 hover:to-cyan-500 text-white border border-sky-400/45 shadow-lg transition active:scale-[0.98] cursor-pointer'
+                    : UI_THEME.disabledBtn
+                }`}
+              >
+                {isWaterBatchSubmitting ? (
+                  <>
+                    <Loader2 size={15} className="animate-spin" />
+                    <span>ရေလောင်းနေသည်...</span>
+                  </>
+                ) : (
+                  <span>💧 ရေလောင်းမည်</span>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* 13. Building Management Modal (Move / Demolish & Refund / Open Storage) */}
       {selectedManageBuilding && (
@@ -1428,6 +1706,11 @@ function GamePlay() {
             playerCoins={coins}
             connectionStatus={connectionStatus}
             cropSummary={cropSummary}
+            playerWaterState={waterState}
+            onEnterSelectiveWatering={() => {
+              setSelectedFarmPlot(null);
+              gameManagerRef.current?.setSelectiveWateringMode(true);
+            }}
             onPurchase={(plotId) => gameManagerRef.current!.purchaseFarmPlot(plotId)}
             onWaterPlot={(plotId) => gameManagerRef.current!.waterFarmPlot(plotId)}
             onBuildFence={() => {

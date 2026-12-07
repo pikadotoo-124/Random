@@ -66,6 +66,7 @@ export interface WorldSyncState {
   farmPlotOwners?: FarmPlotOwnersMap;
   farmPlotWaterState?: FarmPlotWaterStateMap;
   farmCropTiles?: FarmCropTilesMap;
+  playerWater?: { units: number; maxUnits: number };
   worldClock?: WorldClockSnapshot;
   wildlife?: WildlifeStateSnapshot[];
   nightMushrooms?: NightMushroomNodeSnapshot[];
@@ -203,6 +204,7 @@ export type ClientMessage =
         action: 'sell_item' | 'buy_item' | 'buy_clothing';
         itemId: string;
         quantity?: number;
+        shopSource?: 'farmer_npc' | 'town_center';
       };
     }
   | {
@@ -254,6 +256,19 @@ export type ClientMessage =
         txId?: string;
         tx: number;
         ty: number;
+      };
+    }
+  | {
+      type: 'c:well_fetch_water';
+      payload: {
+        txId?: string;
+      };
+    }
+  | {
+      type: 'c:water_crops_batch';
+      payload: {
+        txId?: string;
+        tiles: Array<{ tx: number; ty: number }>;
       };
     }
   | {
@@ -409,6 +424,7 @@ export type ServerMessage =
         message: string;
         owner?: FarmPlotOwnerRecord;
         remainingGold?: number;
+        playerWater?: { units: number; maxUnits: number };
         deduplicated?: boolean;
       };
     }
@@ -608,11 +624,40 @@ export type ServerMessage =
         cropId?: string;
         itemId?: ItemId;
         quantity?: number;
+        waterUnits?: number;
+        maxWaterUnits?: number;
         code?: string;
         reason?: string;
         deduplicated?: boolean;
         crop?: PlantedCropTileState | null;
         inventorySlots?: InventorySlot[];
+        farmCropTiles?: FarmCropTilesMap;
+      };
+    }
+  | {
+      type: 's:well_fetch_result';
+      payload: {
+        ok: boolean;
+        txId?: string;
+        waterUnits: number;
+        maxWaterUnits: number;
+        code?: string;
+        reason?: string;
+        deduplicated?: boolean;
+      };
+    }
+  | {
+      type: 's:water_batch_result';
+      payload: {
+        ok: boolean;
+        txId?: string;
+        wateredTiles: Array<{ tx: number; ty: number }>;
+        count: number;
+        waterUnits: number;
+        maxWaterUnits: number;
+        code?: string;
+        reason?: string;
+        deduplicated?: boolean;
         farmCropTiles?: FarmCropTilesMap;
       };
     }

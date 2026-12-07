@@ -17,7 +17,10 @@ import {
   isTileInsideFarmPlot,
   validateFarmFencePlacement,
 } from './FarmPlotOwnershipSystem';
-import { isFenceBuildingType } from './FenceTopology';
+import {
+  isFenceBuildingType,
+  isLampBuildingType,
+} from './FenceTopology';
 import { MapSystem } from './MapSystem';
 import {
   FARM_LANDMARK_OCCUPIED_TILES,
@@ -40,6 +43,8 @@ export type OwnershipValidationCode =
   | 'UNAUTHORIZED_OWNER'
   | 'FARM_PLOT_UNOWNED'
   | 'FARM_PLOT_NOT_OWNER'
+  | 'HOUSE_SIGN_NO_HOUSE'
+  | 'HOUSE_SIGN_LIMIT_REACHED'
   | 'NOT_FOUND';
 
 export interface OwnershipCheckResult {
@@ -54,22 +59,85 @@ export interface OwnershipClaimsResult {
   legacyTileOwners: Map<string, string>;
 }
 
-const VALID_BUILDING_TYPES = new Set<BuildingType>([
+export const VALID_BUILDING_TYPES = new Set<BuildingType>([
   'house_small',
   'house_medium',
   'house_large',
   'fence_wood',
   'fence_gate',
+  'fence_gate_tall',
+  'fence_gate_double',
+  'fence_gate_decorative',
+  'fence_gate_heavy',
   'fence_gate_post',
   'fence_corner_post',
   'campfire',
   'storage_box',
   'lantern',
+  'lamp_tall_wood',
+  'lamp_rustic_farm',
+  'lamp_garden',
+  'lamp_stone_wood',
+  'lamp_fence_small',
   'decor_bench',
+  'decor_stone_bench',
+  'decor_wood_table',
+  'decor_picnic_set',
   'decor_flower_pot',
   'decor_flowerbed',
   'decor_flower_stand',
+  'decor_wildflower_patch',
+  'decor_colorful_flowers',
+  'decor_rose_bush',
+  'decor_sunflower_cluster',
+  'decor_lavender_patch',
+  'decor_white_blossom',
+  'decor_dense_flowers',
+  'decor_wood_flower_pot',
+  'decor_stone_flower_pot',
+  'decor_ground_flower',
+  'decor_tree_small',
+  'decor_tree_blossom',
+  'decor_bush_green',
+  'decor_tree_fruit',
+  'decor_tree_tall_pine',
+  'decor_bush_round',
+  'decor_wood_planter',
+  'decor_stone_planter',
+  'decor_flower_basket',
+  'decor_stone_cluster',
+  'decor_garden_post',
+  'decor_hay_bale',
+  'decor_farm_sign',
+  'decor_water_barrel',
+  'decor_produce_crates',
+  'house_sign',
 ]);
+
+export function findAttachableCornerPost(
+  buildings: ReadonlyArray<PlacedBuilding>,
+  candidateType: BuildingType,
+  tileX: number,
+  tileY: number,
+  requesterUid?: string
+): PlacedBuilding | null {
+  if (!isLampBuildingType(candidateType)) return null;
+  for (const b of buildings) {
+    if (
+      b.type === 'fence_corner_post' &&
+      b.tileX === tileX &&
+      b.tileY === tileY &&
+      !b.attachedLampType
+    ) {
+      if (!requesterUid || canOwnerModifyBuilding(b, requesterUid)) {
+        return b;
+      }
+    }
+  }
+  return null;
+}
+
+export const HOUSE_SIGN_MAX_DISTANCE_TILES = 2;
 
 export function getAuthoritativeFootprint(type: BuildingType): { width: number; height: number } {
   switch (type) {
@@ -165,12 +233,6 @@ export function createAuthoritativeServerMap(): MapSystem {
     if (Number.isFinite(fx) && Number.isFinite(fy)) {
       map.setProtectedProp(fx, fy, true);
     }
-  }
-  for (const [fx, fy] of [
-    [49, 74],
-    [50, 74],
-  ]) {
-    map.setProtectedProp(fx, fy, true);
   }
   for (const plot of FARM_PLOTS) {
     if (plot.signTile) {
@@ -469,18 +531,43 @@ export function validateServerOrClientBuild(
         };
       }
 
-      // 2. Check existing building footprint collisions
+      // 2. Check existing building footprint collisions (or valid corner-post + lamp single-tile combination)
+      let attachedToOwnedEmptyCorner = false;
       for (const b of filteredExisting) {
         const bFp = getAuthoritativeFootprint(b.type);
         const bw = b.width || bFp.width;
         const bh = b.height || bFp.height;
         if (tx >= b.tileX && tx < b.tileX + bw && ty >= b.tileY && ty < b.tileY + bh) {
+          if (!excludeId && isLampBuildingType(candidate.type) && b.type === 'fence_corner_post') {
+            if (!canOwnerModifyBuilding(b, requesterUid)) {
+              return {
+                allowed: false,
+                code: 'UNAUTHORIZED_OWNER',
+                reason: 'အခြားကစားသမားပိုင် ခြံထောင့်တိုင်ပေါ်တွင် မီးအိမ်တပ်ဆင်၍မရပါ',
+              };
+            }
+            if (b.attachedLampType) {
+              return {
+                allowed: false,
+                code: 'TILE_OCCUPIED',
+                reason: 'ဤခြံထောင့်တိုင်တွင် မီးအိမ်တပ်ဆင်ထားပြီးဖြစ်ပါသည်',
+              };
+            }
+            attachedToOwnedEmptyCorner = true;
+            continue;
+          }
           return {
             allowed: false,
             code: 'TILE_OCCUPIED',
-            reason: 'အခြားအဆောက်အအုံနှင့် ထပ်နေပါသည်',
+            reason:
+              !excludeId && isLampBuildingType(candidate.type) && isFenceBuildingType(b.type)
+                ? 'ခြံထောင့်တိုင် (Corner Post) ပေါ်တွင်သာ မီးအိမ်ပေါင်းစပ်တပ်ဆင်နိုင်ပါသည်'
+                : 'အခြားအဆောက်အအုံနှင့် ထပ်နေပါသည်',
           };
         }
+      }
+      if (attachedToOwnedEmptyCorner) {
+        return { allowed: true };
       }
     }
   }
@@ -530,7 +617,72 @@ export function validateServerOrClientBuild(
     }
   }
 
+  // 3B. Strict House Ownership Sign Validation:
+  // Must be within 2 tiles of a player-owned house, and strictly <= 1 sign per owned house.
+  if (candidate.type === 'house_sign') {
+    const ownedHouses = filteredExisting.filter(
+      (b) => isHouseBuildingType(b.type) && canOwnerModifyBuilding(b, requesterUid)
+    );
+    if (ownedHouses.length === 0) {
+      return {
+        allowed: false,
+        code: 'HOUSE_SIGN_NO_HOUSE',
+        reason: 'အိမ်ပိုင်ရှင်ဆိုင်းဘုတ် စိုက်ထူရန် ကိုယ်ပိုင်အိမ် အနည်းဆုံး ၁ လုံး အရင်ဆောက်လုပ်ထားရပါမည်',
+      };
+    }
+
+    const nearbyOwnedHouse = findOwnedHouseNearSign(
+      filteredExisting,
+      candidate.tileX,
+      candidate.tileY,
+      requesterUid,
+      HOUSE_SIGN_MAX_DISTANCE_TILES
+    );
+    if (!nearbyOwnedHouse) {
+      return {
+        allowed: false,
+        code: 'HOUSE_SIGN_NO_HOUSE',
+        reason: `ကိုယ်ပိုင်အိမ်၏ အနီးပတ်ဝန်းကျင် (${HOUSE_SIGN_MAX_DISTANCE_TILES} ကွက်အတွင်း) ၌သာ အိမ်ပိုင်ရှင်ဆိုင်းဘုတ် စိုက်ထူနိုင်ပါသည်`,
+      };
+    }
+
+    const existingOwnedSigns = filteredExisting.filter(
+      (b) => b.type === 'house_sign' && canOwnerModifyBuilding(b, requesterUid)
+    );
+    if (existingOwnedSigns.length >= ownedHouses.length) {
+      return {
+        allowed: false,
+        code: 'HOUSE_SIGN_LIMIT_REACHED',
+        reason: 'ကိုယ်ပိုင်အိမ် ၁ လုံးလျှင် အိမ်ပိုင်ရှင်ဆိုင်းဘုတ် ၁ ခုသာ စိုက်ထူနိုင်ပါသည်',
+      };
+    }
+  }
+
   return { allowed: true };
+}
+
+export function findOwnedHouseNearSign(
+  buildings: ReadonlyArray<PlacedBuilding>,
+  signTileX: number,
+  signTileY: number,
+  requesterUid: string,
+  maxDistanceTiles = HOUSE_SIGN_MAX_DISTANCE_TILES
+): PlacedBuilding | null {
+  for (const b of buildings) {
+    if (!isHouseBuildingType(b.type) || !canOwnerModifyBuilding(b, requesterUid)) continue;
+    const fp = getAuthoritativeFootprint(b.type);
+    const bw = b.width || fp.width;
+    const bh = b.height || fp.height;
+    if (
+      signTileX >= b.tileX - maxDistanceTiles &&
+      signTileX < b.tileX + bw + maxDistanceTiles &&
+      signTileY >= b.tileY - maxDistanceTiles &&
+      signTileY < b.tileY + bh + maxDistanceTiles
+    ) {
+      return b;
+    }
+  }
+  return null;
 }
 
 /**

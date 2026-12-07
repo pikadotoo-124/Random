@@ -11,7 +11,7 @@ import {
   FarmPlotOwnersMap,
   PlacedBuilding,
 } from '../types';
-import { isFenceBuildingType } from './FenceTopology';
+import { isFenceBuildingType, isLampBuildingType } from './FenceTopology';
 import { MapSystem } from './MapSystem';
 
 export type FarmFenceValidationCode =
@@ -148,7 +148,8 @@ export function normalizeFarmPlotOwners(raw: unknown): FarmPlotOwnersMap {
 /**
  * Validates whether a building placement or move inside Farming District plots is authorized.
  * Rules:
- * - Only `fence_wood` (1x1) can be built inside a Farming Plot.
+ * - Fence components (fence_wood, gates, gate post, corner post) can be built inside an owned Farming Plot.
+ * - Lamps may also combine onto an existing owned empty `fence_corner_post` on that plot.
  * - The plot must already be purchased and owned by `requesterUid`.
  * - Multi-tile buildings spanning across farm plots and non-farm tiles are rejected.
  */
@@ -201,7 +202,26 @@ export function validateFarmFencePlacement(
     };
   }
 
-  if (!isFenceBuildingType(candidate.type) || !allTilesInsideSamePlot || candidate.width !== 1 || candidate.height !== 1) {
+  const excludeId = options?.excludeBuildingId;
+  const tx = candidate.tileX;
+  const ty = candidate.tileY;
+  const isCornerLampAttachCandidate =
+    !excludeId &&
+    isLampBuildingType(candidate.type) &&
+    candidate.width === 1 &&
+    candidate.height === 1 &&
+    allTilesInsideSamePlot;
+
+  const cornerAtTile = isCornerLampAttachCandidate
+    ? existingBuildings.find((b) => b.tileX === tx && b.tileY === ty && b.type === 'fence_corner_post')
+    : undefined;
+
+  if (
+    (!isFenceBuildingType(candidate.type) && !cornerAtTile) ||
+    !allTilesInsideSamePlot ||
+    candidate.width !== 1 ||
+    candidate.height !== 1
+  ) {
     return {
       allowed: false,
       code: 'INVALID_FARM_BUILDING',
@@ -209,9 +229,6 @@ export function validateFarmFencePlacement(
       plot: matchedPlot,
     };
   }
-
-  const tx = candidate.tileX;
-  const ty = candidate.tileY;
 
   if (!mapSystem.isTileInBounds(tx, ty)) {
     return {
@@ -260,7 +277,32 @@ export function validateFarmFencePlacement(
     };
   }
 
-  const excludeId = options?.excludeBuildingId;
+  if (cornerAtTile) {
+    const cornerOwned = cornerAtTile.ownerId
+      ? cornerAtTile.ownerId === requesterUid
+      : cornerAtTile.placedBy === requesterUid;
+    if (!cornerOwned) {
+      return {
+        allowed: false,
+        code: 'FARM_PLOT_NOT_OWNER',
+        reason: 'အခြားကစားသမားပိုင် ခြံထောင့်တိုင်ပေါ်တွင် မီးအိမ်တပ်ဆင်၍မရပါ',
+        plot: matchedPlot,
+      };
+    }
+    if (cornerAtTile.attachedLampType) {
+      return {
+        allowed: false,
+        code: 'TILE_OCCUPIED',
+        reason: 'ဤခြံထောင့်တိုင်တွင် မီးအိမ်တပ်ဆင်ထားပြီးဖြစ်ပါသည်',
+        plot: matchedPlot,
+      };
+    }
+    return {
+      allowed: true,
+      plot: matchedPlot,
+    };
+  }
+
   for (const b of existingBuildings) {
     if (excludeId && b.id === excludeId) continue;
     const bw = b.width || 1;

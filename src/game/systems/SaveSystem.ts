@@ -21,7 +21,7 @@ import {
 } from '../types';
 import { BuildingSystem } from './BuildingSystem';
 import { ClothingSystem } from './ClothingSystem';
-import { isFenceBuildingType } from './FenceTopology';
+import { isFenceBuildingType, isFenceGateType, isLampBuildingType } from './FenceTopology';
 
 export const CURRENT_SAVE_VERSION = 2;
 
@@ -334,7 +334,10 @@ export class SaveSystem {
               width: b.width || fp.width,
               height: b.height || fp.height,
               rotation: isFenceBuildingType(b.type) ? BuildingSystem.normalizeRotation(b.rotation) : 0,
-              ...(b.type === 'fence_gate' ? { isOpen: Boolean(b.isOpen) } : {}),
+              ...(isFenceGateType(b.type) ? { isOpen: Boolean(b.isOpen) } : {}),
+              ...(b.type === 'fence_corner_post' && isLampBuildingType(b.attachedLampType)
+                ? { attachedLampType: b.attachedLampType }
+                : {}),
               storage: Array.isArray(b.storage)
                 ? b.storage
                     .filter((s) => s && s.item && typeof s.quantity === 'number' && Math.floor(s.quantity) > 0)

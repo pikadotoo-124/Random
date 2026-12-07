@@ -6,6 +6,7 @@
 import type { CropGrowthStage } from '../types';
 
 export type CropCategoryId = 'grain_basic' | 'vegetables' | 'fruits_vines' | 'flowers';
+export type SeedShopSource = 'farmer_npc' | 'town_center';
 
 export type CropSpeciesId =
   | 'rice'
@@ -54,6 +55,7 @@ export interface CropCatalogEntry {
   harvestYield: number;
   sellPrice: number;
   seedPrice: number;
+  seedShopSource: SeedShopSource;
   accentColor: string;
   foliageColor: string;
   descriptionMy: string;
@@ -130,6 +132,7 @@ interface RawCropSpec {
   growthDays: number;
   harvestYield: number;
   sellPrice: number;
+  seedShopSource: SeedShopSource;
   accentColor: string;
   foliageColor: string;
   descriptionMy: string;
@@ -148,6 +151,7 @@ const RAW_CROP_SPECS: ReadonlyArray<RawCropSpec> = [
     growthDays: 3,
     harvestYield: 3,
     sellPrice: 20,
+    seedShopSource: 'farmer_npc',
     accentColor: '#eab308',
     foliageColor: '#4d7c0f',
     descriptionMy: 'ရေကြိုက်သော ရွှေဝါရောင် စပါးနှံများ (၃ ရက်)',
@@ -163,6 +167,7 @@ const RAW_CROP_SPECS: ReadonlyArray<RawCropSpec> = [
     growthDays: 2,
     harvestYield: 3,
     sellPrice: 20,
+    seedShopSource: 'farmer_npc',
     accentColor: '#f59e0b',
     foliageColor: '#65a30d',
     descriptionMy: 'ကြီးထွားမြန်ဆန်သော ရွှေဂျုံပင် (၂ ရက်)',
@@ -178,6 +183,7 @@ const RAW_CROP_SPECS: ReadonlyArray<RawCropSpec> = [
     growthDays: 3,
     harvestYield: 2,
     sellPrice: 24,
+    seedShopSource: 'farmer_npc',
     accentColor: '#facc15',
     foliageColor: '#15803d',
     descriptionMy: 'ပင်စည်မြင့်မားပြီး အနှံချိုမြိန်သော ပြောင်းဖူး (၃ ရက်)',
@@ -193,6 +199,7 @@ const RAW_CROP_SPECS: ReadonlyArray<RawCropSpec> = [
     growthDays: 4,
     harvestYield: 3,
     sellPrice: 25,
+    seedShopSource: 'town_center',
     accentColor: '#d97706',
     foliageColor: '#16a34a',
     descriptionMy: 'မြေအောက်ဥ ထွက်နှုန်းကောင်းသော အာလူး (၄ ရက်)',
@@ -208,6 +215,7 @@ const RAW_CROP_SPECS: ReadonlyArray<RawCropSpec> = [
     growthDays: 4,
     harvestYield: 2,
     sellPrice: 28,
+    seedShopSource: 'town_center',
     accentColor: '#a3e635',
     foliageColor: '#15803d',
     descriptionMy: 'အာဟာရပြည့်ဝသော ပဲပုပ်ပင် (၄ ရက်)',
@@ -225,6 +233,7 @@ const RAW_CROP_SPECS: ReadonlyArray<RawCropSpec> = [
     growthDays: 4,
     harvestYield: 3,
     sellPrice: 28,
+    seedShopSource: 'farmer_npc',
     accentColor: '#ef4444',
     foliageColor: '#166534',
     descriptionMy: 'တိုင်ထောင်နွယ်ပင်တွင် နီရဲစွာသီးသော ခရမ်းချဉ်သီး (၄ ရက်)',
@@ -240,6 +249,7 @@ const RAW_CROP_SPECS: ReadonlyArray<RawCropSpec> = [
     growthDays: 5,
     harvestYield: 3,
     sellPrice: 32,
+    seedShopSource: 'town_center',
     accentColor: '#dc2626',
     foliageColor: '#15803d',
     descriptionMy: 'အနီရောင်တောက်ပပြီး စပ်ရှိန်းသော ငရုတ်သီး (၅ ရက်)',
@@ -255,6 +265,7 @@ const RAW_CROP_SPECS: ReadonlyArray<RawCropSpec> = [
     growthDays: 5,
     harvestYield: 2,
     sellPrice: 35,
+    seedShopSource: 'farmer_npc',
     accentColor: '#7e22ce',
     foliageColor: '#166534',
     descriptionMy: 'ခရမ်းရောင်တောက်ပသော ခရမ်းသီးရှည် (၅ ရက်)',
@@ -270,6 +281,7 @@ const RAW_CROP_SPECS: ReadonlyArray<RawCropSpec> = [
     growthDays: 4,
     harvestYield: 3,
     sellPrice: 25,
+    seedShopSource: 'farmer_npc',
     accentColor: '#22c55e',
     foliageColor: '#15803d',
     descriptionMy: 'တိုင်ထောင်နွယ်တွင် လန်းဆန်းစွာသီးသော သခွားသီး (၄ ရက်)',
@@ -285,6 +297,7 @@ const RAW_CROP_SPECS: ReadonlyArray<RawCropSpec> = [
     growthDays: 6,
     harvestYield: 2,
     sellPrice: 45,
+    seedShopSource: 'town_center',
     accentColor: '#f97316',
     foliageColor: '#166534',
     descriptionMy: 'မြေလျှောက်နွယ်တွင် ကြီးမားစွာသီးသော ဖရုံသီး (၆ ရက်)',
@@ -302,6 +315,7 @@ const RAW_CROP_SPECS: ReadonlyArray<RawCropSpec> = [
     growthDays: 7,
     harvestYield: 4,
     sellPrice: 35,
+    seedShopSource: 'town_center',
     accentColor: '#9333ea',
     foliageColor: '#15803d',
     descriptionMy: 'စပျစ်စင်ပေါ်တွင် အခိုင်လိုက်သီးသော တန်ဖိုးမြင့် စပျစ်သီး (၇ ရက်)',
@@ -317,6 +331,7 @@ const RAW_CROP_SPECS: ReadonlyArray<RawCropSpec> = [
     growthDays: 5,
     harvestYield: 3,
     sellPrice: 30,
+    seedShopSource: 'farmer_npc',
     accentColor: '#f43f5e',
     foliageColor: '#16a34a',
     descriptionMy: 'ချိုမွှေးပြီး အရည်ရွှမ်းသော စတော်ဘယ်ရီသီး (၅ ရက်)',
@@ -332,6 +347,7 @@ const RAW_CROP_SPECS: ReadonlyArray<RawCropSpec> = [
     growthDays: 7,
     harvestYield: 2,
     sellPrice: 65,
+    seedShopSource: 'town_center',
     accentColor: '#ef4444',
     foliageColor: '#15803d',
     descriptionMy: 'အစင်းကြောင်းများနှင့် အချိုဆုံး ဖရဲသီး (၇ ရက်)',
@@ -347,6 +363,7 @@ const RAW_CROP_SPECS: ReadonlyArray<RawCropSpec> = [
     growthDays: 6,
     harvestYield: 2,
     sellPrice: 50,
+    seedShopSource: 'farmer_npc',
     accentColor: '#bef264',
     foliageColor: '#16a34a',
     descriptionMy: 'ရနံ့သင်းကြိုင်သော ရွှေဝါသခွားမွှေးသီး (၆ ရက်)',
@@ -362,6 +379,7 @@ const RAW_CROP_SPECS: ReadonlyArray<RawCropSpec> = [
     growthDays: 8,
     harvestYield: 3,
     sellPrice: 40,
+    seedShopSource: 'town_center',
     accentColor: '#3b82f6',
     foliageColor: '#166534',
     descriptionMy: 'ချုံပုတ်တွင် အပြာရောင်သီးသော ဘလူးဘယ်ရီသီး (၈ ရက်)',
@@ -379,6 +397,7 @@ const RAW_CROP_SPECS: ReadonlyArray<RawCropSpec> = [
     growthDays: 3,
     harvestYield: 2,
     sellPrice: 22,
+    seedShopSource: 'farmer_npc',
     accentColor: '#facc15',
     foliageColor: '#16a34a',
     descriptionMy: 'နေရောင်ကို မျက်နှာမူပွင့်သော ရွှေနေကြာပန်း (၃ ရက်)',
@@ -394,6 +413,7 @@ const RAW_CROP_SPECS: ReadonlyArray<RawCropSpec> = [
     growthDays: 4,
     harvestYield: 2,
     sellPrice: 28,
+    seedShopSource: 'farmer_npc',
     accentColor: '#fb7185',
     foliageColor: '#15803d',
     descriptionMy: 'ခွက်ပုံသဏ္ဌာန် ပွင့်ဖတ်လှပသော ကျူးလစ်ပန်း (၄ ရက်)',
@@ -409,6 +429,7 @@ const RAW_CROP_SPECS: ReadonlyArray<RawCropSpec> = [
     growthDays: 6,
     harvestYield: 2,
     sellPrice: 40,
+    seedShopSource: 'town_center',
     accentColor: '#e11d48',
     foliageColor: '#166534',
     descriptionMy: 'မွှေးပျံ့လှပသော နှင်းဆီနီပန်း (၆ ရက်)',
@@ -424,6 +445,7 @@ const RAW_CROP_SPECS: ReadonlyArray<RawCropSpec> = [
     growthDays: 5,
     harvestYield: 3,
     sellPrice: 32,
+    seedShopSource: 'town_center',
     accentColor: '#a855f7',
     foliageColor: '#4d7c0f',
     descriptionMy: 'ခရမ်းနုရောင် ရနံ့သင်းသော လာဗင်ဒါပန်းခိုင် (၅ ရက်)',
@@ -439,6 +461,7 @@ const RAW_CROP_SPECS: ReadonlyArray<RawCropSpec> = [
     growthDays: 7,
     harvestYield: 2,
     sellPrice: 45,
+    seedShopSource: 'town_center',
     accentColor: '#fde047',
     foliageColor: '#15803d',
     descriptionMy: 'ပွင့်ချပ်ထပ်များနှင့် တင့်တယ်သော ဂန္ဓမာပန်း (၇ ရက်)',
@@ -496,6 +519,18 @@ export function isSeedItemId(itemId: string): itemId is CropSeedItemId {
 
 export function isHarvestCropItemId(itemId: string): itemId is CropHarvestItemId {
   return Boolean(HARVEST_ID_TO_CROP[itemId]);
+}
+
+export const FARMER_NPC_SEEDS: ReadonlyArray<CropCatalogEntry> = CROP_CATALOG_LIST.filter(
+  (c) => c.seedShopSource === 'farmer_npc'
+);
+
+export const TOWN_CENTER_SEEDS: ReadonlyArray<CropCatalogEntry> = CROP_CATALOG_LIST.filter(
+  (c) => c.seedShopSource === 'town_center'
+);
+
+export function getSeedShopSource(itemId: string): SeedShopSource | undefined {
+  return SEED_ID_TO_CROP[itemId]?.seedShopSource;
 }
 
 export function getCropSpriteTextureKey(cropId: CropSpeciesId, stage: CropGrowthStage): string {

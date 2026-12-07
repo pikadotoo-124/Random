@@ -39,11 +39,16 @@ export interface LandmarkPropSpec {
 }
 
 /**
- * Deterministic coordinates for Farm District core landmarks (Stone Well & Farmer Thomas).
+ * Deterministic coordinates for Farm District core landmarks (Stone Well & Farmer Thomas)
+ * inside the dedicated Farming Service / Utility Zone (x: 33..39, y: 85..93).
  */
 export const FARM_LANDMARK_OCCUPIED_TILES = new Set<string>([
-  '49_74', // Stone Well
-  '50_74', // Farmer Thomas
+  '35_87', // Stone Well
+  '39_90', // Farmer Thomas
+  '34_86', // Service Well Barrel
+  '36_86', // Service Well Lantern
+  '38_89', // Farmer Seed Crate
+  '38_91', // Farmer Lantern
 ]);
 
 /**

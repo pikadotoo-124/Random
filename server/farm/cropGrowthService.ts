@@ -504,6 +504,192 @@ export function waterAllCropsInPlot(params: {
   return { nextCrops, wateredCount, changed };
 }
 
+export interface BatchWaterCropTilesResult {
+  ok: boolean;
+  changed: boolean;
+  wateredTiles: Array<{ tx: number; ty: number }>;
+  count: number;
+  consumedWaterUnits: number;
+  code?: string;
+  reason?: string;
+  nextCrops: FarmCropTilesMap;
+}
+
+export function waterSelectedCropTilesBatch(params: {
+  uid: string;
+  tiles: ReadonlyArray<{ tx: number; ty: number }>;
+  owners: FarmPlotOwnersMap;
+  crops: FarmCropTilesMap;
+  clock: WorldClockSnapshot;
+  availableWaterUnits: number;
+  nowMs?: number;
+}): BatchWaterCropTilesResult {
+  const uid = typeof params.uid === 'string' ? params.uid.trim() : '';
+  const nowMs = params.nowMs ?? params.clock.serverTimeMs;
+  const available = Number.isFinite(params.availableWaterUnits)
+    ? Math.max(0, Math.floor(params.availableWaterUnits))
+    : 0;
+
+  if (!uid) {
+    return {
+      ok: false,
+      changed: false,
+      wateredTiles: [],
+      count: 0,
+      consumedWaterUnits: 0,
+      code: 'UNAUTHORIZED',
+      reason: 'အကောင့်ဝင်ပြီးမှ ရေလောင်းနိုင်ပါသည်',
+      nextCrops: params.crops,
+    };
+  }
+
+  if (available <= 0) {
+    return {
+      ok: false,
+      changed: false,
+      wateredTiles: [],
+      count: 0,
+      consumedWaterUnits: 0,
+      code: 'NO_WATER',
+      reason: '💧 ရေပုံးထဲတွင် ရေမရှိတော့ပါ — ရွာရေတွင်း (35, 87) တွင် ရေသွားခပ်ပါ',
+      nextCrops: params.crops,
+    };
+  }
+
+  const dedupedKeys = new Set<string>();
+  const cleanTiles: Array<{ key: string; tx: number; ty: number }> = [];
+  if (Array.isArray(params.tiles)) {
+    for (const raw of params.tiles) {
+      if (!raw || typeof raw !== 'object') continue;
+      const tx = typeof raw.tx === 'number' && Number.isInteger(raw.tx) ? raw.tx : NaN;
+      const ty = typeof raw.ty === 'number' && Number.isInteger(raw.ty) ? raw.ty : NaN;
+      if (!Number.isInteger(tx) || !Number.isInteger(ty)) continue;
+      const key = cropTileKey(tx, ty);
+      if (dedupedKeys.has(key)) continue;
+      dedupedKeys.add(key);
+      cleanTiles.push({ key, tx, ty });
+    }
+  }
+
+  if (cleanTiles.length === 0) {
+    return {
+      ok: false,
+      changed: false,
+      wateredTiles: [],
+      count: 0,
+      consumedWaterUnits: 0,
+      code: 'NO_DRY_CROPS',
+      reason: 'ရေလောင်းမည့် သီးနှံကွက်ကို ရွေးချယ်ပါ',
+      nextCrops: params.crops,
+    };
+  }
+
+  const dryTargets: Array<{ key: string; tx: number; ty: number; crop: PlantedCropTileState }> = [];
+  let firstErrorCode: string | undefined;
+  let firstErrorReason: string | undefined;
+
+  for (const t of cleanTiles) {
+    const existing = params.crops[t.key];
+    if (!existing) {
+      if (!firstErrorCode) {
+        firstErrorCode = 'NO_CROP';
+        firstErrorReason = 'ရွေးချယ်ထားသော အကွက်တွင် စိုက်ပျိုးထားသော အပင်မရှိပါ';
+      }
+      continue;
+    }
+
+    const plot = findFarmPlotAtTile(t.tx, t.ty);
+    const owner = plot ? params.owners[plot.id] : undefined;
+    const authorizedUid = owner ? owner.ownerId : existing.ownerId;
+    if (authorizedUid !== uid) {
+      return {
+        ok: false,
+        changed: false,
+        wateredTiles: [],
+        count: 0,
+        consumedWaterUnits: 0,
+        code: 'NOT_PLOT_OWNER',
+        reason: 'မိမိပိုင်ဆိုင်သော စိုက်ခင်းရှိ အပင်များကိုသာ ရေလောင်းနိုင်ပါသည်',
+        nextCrops: params.crops,
+      };
+    }
+
+    const { nextCrop: reconciled } = computeCropStateWithClock(existing, params.clock, nowMs);
+    if (reconciled.stage >= 4) {
+      if (!firstErrorCode) {
+        firstErrorCode = 'ALREADY_RIPE';
+        firstErrorReason = 'ရင့်မှည့်နေပြီဖြစ်သော သီးနှံများကို ရေလောင်းရန် မလိုပါ';
+      }
+      continue;
+    }
+
+    if (reconciled.activeWateredDay === params.clock.dayNumber) {
+      if (!firstErrorCode) {
+        firstErrorCode = 'ALREADY_WATERED_TODAY';
+        firstErrorReason =
+          reconciled.waterSource === 'rain'
+            ? '🌧️ မိုးရွာထားသဖြင့် ရေလောင်းပြီးသား ဖြစ်ပါသည်'
+            : '💧 ရွေးချယ်ထားသော အပင်များသည် ယနေ့ ရေလောင်းပြီးသား ဖြစ်ပါသည်';
+      }
+      continue;
+    }
+
+    dryTargets.push({ key: t.key, tx: t.tx, ty: t.ty, crop: reconciled });
+  }
+
+  if (dryTargets.length === 0) {
+    return {
+      ok: false,
+      changed: false,
+      wateredTiles: [],
+      count: 0,
+      consumedWaterUnits: 0,
+      code: firstErrorCode || 'NO_DRY_CROPS',
+      reason: firstErrorReason || 'ရေလောင်းရန် လိုအပ်သော သီးနှံပင် မရှိပါ',
+      nextCrops: params.crops,
+    };
+  }
+
+  if (dryTargets.length > available) {
+    return {
+      ok: false,
+      changed: false,
+      wateredTiles: [],
+      count: 0,
+      consumedWaterUnits: 0,
+      code: 'INSUFFICIENT_WATER',
+      reason: `💧 ရေအလုံအလောက် မရှိပါ (ရွေးချယ်ထားမှု ${dryTargets.length} ကွက် / လက်ရှိရေ ${available} ယူနစ်)`,
+      nextCrops: params.crops,
+    };
+  }
+
+  const nextCrops: FarmCropTilesMap = { ...params.crops };
+  const wateredTiles: Array<{ tx: number; ty: number }> = [];
+
+  for (const target of dryTargets) {
+    const wateredRaw: PlantedCropTileState = {
+      ...target.crop,
+      activeWateredDay: params.clock.dayNumber,
+      activeWateredAtMs: nowMs,
+      waterSource: 'manual',
+      lastWateredDayKey: params.clock.rainDayKey,
+      wateredToday: true,
+    };
+    nextCrops[target.key] = computeCropStateWithClock(wateredRaw, params.clock, nowMs).nextCrop;
+    wateredTiles.push({ tx: target.tx, ty: target.ty });
+  }
+
+  return {
+    ok: true,
+    changed: true,
+    wateredTiles,
+    count: wateredTiles.length,
+    consumedWaterUnits: wateredTiles.length,
+    nextCrops,
+  };
+}
+
+
 export interface HarvestValidationResult {
   ok: boolean;
   code?: string;

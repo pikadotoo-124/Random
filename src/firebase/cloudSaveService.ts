@@ -23,7 +23,7 @@ import {
 import { MAP_CONFIG } from '../game/constants';
 import { BuildingSystem } from '../game/systems/BuildingSystem';
 import { ClothingSystem } from '../game/systems/ClothingSystem';
-import { isFenceBuildingType } from '../game/systems/FenceTopology';
+import { isFenceBuildingType, isFenceGateType, isLampBuildingType } from '../game/systems/FenceTopology';
 import { CURRENT_SAVE_VERSION, SavedGameState, SaveSystem } from '../game/systems/SaveSystem';
 
 export interface UserProfileDoc {
@@ -1018,7 +1018,10 @@ export class CloudSaveService {
           width: b.width || fp.width,
           height: b.height || fp.height,
           rotation: isFenceBuildingType(b.type) ? BuildingSystem.normalizeRotation(b.rotation) : 0,
-          isOpen: b.type === 'fence_gate' ? Boolean(b.isOpen) : undefined,
+          isOpen: isFenceGateType(b.type) ? Boolean(b.isOpen) : undefined,
+          ...(b.type === 'fence_corner_post' && isLampBuildingType(b.attachedLampType)
+            ? { attachedLampType: b.attachedLampType }
+            : {}),
           ownerId: b.ownerId || uid,
           storage: restoredStorage,
         };
@@ -1117,7 +1120,10 @@ export class CloudSaveService {
         width: b.width || fp.width,
         height: b.height || fp.height,
         rotation: isFenceBuildingType(b.type) ? BuildingSystem.normalizeRotation(b.rotation) : 0,
-        ...(b.type === 'fence_gate' ? { isOpen: Boolean(b.isOpen) } : {}),
+        ...(isFenceGateType(b.type) ? { isOpen: Boolean(b.isOpen) } : {}),
+        ...(b.type === 'fence_corner_post' && isLampBuildingType(b.attachedLampType)
+          ? { attachedLampType: b.attachedLampType }
+          : {}),
         ownerId: uid,
         placedBy: b.placedBy || state.player.name,
         createdAt: b.createdAt,

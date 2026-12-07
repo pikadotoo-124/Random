@@ -64,12 +64,15 @@ import {
   getServerWorldClockSnapshot,
   waterFarmPlotManual,
 } from './server/world/worldClockAndWeather';
+import { FARMING_SERVICE_ZONE } from './src/game/farming/wateringConfig';
+import { sanitizeOwnerName } from './src/game/systems/FarmPlotOwnershipSystem';
 import {
   createPlantedCropRecord,
   reconcileAllCropsWithClock,
   validateHarvestCropTarget,
   validatePlantCropTarget,
   waterAllCropsInPlot,
+  waterSelectedCropTilesBatch,
   waterSingleCropTile,
 } from './server/farm/cropGrowthService';
 import { ResourceSystem } from './src/game/systems/ResourceSystem';
@@ -642,6 +645,10 @@ export async function createServer(options?: {
               farmPlotOwners: farmLedger.serializeOwners(),
               farmPlotWaterState: { ...farmPlotWaterState },
               farmCropTiles: reconcileAllCropsWithClock({ crops: farmCropTiles, clock: joinClock }).nextCrops,
+              playerWater: (() => {
+                const w = farmLedger.getPlayerWaterState(verifiedUid);
+                return { units: w.units, maxUnits: w.maxUnits };
+              })(),
               worldClock: joinClock,
               wildlife: wildlifeAuthority.getWildlifeSnapshot(),
               nightMushrooms: wildlifeAuthority.getNightMushroomsSnapshot(),
@@ -894,6 +901,14 @@ export async function createServer(options?: {
             if (!building || typeof building.id !== 'string') return;
 
             const player = players.get(playerId);
+            const savedForOwner =
+              player?.playerName || knownPlayers.get(playerId)?.playerName
+                ? undefined
+                : await saveFoundation.getPlayerSave(localSaveStorage, playerId);
+            const authoritativePlacedBy = sanitizeOwnerName(
+              player?.playerName || knownPlayers.get(playerId)?.playerName || savedForOwner?.player.name,
+              'Settler'
+            );
             const existingIdx = placedBuildings.findIndex((b) => b.id === building.id);
             const isMove = existingIdx !== -1;
             const prevBuilding = isMove ? placedBuildings[existingIdx] : undefined;
@@ -902,7 +917,7 @@ export async function createServer(options?: {
               tileX: Math.round(building.tileX),
               tileY: Math.round(building.tileY),
               ownerId: playerId,
-              placedBy: building.placedBy || player?.playerName || playerId,
+              placedBy: authoritativePlacedBy,
               rotation: isFenceBuildingType(building.type) ? normalizeFenceRotation(building.rotation) : 0,
               ...(building.type === 'fence_gate'
                 ? { isOpen: isMove ? Boolean(prevBuilding?.isOpen) : Boolean(building.isOpen) }
@@ -1276,9 +1291,16 @@ export async function createServer(options?: {
                   await Promise.resolve();
                 }),
             });
+            const postWaterState = farmLedger.getPlayerWaterState(playerId);
             ws.send(JSON.stringify({
               type: 's:farm_plot_purchase_result',
-              payload: result,
+              payload: {
+                ...result,
+                playerWater: {
+                  units: postWaterState.units,
+                  maxUnits: postWaterState.maxUnits,
+                },
+              },
             }));
             if (result.ok && result.owner) {
               broadcast({
@@ -1785,6 +1807,61 @@ export async function createServer(options?: {
             break;
           }
 
+          case 'c:well_fetch_water': {
+            const playerId = sockets.get(ws);
+            if (!playerId) return;
+            const player = players.get(playerId);
+            if (!player) return;
+
+            const txId = typeof msg.payload?.txId === 'string' ? msg.payload.txId : undefined;
+            const rate = rateLimiter.check(`well_fetch:${playerId}`, 30, 60000);
+            if (!rate.allowed) {
+              const curWater = farmLedger.getPlayerWaterState(playerId);
+              ws.send(JSON.stringify({
+                type: 's:well_fetch_result',
+                payload: {
+                  ok: false,
+                  txId,
+                  waterUnits: curWater.units,
+                  maxWaterUnits: curWater.maxUnits,
+                  code: 'RATE_LIMITED',
+                  reason: 'ခဏစောင့်ပြီးမှ ရေခပ်ပါ',
+                },
+              }));
+              return;
+            }
+
+            const dist = Math.hypot(
+              player.positionX - FARMING_SERVICE_ZONE.well.tileX,
+              player.positionY - FARMING_SERVICE_ZONE.well.tileY
+            );
+            if (dist > 3.2) {
+              const curWater = farmLedger.getPlayerWaterState(playerId);
+              ws.send(JSON.stringify({
+                type: 's:well_fetch_result',
+                payload: {
+                  ok: false,
+                  txId,
+                  waterUnits: curWater.units,
+                  maxWaterUnits: curWater.maxUnits,
+                  code: 'WELL_TOO_FAR',
+                  reason: '💧 ရွာရေတွင်း (35, 87) အနီးသို့ သွားပြီးမှ ရေခပ်ပါ',
+                },
+              }));
+              return;
+            }
+
+            const fetchRes = await farmLedger.fetchWaterFromWellAtomic({
+              uid: playerId,
+              txId,
+            });
+            ws.send(JSON.stringify({
+              type: 's:well_fetch_result',
+              payload: fetchRes,
+            }));
+            break;
+          }
+
           case 'c:water_crop': {
             const playerId = sockets.get(ws);
             if (!playerId) return;
@@ -1794,6 +1871,7 @@ export async function createServer(options?: {
 
             const rate = rateLimiter.check(`crop_act:${playerId}`, 90, 60000);
             if (!rate.allowed) {
+              const curWater = farmLedger.getPlayerWaterState(playerId);
               ws.send(JSON.stringify({
                 type: 's:crop_action_result',
                 payload: {
@@ -1802,6 +1880,8 @@ export async function createServer(options?: {
                   action: 'water',
                   tx,
                   ty,
+                  waterUnits: curWater.units,
+                  maxWaterUnits: curWater.maxUnits,
                   code: 'RATE_LIMITED',
                   reason: 'ခဏစောင့်ပြီးမှ ရေလောင်းပါ',
                 },
@@ -1811,37 +1891,122 @@ export async function createServer(options?: {
 
             const now = Date.now();
             const clock = getServerWorldClockSnapshot(now);
-            const waterRes = waterSingleCropTile({
-              uid: playerId,
-              tx,
-              ty,
-              owners: farmLedger.serializeOwners(),
-              crops: farmCropTiles,
-              clock,
-              nowMs: now,
-            });
+            const prevSnapshot = { ...farmCropTiles };
+            let lastWorldCrop: any = null;
 
-            if (waterRes.ok && waterRes.changed) {
-              farmCropTiles = waterRes.nextCrops;
-            }
+            const commitRes = await farmLedger.consumeWaterAndWaterSingleCropAtomic({
+              uid: playerId,
+              commitWorld: () => {
+                const waterRes = waterSingleCropTile({
+                  uid: playerId,
+                  tx,
+                  ty,
+                  owners: farmLedger.serializeOwners(),
+                  crops: farmCropTiles,
+                  clock,
+                  nowMs: now,
+                });
+                lastWorldCrop = waterRes.crop || null;
+                if (waterRes.ok && waterRes.changed) {
+                  farmCropTiles = waterRes.nextCrops;
+                }
+                return waterRes;
+              },
+              rollbackWorld: () => {
+                farmCropTiles = prevSnapshot;
+              },
+            });
 
             ws.send(JSON.stringify({
               type: 's:crop_action_result',
               payload: {
-                ok: waterRes.ok,
+                ok: commitRes.ok,
                 txId,
                 action: 'water',
                 tx,
                 ty,
-                cropId: waterRes.crop?.cropId,
-                code: waterRes.code,
-                reason: waterRes.reason,
-                crop: waterRes.crop || null,
+                cropId: lastWorldCrop?.cropId,
+                waterUnits: commitRes.waterUnits,
+                maxWaterUnits: commitRes.maxWaterUnits,
+                code: commitRes.code,
+                reason: commitRes.reason,
+                crop: lastWorldCrop,
                 farmCropTiles: { ...farmCropTiles },
               },
             }));
 
-            if (waterRes.ok && waterRes.changed) {
+            if (commitRes.ok) {
+              broadcast({
+                type: 's:farm_crops_sync',
+                payload: {
+                  farmCropTiles: { ...farmCropTiles },
+                },
+              });
+            }
+            break;
+          }
+
+          case 'c:water_crops_batch': {
+            const playerId = sockets.get(ws);
+            if (!playerId) return;
+            const txId = typeof msg.payload?.txId === 'string' ? msg.payload.txId : undefined;
+            const rawTiles = Array.isArray(msg.payload?.tiles) ? msg.payload.tiles : [];
+
+            const rate = rateLimiter.check(`crop_batch:${playerId}`, 30, 60000);
+            if (!rate.allowed) {
+              const curWater = farmLedger.getPlayerWaterState(playerId);
+              ws.send(JSON.stringify({
+                type: 's:water_batch_result',
+                payload: {
+                  ok: false,
+                  txId,
+                  wateredTiles: [],
+                  count: 0,
+                  waterUnits: curWater.units,
+                  maxWaterUnits: curWater.maxUnits,
+                  code: 'RATE_LIMITED',
+                  reason: 'ခဏစောင့်ပြီးမှ ရေလောင်းပါ',
+                },
+              }));
+              return;
+            }
+
+            const now = Date.now();
+            const clock = getServerWorldClockSnapshot(now);
+            const prevSnapshot = { ...farmCropTiles };
+
+            const batchRes = await farmLedger.waterCropsBatchAtomic({
+              uid: playerId,
+              txId,
+              executeBatch: (availableWaterUnits) => {
+                const res = waterSelectedCropTilesBatch({
+                  uid: playerId,
+                  tiles: rawTiles,
+                  owners: farmLedger.serializeOwners(),
+                  crops: farmCropTiles,
+                  clock,
+                  availableWaterUnits,
+                  nowMs: now,
+                });
+                if (res.ok && res.changed) {
+                  farmCropTiles = res.nextCrops;
+                }
+                return res;
+              },
+              rollbackWorld: () => {
+                farmCropTiles = prevSnapshot;
+              },
+            });
+
+            ws.send(JSON.stringify({
+              type: 's:water_batch_result',
+              payload: {
+                ...batchRes,
+                farmCropTiles: { ...farmCropTiles },
+              },
+            }));
+
+            if (batchRes.ok && batchRes.count > 0 && !batchRes.deduplicated) {
               broadcast({
                 type: 's:farm_crops_sync',
                 payload: {
@@ -2009,6 +2174,11 @@ export async function createServer(options?: {
                 gender: player?.gender || renameRes.record?.player.gender || 'male',
                 lastSeenAt: Date.now(),
               });
+              for (const b of placedBuildings) {
+                if (b.ownerId === playerId && b.placedBy !== renameRes.playerName) {
+                  b.placedBy = renameRes.playerName;
+                }
+              }
               broadcast({
                 type: 's:player_renamed',
                 payload: {
@@ -2914,6 +3084,11 @@ export async function createServer(options?: {
           gender: onlinePeer?.gender || renameRes.record?.player.gender || 'male',
           lastSeenAt: Date.now(),
         });
+        for (const b of placedBuildings) {
+          if (b.ownerId === sessionUser.uid && b.placedBy !== renameRes.playerName) {
+            b.placedBy = renameRes.playerName;
+          }
+        }
         broadcast({
           type: 's:player_renamed',
           payload: {

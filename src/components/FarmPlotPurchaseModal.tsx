@@ -30,6 +30,8 @@ interface FarmPlotPurchaseModalProps {
     dryCount: number;
     readyCount: number;
   };
+  playerWaterState?: { units: number; maxUnits: number };
+  onEnterSelectiveWatering?: () => void;
   onPurchase: (plotId: string) => Promise<{
     ok: boolean;
     message: string;
@@ -54,6 +56,8 @@ export const FarmPlotPurchaseModal: React.FC<FarmPlotPurchaseModalProps> = ({
   playerCoins,
   connectionStatus,
   cropSummary,
+  playerWaterState,
+  onEnterSelectiveWatering,
   onPurchase,
   onWaterPlot,
   onBuildFence,
@@ -272,7 +276,7 @@ export const FarmPlotPurchaseModal: React.FC<FarmPlotPurchaseModalProps> = ({
                   <Sprout size={13} className="text-emerald-400 shrink-0" />
                   <span>စိုက်ပျိုးထားသော သီးနှံ</span>
                 </span>
-                <div className="flex items-center gap-2 font-mono font-semibold text-stone-200">
+                <div className="flex items-center gap-2 font-mono font-semibold text-stone-200 tabular-nums">
                   <span>{cropSummary.plantedCount} ပင်</span>
                   {cropSummary.readyCount > 0 && (
                     <span className="text-amber-300">✨ {cropSummary.readyCount} ရိတ်သိမ်းနိုင်</span>
@@ -281,6 +285,18 @@ export const FarmPlotPurchaseModal: React.FC<FarmPlotPurchaseModalProps> = ({
                     <span className="text-sky-300">💧 {cropSummary.dryCount} ရေလို</span>
                   )}
                 </div>
+              </div>
+            )}
+
+            {isMine && playerWaterState && (
+              <div className="pt-2 border-t border-[#342d24] flex items-center justify-between gap-2 text-xs flex-wrap">
+                <span className="text-[#b7ad9d] flex items-center gap-1.5">
+                  <Droplets size={13} className="text-cyan-400 shrink-0" />
+                  <span>သယ်ဆောင်ထားသော ရေပုံး</span>
+                </span>
+                <span className="font-mono font-bold text-cyan-200 tabular-nums">
+                  💧 {playerWaterState.units} / {playerWaterState.maxUnits} ယူနစ်
+                </span>
               </div>
             )}
           </div>
@@ -333,7 +349,28 @@ export const FarmPlotPurchaseModal: React.FC<FarmPlotPurchaseModalProps> = ({
           {/* Action Buttons */}
           {isMine ? (
             <div className="space-y-2">
-              {onWaterPlot && !isWateredToday && weather !== 'rain' && (
+              {onEnterSelectiveWatering && weather !== 'rain' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onEnterSelectiveWatering();
+                  }}
+                  disabled={!isOnline}
+                  className={`w-full py-2.5 px-4 min-h-[44px] rounded-xl text-xs font-bold flex items-center justify-center gap-2 ${
+                    isOnline
+                      ? 'bg-gradient-to-r from-sky-600 to-cyan-600 hover:from-sky-500 hover:to-cyan-500 text-white border border-sky-400/40 shadow-md transition active:scale-[0.98] cursor-pointer'
+                      : UI_THEME.disabledBtn
+                  }`}
+                >
+                  <Droplets size={15} />
+                  <span>
+                    💧 ရွေးချယ်၍ ရေလောင်းမည် (
+                    {playerWaterState ? `${playerWaterState.units}/${playerWaterState.maxUnits}` : 'Water'})
+                  </span>
+                </button>
+              )}
+              {!onEnterSelectiveWatering && onWaterPlot && !isWateredToday && weather !== 'rain' && (
                 <button
                   type="button"
                   onClick={() => void handleWaterPlot()}

@@ -358,8 +358,10 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                       >
                         {slot && def ? (
                           <>
-                            <span className="text-xl mb-0.5 drop-shadow-sm">{def.icon}</span>
-                            <span className="absolute bottom-1 right-1 font-mono text-[10px] font-bold tabular-nums text-stone-100 bg-[#14110e]/90 border border-[#3d352a] px-1 rounded leading-tight">
+                            <span className="text-xl sm:text-2xl -translate-y-1.5 drop-shadow-sm">
+                              {def.icon}
+                            </span>
+                            <span className="pointer-events-none absolute bottom-1 right-1 px-1.5 py-0.5 rounded-md font-mono text-[11px] font-extrabold tabular-nums text-amber-100 bg-[#0d0b08]/95 border border-amber-500/45 shadow-md leading-none">
                               {slot.quantity}
                             </span>
                           </>
@@ -396,8 +398,10 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                             : 'border-[#453c30] bg-[#241f19] hover:border-[#6c5e4b] hover:bg-[#2c261f]'
                         }`}
                       >
-                        <span className="text-xl mb-0.5 drop-shadow-sm">{def.icon}</span>
-                        <span className="absolute bottom-1 right-1 font-mono text-[10px] font-bold tabular-nums text-stone-100 bg-[#14110e]/90 border border-[#3d352a] px-1 rounded leading-tight">
+                        <span className="text-xl sm:text-2xl -translate-y-1.5 drop-shadow-sm">
+                          {def.icon}
+                        </span>
+                        <span className="pointer-events-none absolute bottom-1 right-1 px-1.5 py-0.5 rounded-md font-mono text-[11px] font-extrabold tabular-nums text-amber-100 bg-[#0d0b08]/95 border border-amber-500/45 shadow-md leading-none">
                           {slot.quantity}
                         </span>
                       </button>
@@ -439,6 +443,11 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                   <p className="text-xs text-[#c7beae] leading-relaxed">
                     {selectedDef.description}
                   </p>
+                  {selectedDef.id === 'house_sign' && (
+                    <div className="px-2.5 py-2 rounded-xl bg-amber-950/35 border border-amber-500/35 text-[11px] text-amber-200 leading-snug">
+                      🏡 ၁x၁ အိမ်ပိုင်ရှင်ဆိုင်းဘုတ် — မိမိပိုင်ဆိုင်သော အိမ်ဘေး ၂ ကွက်အတွင်း ၁ အိမ်လျှင် ၁ ခု စိုက်ထူနိုင်ပြီး ပိုင်ရှင်အမည်ကို ပြသပေးပါသည်။
+                    </div>
+                  )}
 
                   <div className="text-xs text-[#b7ad9d] space-y-1.5 bg-[#1b1713] p-3 rounded-xl border border-[#332c23]">
                     <div className="flex justify-between gap-2">

@@ -13,6 +13,21 @@ export type AnimalKind = 'rabbit' | 'deer';
 
 export type MovementMode = 'WALK' | 'BICYCLE' | 'MOTORCYCLE' | 'MOUNT';
 
+export type LampBuildingType =
+  | 'lantern'
+  | 'lamp_tall_wood'
+  | 'lamp_rustic_farm'
+  | 'lamp_garden'
+  | 'lamp_stone_wood'
+  | 'lamp_fence_small';
+
+export type FenceGateBuildingType =
+  | 'fence_gate'
+  | 'fence_gate_tall'
+  | 'fence_gate_double'
+  | 'fence_gate_decorative'
+  | 'fence_gate_heavy';
+
 export type ItemId =
   | 'wood'
   | 'stone'
@@ -32,6 +47,10 @@ export type ItemId =
   | 'hunting_spear'
   | 'fence_wood'
   | 'fence_gate'
+  | 'fence_gate_tall'
+  | 'fence_gate_double'
+  | 'fence_gate_decorative'
+  | 'fence_gate_heavy'
   | 'fence_gate_post'
   | 'fence_corner_post'
   | 'house_small'
@@ -39,11 +58,40 @@ export type ItemId =
   | 'house_large'
   | 'campfire'
   | 'storage_box'
-  | 'lantern'
+  | LampBuildingType
   | 'decor_bench'
+  | 'decor_stone_bench'
+  | 'decor_wood_table'
+  | 'decor_picnic_set'
   | 'decor_flower_pot'
   | 'decor_flowerbed'
   | 'decor_flower_stand'
+  | 'decor_wildflower_patch'
+  | 'decor_colorful_flowers'
+  | 'decor_rose_bush'
+  | 'decor_sunflower_cluster'
+  | 'decor_lavender_patch'
+  | 'decor_white_blossom'
+  | 'decor_dense_flowers'
+  | 'decor_wood_flower_pot'
+  | 'decor_stone_flower_pot'
+  | 'decor_ground_flower'
+  | 'decor_tree_small'
+  | 'decor_tree_blossom'
+  | 'decor_bush_green'
+  | 'decor_tree_fruit'
+  | 'decor_tree_tall_pine'
+  | 'decor_bush_round'
+  | 'decor_wood_planter'
+  | 'decor_stone_planter'
+  | 'decor_flower_basket'
+  | 'decor_stone_cluster'
+  | 'decor_garden_post'
+  | 'decor_hay_bale'
+  | 'decor_farm_sign'
+  | 'decor_water_barrel'
+  | 'decor_produce_crates'
+  | 'house_sign'
   | CropSeedItemId
   | CropHarvestItemId;
 
@@ -69,16 +117,45 @@ export type BuildingType =
   | 'house_medium'
   | 'house_large'
   | 'fence_wood'
-  | 'fence_gate'
+  | FenceGateBuildingType
   | 'fence_gate_post'
   | 'fence_corner_post'
   | 'campfire'
   | 'storage_box'
-  | 'lantern'
+  | LampBuildingType
   | 'decor_bench'
+  | 'decor_stone_bench'
+  | 'decor_wood_table'
+  | 'decor_picnic_set'
   | 'decor_flower_pot'
   | 'decor_flowerbed'
-  | 'decor_flower_stand';
+  | 'decor_flower_stand'
+  | 'decor_wildflower_patch'
+  | 'decor_colorful_flowers'
+  | 'decor_rose_bush'
+  | 'decor_sunflower_cluster'
+  | 'decor_lavender_patch'
+  | 'decor_white_blossom'
+  | 'decor_dense_flowers'
+  | 'decor_wood_flower_pot'
+  | 'decor_stone_flower_pot'
+  | 'decor_ground_flower'
+  | 'decor_tree_small'
+  | 'decor_tree_blossom'
+  | 'decor_bush_green'
+  | 'decor_tree_fruit'
+  | 'decor_tree_tall_pine'
+  | 'decor_bush_round'
+  | 'decor_wood_planter'
+  | 'decor_stone_planter'
+  | 'decor_flower_basket'
+  | 'decor_stone_cluster'
+  | 'decor_garden_post'
+  | 'decor_hay_bale'
+  | 'decor_farm_sign'
+  | 'decor_water_barrel'
+  | 'decor_produce_crates'
+  | 'house_sign';
 
 export type FenceRotation = 0 | 1 | 2 | 3;
 
@@ -91,6 +168,7 @@ export interface PlacedBuilding {
   height: number;
   rotation?: FenceRotation;
   isOpen?: boolean;
+  attachedLampType?: LampBuildingType;
   ownerId?: string;
   placedBy: string;
   createdAt: number;
@@ -197,6 +275,12 @@ export interface FarmPlotWaterStateRecord {
 }
 
 export type FarmPlotWaterStateMap = Record<string, FarmPlotWaterStateRecord>;
+
+export interface PlayerWaterStateSnapshot {
+  units: number;
+  maxUnits: number;
+  ownedPlotsCount?: number;
+}
 
 export type CropGrowthStage = 0 | 1 | 2 | 3 | 4;
 

@@ -93,7 +93,9 @@ export type NetworkEventType =
   | 'farm_water_sync'
   | 'farm_water_result'
   | 'farm_crops_sync'
-  | 'crop_action_result';
+  | 'crop_action_result'
+  | 'well_fetch_result'
+  | 'water_batch_result';
 
 export interface NetworkEvent {
   type: NetworkEventType;
@@ -113,6 +115,8 @@ export class NetworkSystem {
   public farmPlotOwners: FarmPlotOwnersMap = {};
   public farmPlotWaterState: FarmPlotWaterStateMap = {};
   public farmCropTiles: FarmCropTilesMap = {};
+  public playerWaterUnits = 0;
+  public playerMaxWaterUnits = 0;
   public worldClock: WorldClockSnapshot | null = null;
   public wildlifeStates: WildlifeStateSnapshot[] = [];
   public nightMushrooms: NightMushroomNodeSnapshot[] = [];
@@ -311,6 +315,13 @@ export class NetworkSystem {
         this.farmPlotOwners = state.farmPlotOwners ? { ...state.farmPlotOwners } : {};
         this.farmPlotWaterState = state.farmPlotWaterState ? { ...state.farmPlotWaterState } : {};
         this.farmCropTiles = state.farmCropTiles ? { ...state.farmCropTiles } : {};
+        if (state.playerWater) {
+          this.playerWaterUnits = Math.max(0, Math.round(state.playerWater.units ?? 0));
+          this.playerMaxWaterUnits = Math.max(0, Math.round(state.playerWater.maxUnits ?? 0));
+        } else {
+          this.playerWaterUnits = 0;
+          this.playerMaxWaterUnits = 0;
+        }
         this.worldClock = state.worldClock ?? null;
         this.wildlifeStates = Array.isArray(state.wildlife) ? [...state.wildlife] : [];
         this.nightMushrooms = Array.isArray(state.nightMushrooms) ? [...state.nightMushrooms] : [];
@@ -519,6 +530,10 @@ export class NetworkSystem {
             [msg.payload.plotId]: msg.payload.owner,
           };
         }
+        if (msg.payload?.playerWater) {
+          this.playerWaterUnits = Math.max(0, Math.round(msg.payload.playerWater.units ?? this.playerWaterUnits));
+          this.playerMaxWaterUnits = Math.max(0, Math.round(msg.payload.playerWater.maxUnits ?? this.playerMaxWaterUnits));
+        }
         this.emit('farm_plot_purchase_result', msg.payload);
         break;
       }
@@ -665,7 +680,38 @@ export class NetworkSystem {
         if (msg.payload?.farmCropTiles) {
           this.farmCropTiles = { ...msg.payload.farmCropTiles };
         }
+        if (typeof msg.payload?.waterUnits === 'number' && Number.isFinite(msg.payload.waterUnits)) {
+          this.playerWaterUnits = Math.max(0, Math.round(msg.payload.waterUnits));
+        }
+        if (typeof msg.payload?.maxWaterUnits === 'number' && Number.isFinite(msg.payload.maxWaterUnits)) {
+          this.playerMaxWaterUnits = Math.max(0, Math.round(msg.payload.maxWaterUnits));
+        }
         this.emit('crop_action_result', msg.payload);
+        break;
+      }
+
+      case 's:well_fetch_result': {
+        if (typeof msg.payload?.waterUnits === 'number' && Number.isFinite(msg.payload.waterUnits)) {
+          this.playerWaterUnits = Math.max(0, Math.round(msg.payload.waterUnits));
+        }
+        if (typeof msg.payload?.maxWaterUnits === 'number' && Number.isFinite(msg.payload.maxWaterUnits)) {
+          this.playerMaxWaterUnits = Math.max(0, Math.round(msg.payload.maxWaterUnits));
+        }
+        this.emit('well_fetch_result', msg.payload);
+        break;
+      }
+
+      case 's:water_batch_result': {
+        if (msg.payload?.farmCropTiles) {
+          this.farmCropTiles = { ...msg.payload.farmCropTiles };
+        }
+        if (typeof msg.payload?.waterUnits === 'number' && Number.isFinite(msg.payload.waterUnits)) {
+          this.playerWaterUnits = Math.max(0, Math.round(msg.payload.waterUnits));
+        }
+        if (typeof msg.payload?.maxWaterUnits === 'number' && Number.isFinite(msg.payload.maxWaterUnits)) {
+          this.playerMaxWaterUnits = Math.max(0, Math.round(msg.payload.maxWaterUnits));
+        }
+        this.emit('water_batch_result', msg.payload);
         break;
       }
 
@@ -906,7 +952,8 @@ export class NetworkSystem {
   public executeShopTrade(
     action: 'sell_item' | 'buy_item' | 'buy_clothing',
     itemId: string,
-    quantity = 1
+    quantity = 1,
+    shopSource?: 'farmer_npc' | 'town_center'
   ): Promise<{
     ok: boolean;
     txId?: string;
@@ -983,7 +1030,9 @@ export class NetworkSystem {
 
       this.send({
         type: 'c:shop_trade',
-        payload: { txId, action, itemId, quantity: cleanQty },
+        payload: shopSource
+          ? { txId, action, itemId, quantity: cleanQty, shopSource }
+          : { txId, action, itemId, quantity: cleanQty },
       });
     });
   }
@@ -1414,6 +1463,164 @@ export class NetworkSystem {
     return this.sendCropAction('c:harvest_crop', { tx, ty });
   }
 
+  public fetchWaterFromWell(): Promise<{
+    ok: boolean;
+    txId?: string;
+    waterUnits: number;
+    maxWaterUnits: number;
+    addedUnits?: number;
+    code?: string;
+    reason?: string;
+  }> {
+    if (!this.socket || this.socket.readyState !== WebSocket.OPEN || this.status !== 'connected') {
+      return Promise.resolve({
+        ok: false,
+        waterUnits: this.playerWaterUnits,
+        maxWaterUnits: this.playerMaxWaterUnits,
+        code: 'OFFLINE',
+        reason: 'အွန်လိုင်းဆာဗာနှင့် ချိတ်ဆက်ထားမှသာ ရေခပ်နိုင်ပါသည်',
+      });
+    }
+
+    this.txSeq += 1;
+    const txId = `well_${Date.now()}_${this.txSeq}`;
+
+    return new Promise((resolve) => {
+      let settled = false;
+      let unsubResult: (() => void) | null = null;
+      let unsubStatus: (() => void) | null = null;
+
+      const finish = (res: any) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        unsubResult?.();
+        unsubStatus?.();
+        resolve(res);
+      };
+
+      const timer = setTimeout(() => {
+        finish({
+          ok: false,
+          txId,
+          waterUnits: this.playerWaterUnits,
+          maxWaterUnits: this.playerMaxWaterUnits,
+          code: 'TIMEOUT',
+          reason: 'ဆာဗာမှ တုံ့ပြန်မှု ကြာမြင့်နေပါသည် — ထပ်မံကြိုးစားပါ',
+        });
+      }, 8000);
+
+      unsubResult = this.on('well_fetch_result', (evt) => {
+        const p = evt.payload;
+        if (!p) return;
+        if (p.txId && p.txId !== txId) return;
+        finish(p);
+      });
+
+      unsubStatus = this.on('status_changed', (evt) => {
+        const st = evt.payload?.status || evt.payload;
+        if (st !== 'connected') {
+          finish({
+            ok: false,
+            txId,
+            waterUnits: this.playerWaterUnits,
+            maxWaterUnits: this.playerMaxWaterUnits,
+            code: 'OFFLINE',
+            reason: 'ချိတ်ဆက်မှု ပြတ်တောက်သွားပါသည်',
+          });
+        }
+      });
+
+      this.send({
+        type: 'c:well_fetch_water',
+        payload: { txId },
+      });
+    });
+  }
+
+  public waterCropsBatch(tiles: Array<{ tx: number; ty: number }>): Promise<{
+    ok: boolean;
+    txId?: string;
+    wateredTiles: Array<{ tx: number; ty: number }>;
+    skippedTiles?: Array<{ tx: number; ty: number; reason: string }>;
+    waterUnits: number;
+    maxWaterUnits: number;
+    code?: string;
+    reason?: string;
+    farmCropTiles?: FarmCropTilesMap;
+  }> {
+    if (!this.socket || this.socket.readyState !== WebSocket.OPEN || this.status !== 'connected') {
+      return Promise.resolve({
+        ok: false,
+        wateredTiles: [],
+        waterUnits: this.playerWaterUnits,
+        maxWaterUnits: this.playerMaxWaterUnits,
+        code: 'OFFLINE',
+        reason: 'အွန်လိုင်းဆာဗာနှင့် ချိတ်ဆက်ထားမှသာ ရေလောင်းနိုင်ပါသည်',
+      });
+    }
+
+    this.txSeq += 1;
+    const txId = `wbatch_${Date.now()}_${this.txSeq}`;
+
+    return new Promise((resolve) => {
+      let settled = false;
+      let unsubResult: (() => void) | null = null;
+      let unsubStatus: (() => void) | null = null;
+
+      const finish = (res: any) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        unsubResult?.();
+        unsubStatus?.();
+        resolve(res);
+      };
+
+      const timer = setTimeout(() => {
+        finish({
+          ok: false,
+          txId,
+          wateredTiles: [],
+          waterUnits: this.playerWaterUnits,
+          maxWaterUnits: this.playerMaxWaterUnits,
+          code: 'TIMEOUT',
+          reason: 'ဆာဗာမှ တုံ့ပြန်မှု ကြာမြင့်နေပါသည် — ထပ်မံကြိုးစားပါ',
+        });
+      }, 8000);
+
+      unsubResult = this.on('water_batch_result', (evt) => {
+        const p = evt.payload;
+        if (!p) return;
+        if (p.txId && p.txId !== txId) return;
+        finish(p);
+      });
+
+      unsubStatus = this.on('status_changed', (evt) => {
+        const st = evt.payload?.status || evt.payload;
+        if (st !== 'connected') {
+          finish({
+            ok: false,
+            txId,
+            wateredTiles: [],
+            waterUnits: this.playerWaterUnits,
+            maxWaterUnits: this.playerMaxWaterUnits,
+            code: 'OFFLINE',
+            reason: 'ချိတ်ဆက်မှု ပြတ်တောက်သွားပါသည်',
+          });
+        }
+      });
+
+      this.send({
+        type: 'c:water_crops_batch',
+        payload: {
+          txId,
+          tiles: tiles.map((t) => ({ tx: Math.round(t.tx), ty: Math.round(t.ty) })),
+        },
+      });
+    });
+  }
+
   /**
    * Request a strictly public, server-verified profile for a target player via WebSocket
    */
@@ -1557,6 +1764,8 @@ export class NetworkSystem {
     this.farmPlotOwners = {};
     this.farmPlotWaterState = {};
     this.farmCropTiles = {};
+    this.playerWaterUnits = 0;
+    this.playerMaxWaterUnits = 0;
     this.worldClock = null;
     this.wildlifeStates = [];
     this.nightMushrooms = [];

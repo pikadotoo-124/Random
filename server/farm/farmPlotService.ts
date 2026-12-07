@@ -11,7 +11,8 @@ import {
   MERCHANT_CATALOG,
   isStarterTool,
 } from '../../src/game/constants';
-import { isHarvestCropItemId, isSeedItemId } from '../../src/game/farming/cropCatalog';
+import { getSeedShopSource, isHarvestCropItemId, isSeedItemId } from '../../src/game/farming/cropCatalog';
+import { PLAYER_WATER_HARD_CAP, calculateMaxWaterCapacity } from '../../src/game/farming/wateringConfig';
 import {
   BuildingType,
   FarmPlotOwnerRecord,
@@ -161,6 +162,28 @@ export interface CropMutationServerResult {
   deduplicated?: boolean;
 }
 
+export interface WaterFetchServerResult {
+  ok: boolean;
+  txId?: string;
+  waterUnits: number;
+  maxWaterUnits: number;
+  code?: string;
+  reason?: string;
+  deduplicated?: boolean;
+}
+
+export interface BatchWaterServerResult {
+  ok: boolean;
+  txId?: string;
+  wateredTiles: Array<{ tx: number; ty: number }>;
+  count: number;
+  waterUnits: number;
+  maxWaterUnits: number;
+  code?: string;
+  reason?: string;
+  deduplicated?: boolean;
+}
+
 const MERCHANT_PRICE_MAP = new Map<string, number>(
   MERCHANT_CATALOG.map((entry) => [entry.id, entry.price])
 );
@@ -203,6 +226,7 @@ export class FarmPlotServerLedger {
   private playerOwnedClothing = new Map<string, string[]>();
   private verifiedClothingUids = new Set<string>();
   private playerSaveRevisions = new Map<string, number>();
+  private playerWaterUnits = new Map<string, number>();
   private playerLastClientTimestamps = new Map<string, number>();
   private playerLastSavedAtMs = new Map<string, number>();
   private inFlightPlots = new Set<string>();
@@ -216,12 +240,15 @@ export class FarmPlotServerLedger {
   private processedCropTx = new Map<string, CropMutationServerResult>();
   private processedPlotTx = new Map<string, FarmPlotPurchaseAttemptResult>();
   private processedSaveIds = new Map<string, PlayerSaveCommitResult>();
+  private processedWellTx = new Map<string, WaterFetchServerResult>();
+  private processedBatchWaterTx = new Map<string, BatchWaterServerResult>();
 
   public hydrateFromStorage(
     rawOwners: unknown,
     rawGoldBalances: unknown,
     rawInventories?: unknown,
-    rawOwnedClothing?: unknown
+    rawOwnedClothing?: unknown,
+    rawWaterBalances?: unknown
   ): void {
     this.owners.clear();
     const normOwners = normalizeFarmPlotOwners(rawOwners);
@@ -264,6 +291,19 @@ export class FarmPlotServerLedger {
         }
       }
     }
+
+    this.playerWaterUnits.clear();
+    if (rawWaterBalances && typeof rawWaterBalances === 'object') {
+      for (const [uid, val] of Object.entries(rawWaterBalances as Record<string, unknown>)) {
+        if (typeof uid === 'string' && uid.trim() && typeof val === 'number' && Number.isFinite(val)) {
+          const cleanUid = uid.trim();
+          this.playerWaterUnits.set(
+            cleanUid,
+            Math.max(0, Math.min(PLAYER_WATER_HARD_CAP, Math.floor(val)))
+          );
+        }
+      }
+    }
   }
 
   public serializeOwners(): FarmPlotOwnersMap {
@@ -302,6 +342,37 @@ export class FarmPlotServerLedger {
       }
     }
     return out;
+  }
+
+  public serializePlayerWaterUnits(): Record<string, number> {
+    const out: Record<string, number> = {};
+    for (const [uid, units] of this.playerWaterUnits.entries()) {
+      const clamped = Math.max(0, Math.min(PLAYER_WATER_HARD_CAP, Math.floor(units)));
+      if (clamped > 0) {
+        out[uid] = clamped;
+      }
+    }
+    return out;
+  }
+
+  public getOwnedPlotCount(uid: string): number {
+    let count = 0;
+    for (const owner of this.owners.values()) {
+      if (owner.ownerId === uid) count += 1;
+    }
+    return count;
+  }
+
+  public getMaxWaterCapacity(uid: string): number {
+    return calculateMaxWaterCapacity(this.getOwnedPlotCount(uid));
+  }
+
+  public getPlayerWaterState(uid: string): { units: number; maxUnits: number; ownedPlotsCount: number } {
+    const ownedPlotsCount = this.getOwnedPlotCount(uid);
+    const maxUnits = calculateMaxWaterCapacity(ownedPlotsCount);
+    const rawUnits = this.playerWaterUnits.get(uid) ?? 0;
+    const units = maxUnits <= 0 ? 0 : Math.max(0, Math.min(maxUnits, Math.floor(rawUnits)));
+    return { units, maxUnits, ownedPlotsCount };
   }
 
   public getEconomyPersistPayload(): EconomyPersistPayload {
@@ -527,7 +598,7 @@ export class FarmPlotServerLedger {
 
   private executeVerifiedShopTradeSync(
     uid: string,
-    payload: { txId?: unknown; action?: unknown; itemId?: unknown; quantity?: unknown },
+    payload: { txId?: unknown; action?: unknown; itemId?: unknown; quantity?: unknown; shopSource?: unknown },
     options?: { skipTxCache?: boolean }
   ): { result: ShopTradeResult; mutated: boolean; cacheResult: boolean } {
     const current = this.playerGold.get(uid) ?? 25;
@@ -729,6 +800,47 @@ export class FarmPlotServerLedger {
           mutated: false,
           cacheResult: true,
         };
+      }
+      const shopSource =
+        payload.shopSource === 'farmer_npc' || payload.shopSource === 'town_center'
+          ? payload.shopSource
+          : undefined;
+      if (shopSource === 'farmer_npc') {
+        if (!isSeedItemId(itemId) || getSeedShopSource(itemId) !== 'farmer_npc') {
+          return {
+            result: {
+              ok: false,
+              txId: rawTxId,
+              action,
+              itemId,
+              quantity: qty,
+              balance: current,
+              inventorySlots: cloneSlots(inv),
+              code: 'WRONG_SHOP_SOURCE',
+              reason: 'ဤပစ္စည်းကို မြို့လယ်ဆိုင် (Barnaby) တွင်သာ ဝယ်ယူနိုင်ပါသည်',
+            },
+            mutated: false,
+            cacheResult: true,
+          };
+        }
+      } else if (shopSource === 'town_center') {
+        if (isSeedItemId(itemId) && getSeedShopSource(itemId) !== 'town_center') {
+          return {
+            result: {
+              ok: false,
+              txId: rawTxId,
+              action,
+              itemId,
+              quantity: qty,
+              balance: current,
+              inventorySlots: cloneSlots(inv),
+              code: 'WRONG_SHOP_SOURCE',
+              reason: 'ဤမျိုးစေ့ကို စိုက်ခင်းဘေးရှိ လယ်သမားကြီး သောမတ်စ် (39, 90) ဆိုင်တွင် ဝယ်ယူနိုင်ပါသည်',
+            },
+            mutated: false,
+            cacheResult: true,
+          };
+        }
       }
       const price = MERCHANT_PRICE_MAP.get(itemId);
       if (typeof price !== 'number' || price <= 0) {
@@ -933,7 +1045,7 @@ export class FarmPlotServerLedger {
    */
   public applyVerifiedShopTrade(
     uid: string,
-    payload: { txId?: unknown; action?: unknown; itemId?: unknown; quantity?: unknown }
+    payload: { txId?: unknown; action?: unknown; itemId?: unknown; quantity?: unknown; shopSource?: unknown }
   ): ShopTradeResult {
     const rawTxId =
       typeof payload.txId === 'string' && payload.txId.trim().length > 0
@@ -976,7 +1088,7 @@ export class FarmPlotServerLedger {
    */
   public async applyVerifiedShopTradeAtomic(params: {
     uid: string;
-    payload: { txId?: unknown; action?: unknown; itemId?: unknown; quantity?: unknown };
+    payload: { txId?: unknown; action?: unknown; itemId?: unknown; quantity?: unknown; shopSource?: unknown };
     persist?: (economy: EconomyPersistPayload) => Promise<void>;
   }): Promise<ShopTradeResult> {
     const { uid, payload, persist } = params;
@@ -1600,16 +1712,18 @@ export class FarmPlotServerLedger {
   }
 
   /**
-   * Atomically refunds a dismantled building item back into Server Inventory and commits world removal.
+   * Atomically refunds a dismantled building item (and optional attached corner lamp)
+   * back into Server Inventory and commits world removal.
    */
   public async commitDismantleWithWorldAtomic(params: {
     uid: string;
     buildingType: BuildingType;
+    extraRefundItem?: BuildingType;
     commitWorld: () => void;
     rollbackWorld: () => void;
     persist?: (economy: EconomyPersistPayload) => Promise<void>;
   }): Promise<BuildInventoryCommitResult> {
-    const { uid, buildingType, commitWorld, rollbackWorld, persist } = params;
+    const { uid, buildingType, extraRefundItem, commitWorld, rollbackWorld, persist } = params;
 
     if (!this.verifiedInventoryUids.has(uid) || !this.playerInventories.has(uid)) {
       return {
@@ -1634,16 +1748,25 @@ export class FarmPlotServerLedger {
     const prevInv = cloneSlots(inv);
 
     try {
-      if (!canFitInSlots(inv, buildingType, 1, MAX_INVENTORY_SLOTS)) {
-        return {
-          ok: false,
-          inventorySlots: cloneSlots(prevInv),
-          code: 'INVENTORY_FULL',
-          reason: '🎒 အိတ်ထဲတွင် နေရာလွတ်မရှိသဖြင့် ဖျက်သိမ်း၍မရပါ',
-        };
+      const simInv = cloneSlots(inv);
+      const refundList: BuildingType[] = extraRefundItem ? [buildingType, extraRefundItem] : [buildingType];
+      for (const refundItem of refundList) {
+        if (!canFitInSlots(simInv, refundItem, 1, MAX_INVENTORY_SLOTS)) {
+          return {
+            ok: false,
+            inventorySlots: cloneSlots(prevInv),
+            code: 'INVENTORY_FULL',
+            reason: extraRefundItem
+              ? '🎒 ခြံထောင့်တိုင်နှင့် မီးအိမ် ၂ ခုလုံး ပြန်သိမ်းရန် အိတ်ထဲတွင် နေရာလွတ် ၂ ကွက် မရှိပါ'
+              : '🎒 အိတ်ထဲတွင် နေရာလွတ်မရှိသဖြင့် ဖျက်သိမ်း၍မရပါ',
+          };
+        }
+        addItemToSlots(simInv, refundItem, 1, MAX_INVENTORY_SLOTS);
       }
 
-      addItemToSlots(inv, buildingType, 1, MAX_INVENTORY_SLOTS);
+      for (const refundItem of refundList) {
+        addItemToSlots(inv, refundItem, 1, MAX_INVENTORY_SLOTS);
+      }
       commitWorld();
 
       if (persist) {
@@ -2360,6 +2483,357 @@ export class FarmPlotServerLedger {
       };
       if (rawTxId) {
         this.rememberBoundedTx(this.processedCropTx, `${uid}:harvest:${rawTxId}`, res);
+      }
+      return res;
+    } finally {
+      this.inFlightEconomyPlayers.delete(uid);
+    }
+  }
+
+  /**
+   * Atomically refills the player's carried water bucket from the Stone Well up to their plot-scaled capacity.
+   */
+  public async fetchWaterFromWellAtomic(params: {
+    uid: string;
+    txId?: unknown;
+    persist?: (waterBalances: Record<string, number>) => Promise<void>;
+  }): Promise<WaterFetchServerResult> {
+    const uid = typeof params.uid === 'string' ? params.uid.trim() : '';
+    const rawTxId =
+      typeof params.txId === 'string' && params.txId.trim().length > 0
+        ? params.txId.trim().slice(0, 80)
+        : undefined;
+
+    if (!uid) {
+      return {
+        ok: false,
+        txId: rawTxId,
+        waterUnits: 0,
+        maxWaterUnits: 0,
+        code: 'INVALID_PLAYER',
+        reason: 'Invalid player',
+      };
+    }
+
+    if (rawTxId) {
+      const cached = this.processedWellTx.get(`${uid}:${rawTxId}`);
+      if (cached) {
+        const cur = this.getPlayerWaterState(uid);
+        return {
+          ...cached,
+          waterUnits: cur.units,
+          maxWaterUnits: cur.maxUnits,
+          deduplicated: true,
+        };
+      }
+    }
+
+    const waterState = this.getPlayerWaterState(uid);
+    if (waterState.ownedPlotsCount <= 0 || waterState.maxUnits <= 0) {
+      return {
+        ok: false,
+        txId: rawTxId,
+        waterUnits: 0,
+        maxWaterUnits: 0,
+        code: 'NO_FARM_PLOT_OWNED',
+        reason: '🌾 စိုက်ပျိုးမြေကွက် ဝယ်ယူပိုင်ဆိုင်ထားသူများသာ ရေခပ်နိုင်ပါသည်',
+      };
+    }
+
+    if (waterState.units >= waterState.maxUnits) {
+      return {
+        ok: false,
+        txId: rawTxId,
+        waterUnits: waterState.units,
+        maxWaterUnits: waterState.maxUnits,
+        code: 'WATER_ALREADY_FULL',
+        reason: '💧 ရေပုံးထဲတွင် ရေအပြည့် ရှိပြီးသားဖြစ်ပါသည်',
+      };
+    }
+
+    if (this.inFlightEconomyPlayers.has(uid)) {
+      return {
+        ok: false,
+        txId: rawTxId,
+        waterUnits: waterState.units,
+        maxWaterUnits: waterState.maxUnits,
+        code: 'TRADE_IN_PROGRESS',
+        reason: 'လုပ်ဆောင်နေဆဲ ဖြစ်ပါသည် (ခဏစောင့်ပါ)',
+      };
+    }
+
+    this.inFlightEconomyPlayers.add(uid);
+    const prevUnits = this.playerWaterUnits.get(uid);
+
+    try {
+      this.playerWaterUnits.set(uid, waterState.maxUnits);
+      if (params.persist) {
+        try {
+          await params.persist(this.serializePlayerWaterUnits());
+        } catch {
+          if (prevUnits !== undefined) this.playerWaterUnits.set(uid, prevUnits);
+          else this.playerWaterUnits.delete(uid);
+          return {
+            ok: false,
+            txId: rawTxId,
+            waterUnits: waterState.units,
+            maxWaterUnits: waterState.maxUnits,
+            code: 'PERSIST_FAILED',
+            reason: 'ရေခပ်မှု သိမ်းဆည်းရာတွင် အမှားဖြစ်ပေါ်ခဲ့ပါသည်',
+          };
+        }
+      }
+
+      const res: WaterFetchServerResult = {
+        ok: true,
+        txId: rawTxId,
+        waterUnits: waterState.maxUnits,
+        maxWaterUnits: waterState.maxUnits,
+      };
+      if (rawTxId) {
+        this.rememberBoundedTx(this.processedWellTx, `${uid}:${rawTxId}`, res);
+      }
+      return res;
+    } finally {
+      this.inFlightEconomyPlayers.delete(uid);
+    }
+  }
+
+  /**
+   * Atomically deducts 1 carried water unit and waters a single dry growing crop tile.
+   */
+  public async consumeWaterAndWaterSingleCropAtomic<TWorld extends { ok: boolean; code?: string; reason?: string }>(params: {
+    uid: string;
+    commitWorld: () => TWorld;
+    rollbackWorld: () => void;
+    persist?: (waterBalances: Record<string, number>) => Promise<void>;
+  }): Promise<TWorld & { waterUnits: number; maxWaterUnits: number }> {
+    const uid = typeof params.uid === 'string' ? params.uid.trim() : '';
+    const waterState = this.getPlayerWaterState(uid);
+
+    if (!uid) {
+      return {
+        ok: false,
+        code: 'INVALID_PLAYER',
+        reason: 'Invalid player',
+        waterUnits: 0,
+        maxWaterUnits: 0,
+      } as TWorld & { waterUnits: number; maxWaterUnits: number };
+    }
+
+    if (waterState.ownedPlotsCount <= 0 || waterState.maxUnits <= 0) {
+      return {
+        ok: false,
+        code: 'NO_FARM_PLOT_OWNED',
+        reason: '🌾 စိုက်ပျိုးမြေကွက် ဝယ်ယူပိုင်ဆိုင်ထားသူများသာ ရေလောင်းနိုင်ပါသည်',
+        waterUnits: 0,
+        maxWaterUnits: 0,
+      } as TWorld & { waterUnits: number; maxWaterUnits: number };
+    }
+
+    if (waterState.units < 1) {
+      return {
+        ok: false,
+        code: 'NO_WATER',
+        reason: '💧 ရေပုံးထဲတွင် ရေမရှိတော့ပါ — ရွာရေတွင်း (35, 87) တွင် ရေသွားခပ်ပါ',
+        waterUnits: waterState.units,
+        maxWaterUnits: waterState.maxUnits,
+      } as TWorld & { waterUnits: number; maxWaterUnits: number };
+    }
+
+    if (this.inFlightEconomyPlayers.has(uid)) {
+      return {
+        ok: false,
+        code: 'TRADE_IN_PROGRESS',
+        reason: 'လုပ်ဆောင်နေဆဲ ဖြစ်ပါသည် (ခဏစောင့်ပါ)',
+        waterUnits: waterState.units,
+        maxWaterUnits: waterState.maxUnits,
+      } as TWorld & { waterUnits: number; maxWaterUnits: number };
+    }
+
+    this.inFlightEconomyPlayers.add(uid);
+    const prevUnits = this.playerWaterUnits.get(uid);
+
+    try {
+      const worldRes = params.commitWorld();
+      if (!worldRes.ok) {
+        return {
+          ...worldRes,
+          waterUnits: waterState.units,
+          maxWaterUnits: waterState.maxUnits,
+        };
+      }
+
+      const nextUnits = Math.max(0, waterState.units - 1);
+      this.playerWaterUnits.set(uid, nextUnits);
+
+      if (params.persist) {
+        try {
+          await params.persist(this.serializePlayerWaterUnits());
+        } catch {
+          if (prevUnits !== undefined) this.playerWaterUnits.set(uid, prevUnits);
+          else this.playerWaterUnits.delete(uid);
+          params.rollbackWorld();
+          return {
+            ok: false,
+            code: 'PERSIST_FAILED',
+            reason: 'ရေလောင်းမှု သိမ်းဆည်းရာတွင် အမှားဖြစ်ပေါ်ခဲ့ပါသည်',
+            waterUnits: waterState.units,
+            maxWaterUnits: waterState.maxUnits,
+          } as TWorld & { waterUnits: number; maxWaterUnits: number };
+        }
+      }
+
+      return {
+        ...worldRes,
+        waterUnits: nextUnits,
+        maxWaterUnits: waterState.maxUnits,
+      };
+    } finally {
+      this.inFlightEconomyPlayers.delete(uid);
+    }
+  }
+
+  /**
+   * Atomically waters multiple selected dry crop tiles (1 water unit = 1 dry crop) with txId dedup and rollback.
+   */
+  public async waterCropsBatchAtomic(params: {
+    uid: string;
+    txId?: unknown;
+    executeBatch: (availableWaterUnits: number) => {
+      ok: boolean;
+      wateredTiles: Array<{ tx: number; ty: number }>;
+      count: number;
+      consumedWaterUnits: number;
+      code?: string;
+      reason?: string;
+    };
+    rollbackWorld: () => void;
+    persist?: (waterBalances: Record<string, number>) => Promise<void>;
+  }): Promise<BatchWaterServerResult> {
+    const uid = typeof params.uid === 'string' ? params.uid.trim() : '';
+    const rawTxId =
+      typeof params.txId === 'string' && params.txId.trim().length > 0
+        ? params.txId.trim().slice(0, 80)
+        : undefined;
+
+    if (!uid) {
+      return {
+        ok: false,
+        txId: rawTxId,
+        wateredTiles: [],
+        count: 0,
+        waterUnits: 0,
+        maxWaterUnits: 0,
+        code: 'INVALID_PLAYER',
+        reason: 'Invalid player',
+      };
+    }
+
+    if (rawTxId) {
+      const cached = this.processedBatchWaterTx.get(`${uid}:${rawTxId}`);
+      if (cached) {
+        const cur = this.getPlayerWaterState(uid);
+        return {
+          ...cached,
+          waterUnits: cur.units,
+          maxWaterUnits: cur.maxUnits,
+          deduplicated: true,
+        };
+      }
+    }
+
+    const waterState = this.getPlayerWaterState(uid);
+    if (waterState.ownedPlotsCount <= 0 || waterState.maxUnits <= 0) {
+      return {
+        ok: false,
+        txId: rawTxId,
+        wateredTiles: [],
+        count: 0,
+        waterUnits: 0,
+        maxWaterUnits: 0,
+        code: 'NO_FARM_PLOT_OWNED',
+        reason: '🌾 စိုက်ပျိုးမြေကွက် ဝယ်ယူပိုင်ဆိုင်ထားသူများသာ ရေလောင်းနိုင်ပါသည်',
+      };
+    }
+
+    if (waterState.units <= 0) {
+      return {
+        ok: false,
+        txId: rawTxId,
+        wateredTiles: [],
+        count: 0,
+        waterUnits: 0,
+        maxWaterUnits: waterState.maxUnits,
+        code: 'NO_WATER',
+        reason: '💧 ရေပုံးထဲတွင် ရေမရှိတော့ပါ — ရွာရေတွင်း (35, 87) တွင် ရေသွားခပ်ပါ',
+      };
+    }
+
+    if (this.inFlightEconomyPlayers.has(uid)) {
+      return {
+        ok: false,
+        txId: rawTxId,
+        wateredTiles: [],
+        count: 0,
+        waterUnits: waterState.units,
+        maxWaterUnits: waterState.maxUnits,
+        code: 'TRADE_IN_PROGRESS',
+        reason: 'လုပ်ဆောင်နေဆဲ ဖြစ်ပါသည် (ခဏစောင့်ပါ)',
+      };
+    }
+
+    this.inFlightEconomyPlayers.add(uid);
+    const prevUnits = this.playerWaterUnits.get(uid);
+
+    try {
+      const batchRes = params.executeBatch(waterState.units);
+      if (!batchRes.ok || batchRes.consumedWaterUnits <= 0) {
+        return {
+          ok: false,
+          txId: rawTxId,
+          wateredTiles: [],
+          count: 0,
+          waterUnits: waterState.units,
+          maxWaterUnits: waterState.maxUnits,
+          code: batchRes.code,
+          reason: batchRes.reason,
+        };
+      }
+
+      const nextUnits = Math.max(0, waterState.units - batchRes.consumedWaterUnits);
+      this.playerWaterUnits.set(uid, nextUnits);
+
+      if (params.persist) {
+        try {
+          await params.persist(this.serializePlayerWaterUnits());
+        } catch {
+          if (prevUnits !== undefined) this.playerWaterUnits.set(uid, prevUnits);
+          else this.playerWaterUnits.delete(uid);
+          params.rollbackWorld();
+          return {
+            ok: false,
+            txId: rawTxId,
+            wateredTiles: [],
+            count: 0,
+            waterUnits: waterState.units,
+            maxWaterUnits: waterState.maxUnits,
+            code: 'PERSIST_FAILED',
+            reason: 'ရေလောင်းမှု သိမ်းဆည်းရာတွင် အမှားဖြစ်ပေါ်ခဲ့ပါသည်',
+          };
+        }
+      }
+
+      const res: BatchWaterServerResult = {
+        ok: true,
+        txId: rawTxId,
+        wateredTiles: batchRes.wateredTiles,
+        count: batchRes.count,
+        waterUnits: nextUnits,
+        maxWaterUnits: waterState.maxUnits,
+      };
+      if (rawTxId) {
+        this.rememberBoundedTx(this.processedBatchWaterTx, `${uid}:${rawTxId}`, res);
       }
       return res;
     } finally {

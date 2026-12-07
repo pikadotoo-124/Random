@@ -55,6 +55,7 @@ export class PixelArtGenerator {
     this.createCampfireSprites(textures);
     this.createStorageBoxSprite(textures);
     this.createLanternSprite(textures);
+    this.createHouseSignSprite(textures);
     this.createShopStallSprite(textures);
     this.createCraftingBenchSprite(textures);
     this.createFountainSprite(textures);
@@ -82,6 +83,7 @@ export class PixelArtGenerator {
     this.createStep7CompositionTextures(textures);
     this.createStep14ScenicProps(textures);
     this.createActionToolAndParticleSprites(textures);
+    this.createStep65CountrysideAndDecorSprites(textures);
   }
 
   // Draw smooth seamless isometric diamond without perimeter outline or skirt seams
@@ -6546,6 +6548,83 @@ export class PixelArtGenerator {
     textures.addCanvas('obj_storage_box', canvas);
   }
 
+  // 15B. House Ownership Plaque Signpost (40x52, base anchored to originY = 46/52)
+  private static createHouseSignSprite(textures: Phaser.Textures.TextureManager) {
+    if (textures.exists('obj_house_sign')) return;
+    const canvas = document.createElement('canvas');
+    canvas.width = 40;
+    canvas.height = 52;
+    const ctx = canvas.getContext('2d')!;
+
+    // Soft ground contact shadow
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.38)';
+    ctx.beginPath();
+    ctx.ellipse(20, 46.5, 13, 4.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Cobblestone & moss footing
+    ctx.fillStyle = '#44403c';
+    ctx.beginPath();
+    ctx.roundRect(13, 40.5, 14, 6, 2.5);
+    ctx.fill();
+    ctx.fillStyle = '#78716c';
+    ctx.fillRect(14, 41.5, 12, 2.5);
+    ctx.fillStyle = '#65a30d';
+    ctx.fillRect(13.5, 44, 4, 2);
+    ctx.fillRect(22.5, 43.5, 3.5, 2);
+
+    // Chamfered walnut post with iron collar
+    ctx.fillStyle = '#451a03';
+    ctx.fillRect(17, 21, 6, 21);
+    ctx.fillStyle = '#78350f';
+    ctx.fillRect(18, 22, 3, 19);
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(17, 37, 6, 2);
+
+    // Ornate golden-trimmed dark oak plaque board
+    ctx.fillStyle = '#292524';
+    ctx.beginPath();
+    ctx.roundRect(4, 7, 32, 18, 3);
+    ctx.fill();
+
+    ctx.fillStyle = '#b45309';
+    ctx.beginPath();
+    ctx.roundRect(5.2, 8.2, 29.6, 15.6, 2.2);
+    ctx.fill();
+
+    ctx.fillStyle = '#fef3c7';
+    ctx.beginPath();
+    ctx.roundRect(7, 10, 26, 12, 1.5);
+    ctx.fill();
+
+    // Small house emblem on left & engraved owner lines on right
+    ctx.fillStyle = '#b45309';
+    ctx.beginPath();
+    ctx.moveTo(12, 12);
+    ctx.lineTo(16, 15.5);
+    ctx.lineTo(8, 15.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#78350f';
+    ctx.fillRect(9.5, 15.5, 5, 4.5);
+
+    ctx.fillStyle = '#451a03';
+    ctx.fillRect(18, 13, 12, 1.8);
+    ctx.fillStyle = '#92400e';
+    ctx.fillRect(18, 16.5, 9.5, 1.6);
+
+    // Golden corner rivets & top finial
+    ctx.fillStyle = '#fbbf24';
+    ctx.fillRect(6, 9, 1.8, 1.8);
+    ctx.fillRect(32.2, 9, 1.8, 1.8);
+    ctx.fillRect(6, 21.2, 1.8, 1.8);
+    ctx.fillRect(32.2, 21.2, 1.8, 1.8);
+    ctx.fillRect(18, 4.5, 4, 3);
+
+    textures.addCanvas('obj_house_sign', canvas);
+    textures.addCanvas('bld_house_sign', canvas);
+  }
+
   // 16. Wrought-Iron Lantern Post with Ambient Warm Light Halo (base aligned to originY=0.9)
   private static createLanternSprite(textures: Phaser.Textures.TextureManager) {
     if (textures.exists('bld_lantern')) return;
@@ -10798,6 +10877,58 @@ export class PixelArtGenerator {
       textures.addCanvas('tool_hunting_spear', c);
     }
 
+    // 4B. Oak & Iron Water Bucket (28x28) for carried water indicator
+    if (!textures.exists('tool_water_bucket')) {
+      const c = document.createElement('canvas');
+      c.width = 28;
+      c.height = 28;
+      const ctx = c.getContext('2d')!;
+
+      // Wire bail handle
+      ctx.strokeStyle = '#334155';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(14, 11, 7, Math.PI, 0, false);
+      ctx.stroke();
+
+      // Bucket outline & oak staves
+      ctx.fillStyle = outline;
+      ctx.beginPath();
+      ctx.moveTo(6.5, 10.5);
+      ctx.lineTo(21.5, 10.5);
+      ctx.lineTo(19.5, 24.5);
+      ctx.lineTo(8.5, 24.5);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = '#b45309';
+      ctx.beginPath();
+      ctx.moveTo(7.5, 11.5);
+      ctx.lineTo(20.5, 11.5);
+      ctx.lineTo(18.7, 23.5);
+      ctx.lineTo(9.3, 23.5);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = '#d97706';
+      ctx.fillRect(10.5, 13, 3.5, 9.5);
+
+      // Iron hoops
+      ctx.fillStyle = '#475569';
+      ctx.fillRect(8.3, 15.5, 11.4, 1.8);
+      ctx.fillRect(9.1, 20.5, 9.8, 1.8);
+
+      // Shimmering water top
+      ctx.fillStyle = '#0284c7';
+      ctx.beginPath();
+      ctx.ellipse(14, 11.5, 6, 2.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#7dd3fc';
+      ctx.fillRect(11, 10.8, 4.5, 1.2);
+
+      textures.addCanvas('tool_water_bucket', c);
+    }
+
     // 5. Crisp Impact Chip Particle Sprites (10x10)
     if (!textures.exists('fx_chip_wood')) {
       const c = document.createElement('canvas');
@@ -10852,6 +10983,1012 @@ export class PixelArtGenerator {
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(4, 4, 2, 2);
       textures.addCanvas('fx_hit_spark', c);
+    }
+  }
+
+  // 28. Step 65 Countryside Market, Covered Pavilion, 4 Wooden Fence Gates, 5 Lamps, Corner-Post Lamp Caps, Trees, Flowers & Props
+  private static createStep65CountrysideAndDecorSprites(textures: Phaser.Textures.TextureManager) {
+    const makeCanvas = (w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] => {
+      const c = document.createElement('canvas');
+      c.width = w;
+      c.height = h;
+      return [c, c.getContext('2d')!];
+    };
+
+    const cloneCanvas = (source: HTMLCanvasElement | HTMLImageElement): HTMLCanvasElement => {
+      const w = Math.max(1, (source as HTMLCanvasElement).width || 32);
+      const h = Math.max(1, (source as HTMLCanvasElement).height || 32);
+      const [copy, copyCtx] = makeCanvas(w, h);
+      copyCtx.drawImage(source as CanvasImageSource, 0, 0);
+      return copy;
+    };
+
+    const regBoth = (name: string, canvas: HTMLCanvasElement) => {
+      if (!textures.exists(`obj_${name}`)) textures.addCanvas(`obj_${name}`, cloneCanvas(canvas));
+      if (!textures.exists(`bld_${name}`)) textures.addCanvas(`bld_${name}`, cloneCanvas(canvas));
+    };
+
+    const registerAlias = (targetKey: string, sourceKey: string) => {
+      if (textures.exists(targetKey) || !textures.exists(sourceKey)) return;
+      const src = textures.get(sourceKey).getSourceImage() as HTMLCanvasElement | HTMLImageElement | null;
+      if (!src) return;
+      textures.addCanvas(targetKey, cloneCanvas(src));
+    };
+
+    const regBothFromKey = (name: string, sourceKey: string) => {
+      registerAlias(`obj_${name}`, sourceKey);
+      registerAlias(`bld_${name}`, sourceKey);
+    };
+
+    // === A. 4 NEW WOODEN FENCE GATES (64x56, anchor originY = 38/56) ===
+    const drawStyledGate = (
+      variant: 'fence_gate_tall' | 'fence_gate_double' | 'fence_gate_decorative' | 'fence_gate_heavy',
+      axis: 'nw_se' | 'ne_sw',
+      isOpen: boolean
+    ) => {
+      const [c, ctx] = makeCanvas(64, 56);
+      const p1 = axis === 'nw_se' ? { x: 16, y: 30 } : { x: 48, y: 30 };
+      const p2 = axis === 'nw_se' ? { x: 48, y: 46 } : { x: 16, y: 46 };
+      const postH = variant === 'fence_gate_tall' ? 28 : variant === 'fence_gate_heavy' ? 23 : 21;
+
+      const drawPost = (px: number, py: number) => {
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.30)';
+        ctx.beginPath();
+        ctx.ellipse(px, py + 2, 5.2, 2.4, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        const pw = variant === 'fence_gate_heavy' ? 7 : 6;
+        ctx.fillStyle = '#3b1504';
+        ctx.fillRect(px - pw / 2, py - postH, pw, postH);
+        ctx.fillStyle = variant === 'fence_gate_heavy' ? '#6d2e0b' : '#92400e';
+        ctx.fillRect(px - pw / 2 + 0.6, py - postH, pw - 2.2, postH);
+
+        // Cap
+        ctx.fillStyle = variant === 'fence_gate_heavy' ? '#475569' : '#d97706';
+        ctx.fillRect(px - pw / 2 - 0.6, py - postH - 2, pw + 1.2, 2.5);
+        if (variant === 'fence_gate_decorative') {
+          ctx.fillStyle = '#f472b6';
+          ctx.beginPath();
+          ctx.arc(px, py - postH - 3, 2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        // Iron straps
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(px - pw / 2 - 0.4, py - 15, pw + 0.8, 2);
+        ctx.fillRect(px - pw / 2 - 0.4, py - 7, pw + 0.8, 2);
+      };
+
+      const drawLeafSegment = (sx: number, sy: number, ex: number, ey: number, leafH = 14) => {
+        ctx.strokeStyle = 'rgba(15, 23, 42, 0.25)';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(sx, sy + 2);
+        ctx.lineTo(ex, ey + 2);
+        ctx.stroke();
+
+        // Pickets
+        const steps = variant === 'fence_gate_heavy' ? [0.18, 0.38, 0.58, 0.78] : [0.22, 0.5, 0.78];
+        for (const t of steps) {
+          const vx = sx + (ex - sx) * t;
+          const vy = sy + (ey - sy) * t;
+          ctx.fillStyle = variant === 'fence_gate_heavy' ? '#451a03' : '#5c2808';
+          ctx.fillRect(vx - 1.6, vy - leafH - 2, 3.2, leafH);
+          ctx.fillStyle = variant === 'fence_gate_heavy' ? '#92400e' : '#d97706';
+          ctx.fillRect(vx - 1, vy - leafH - 2, 2, leafH);
+        }
+
+        // Crossbars
+        const barOffsets = variant === 'fence_gate_heavy' ? [4, 10, 15] : [5, 14];
+        for (const oy of barOffsets) {
+          ctx.strokeStyle = variant === 'fence_gate_heavy' ? '#1e293b' : '#451a03';
+          ctx.lineWidth = variant === 'fence_gate_heavy' ? 4.4 : 3.6;
+          ctx.beginPath();
+          ctx.moveTo(sx, sy - oy);
+          ctx.lineTo(ex, ey - oy);
+          ctx.stroke();
+
+          ctx.strokeStyle = variant === 'fence_gate_heavy' ? '#78350f' : '#b45309';
+          ctx.lineWidth = 2.6;
+          ctx.beginPath();
+          ctx.moveTo(sx, sy - oy);
+          ctx.lineTo(ex, ey - oy);
+          ctx.stroke();
+        }
+
+        if (variant === 'fence_gate_decorative') {
+          const mx = (sx + ex) / 2;
+          const my = (sy + ey) / 2;
+          ctx.fillStyle = '#16a34a';
+          ctx.fillRect(mx - 4, my - 15, 8, 2.5);
+          ctx.fillStyle = '#fb7185';
+          ctx.fillRect(mx - 2.5, my - 16, 2.2, 2.2);
+          ctx.fillStyle = '#facc15';
+          ctx.fillRect(mx + 1, my - 15.5, 2.2, 2.2);
+        } else if (variant === 'fence_gate_heavy') {
+          const mx = (sx + ex) / 2;
+          const my = (sy + ey) / 2;
+          ctx.fillStyle = '#94a3b8';
+          ctx.fillRect(mx - 1.5, my - 11, 3, 2.4);
+        } else {
+          ctx.fillStyle = '#fbbf24';
+          ctx.fillRect(ex - (ex - sx) * 0.2 - 1.2, ey - (ey - sy) * 0.2 - 11, 2.4, 2.2);
+        }
+      };
+
+      drawPost(p1.x, p1.y);
+
+      if (variant === 'fence_gate_tall') {
+        // Overhead carved timber arch connecting both posts
+        ctx.strokeStyle = '#3b1504';
+        ctx.lineWidth = 4.6;
+        ctx.beginPath();
+        ctx.moveTo(p1.x, p1.y - postH + 1);
+        ctx.quadraticCurveTo((p1.x + p2.x) / 2, (p1.y + p2.y) / 2 - postH - 7, p2.x, p2.y - postH + 1);
+        ctx.stroke();
+        ctx.strokeStyle = '#b45309';
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.moveTo(p1.x, p1.y - postH + 1);
+        ctx.quadraticCurveTo((p1.x + p2.x) / 2, (p1.y + p2.y) / 2 - postH - 7, p2.x, p2.y - postH + 1);
+        ctx.stroke();
+      }
+
+      if (!isOpen) {
+        if (variant === 'fence_gate_double') {
+          const mx = (p1.x + p2.x) / 2;
+          const my = (p1.y + p2.y) / 2;
+          drawLeafSegment(p1.x, p1.y, mx, my, 15);
+          drawLeafSegment(p2.x, p2.y, mx, my, 15);
+          // Brass center lock clasp
+          ctx.fillStyle = '#fbbf24';
+          ctx.fillRect(mx - 1.5, my - 12, 3, 4);
+        } else {
+          drawLeafSegment(p1.x, p1.y, p2.x, p2.y, variant === 'fence_gate_tall' ? 17 : 14);
+        }
+      } else {
+        if (variant === 'fence_gate_double') {
+          const swing1 = axis === 'nw_se' ? { x: p1.x + 9, y: p1.y - 6 } : { x: p1.x - 9, y: p1.y - 6 };
+          const swing2 = axis === 'nw_se' ? { x: p2.x + 9, y: p2.y - 6 } : { x: p2.x - 9, y: p2.y - 6 };
+          drawLeafSegment(p1.x, p1.y, swing1.x, swing1.y, 15);
+          drawLeafSegment(p2.x, p2.y, swing2.x, swing2.y, 15);
+        } else {
+          const swingTarget =
+            axis === 'nw_se' ? { x: p1.x + 14, y: p1.y - 8 } : { x: p1.x - 14, y: p1.y - 8 };
+          drawLeafSegment(p1.x, p1.y, swingTarget.x, swingTarget.y, variant === 'fence_gate_tall' ? 17 : 14);
+        }
+      }
+
+      drawPost(p2.x, p2.y);
+      return c;
+    };
+
+    for (const gv of [
+      'fence_gate_tall',
+      'fence_gate_double',
+      'fence_gate_decorative',
+      'fence_gate_heavy',
+    ] as const) {
+      if (!textures.exists(`obj_${gv}_closed_nw_se`)) {
+        textures.addCanvas(`obj_${gv}_closed_nw_se`, drawStyledGate(gv, 'nw_se', false));
+      }
+      if (!textures.exists(`obj_${gv}_closed_ne_sw`)) {
+        textures.addCanvas(`obj_${gv}_closed_ne_sw`, drawStyledGate(gv, 'ne_sw', false));
+      }
+      if (!textures.exists(`obj_${gv}_open_nw_se`)) {
+        textures.addCanvas(`obj_${gv}_open_nw_se`, drawStyledGate(gv, 'nw_se', true));
+      }
+      if (!textures.exists(`obj_${gv}_open_ne_sw`)) {
+        textures.addCanvas(`obj_${gv}_open_ne_sw`, drawStyledGate(gv, 'ne_sw', true));
+      }
+      regBothFromKey(gv, `obj_${gv}_closed_nw_se`);
+    }
+
+    // === B. 5 NEW LAMPS + 6 CORNER-POST LAMP OVERLAYS ===
+    const drawCornerLampHead = (
+      ctx: CanvasRenderingContext2D,
+      cx: number,
+      topY: number,
+      style: 'lantern' | 'lamp_tall_wood' | 'lamp_rustic_farm' | 'lamp_garden' | 'lamp_stone_wood' | 'lamp_fence_small'
+    ) => {
+      // Soft halo bloom
+      const grad = ctx.createRadialGradient(cx, topY - 4, 1, cx, topY - 4, 13);
+      grad.addColorStop(0, 'rgba(253, 224, 71, 0.48)');
+      grad.addColorStop(1, 'rgba(253, 224, 71, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(cx, topY - 4, 13, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (style === 'lamp_tall_wood') {
+        // Extended finial pole + side iron bracket + warm lantern
+        ctx.fillStyle = '#451a03';
+        ctx.fillRect(cx - 2, topY - 12, 4, 12);
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(cx - 1, topY - 12, 9, 2);
+        ctx.fillStyle = '#1c1917';
+        ctx.fillRect(cx + 4, topY - 10, 6, 7);
+        ctx.fillStyle = '#fbbf24';
+        ctx.fillRect(cx + 5, topY - 9, 4, 5);
+        ctx.fillStyle = '#fef9c3';
+        ctx.fillRect(cx + 6, topY - 8, 2, 3);
+      } else if (style === 'lamp_rustic_farm') {
+        // Copper pitched hood & warm amber core right on cap
+        ctx.fillStyle = '#451a03';
+        ctx.fillRect(cx - 2.5, topY - 4, 5, 4);
+        ctx.fillStyle = '#1c1917';
+        ctx.fillRect(cx - 4, topY - 11, 8, 7);
+        ctx.fillStyle = '#f59e0b';
+        ctx.fillRect(cx - 2.5, topY - 9.8, 5, 4.6);
+        ctx.fillStyle = '#fef9c3';
+        ctx.fillRect(cx - 1.3, topY - 8.8, 2.6, 2.6);
+        ctx.fillStyle = '#b45309';
+        ctx.beginPath();
+        ctx.moveTo(cx - 6, topY - 11);
+        ctx.lineTo(cx + 6, topY - 11);
+        ctx.lineTo(cx, topY - 15);
+        ctx.closePath();
+        ctx.fill();
+      } else if (style === 'lamp_garden') {
+        // Flared wrought-iron lantern globe with emerald ivy accent
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(cx - 3.5, topY - 2, 7, 2);
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(cx - 4.5, topY - 10, 9, 8);
+        ctx.fillStyle = '#fde047';
+        ctx.fillRect(cx - 3, topY - 8.5, 6, 5.2);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(cx - 1.2, topY - 7.5, 2.4, 3);
+        ctx.fillStyle = '#0f172a';
+        ctx.beginPath();
+        ctx.moveTo(cx - 5.5, topY - 10);
+        ctx.lineTo(cx + 5.5, topY - 10);
+        ctx.lineTo(cx, topY - 14);
+        ctx.closePath();
+        ctx.fill();
+      } else if (style === 'lamp_stone_wood') {
+        // Carved stone collar + timber pagoda lamp head
+        ctx.fillStyle = '#78716c';
+        ctx.fillRect(cx - 5, topY - 3, 10, 3);
+        ctx.fillStyle = '#451a03';
+        ctx.fillRect(cx - 4, topY - 10, 8, 7);
+        ctx.fillStyle = '#fbbf24';
+        ctx.fillRect(cx - 2.5, topY - 8.8, 5, 4.5);
+        ctx.fillStyle = '#57534e';
+        ctx.beginPath();
+        ctx.moveTo(cx - 6.5, topY - 10);
+        ctx.lineTo(cx + 6.5, topY - 10);
+        ctx.lineTo(cx, topY - 14.5);
+        ctx.closePath();
+        ctx.fill();
+      } else if (style === 'lamp_fence_small') {
+        // Neat square brass-framed fence cap lantern
+        ctx.fillStyle = '#78350f';
+        ctx.fillRect(cx - 4, topY - 2, 8, 2.5);
+        ctx.fillStyle = '#292524';
+        ctx.fillRect(cx - 3.5, topY - 8.5, 7, 6.5);
+        ctx.fillStyle = '#fde047';
+        ctx.fillRect(cx - 2.3, topY - 7.3, 4.6, 4.2);
+        ctx.fillStyle = '#fef9c3';
+        ctx.fillRect(cx - 1, topY - 6.3, 2, 2.2);
+        ctx.fillStyle = '#b45309';
+        ctx.fillRect(cx - 4.8, topY - 10, 9.6, 1.8);
+      } else {
+        // Classic lantern mounted onto corner post
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(cx - 3.5, topY - 2, 7, 2);
+        ctx.fillStyle = '#1c1917';
+        ctx.beginPath();
+        ctx.roundRect(cx - 4, topY - 11, 8, 9, 1.5);
+        ctx.fill();
+        ctx.fillStyle = '#fbbf24';
+        ctx.fillRect(cx - 2.6, topY - 9.4, 5.2, 6);
+        ctx.fillStyle = '#fef9c3';
+        ctx.fillRect(cx - 1.2, topY - 8, 2.4, 3.2);
+        ctx.fillStyle = '#92400e';
+        ctx.beginPath();
+        ctx.moveTo(cx - 5, topY - 11);
+        ctx.lineTo(cx + 5, topY - 11);
+        ctx.lineTo(cx, topY - 14.2);
+        ctx.closePath();
+        ctx.fill();
+      }
+    };
+
+    // Corner-post overlays match obj_fence_corner_post_m* (64x56, post top center ~ x=32, y=16)
+    for (const lampType of [
+      'lantern',
+      'lamp_tall_wood',
+      'lamp_rustic_farm',
+      'lamp_garden',
+      'lamp_stone_wood',
+      'lamp_fence_small',
+    ] as const) {
+      const [c, ctx] = makeCanvas(64, 56);
+      drawCornerLampHead(ctx, 32, 16, lampType);
+      const key = `fx_corner_lamp_${lampType}`;
+      if (!textures.exists(key)) textures.addCanvas(key, c);
+    }
+
+    // Standalone 5 New Lamp Posts (54x64, originY=0.9 -> foot at y=58)
+    const drawStandaloneLamp = (
+      lampType: 'lamp_tall_wood' | 'lamp_rustic_farm' | 'lamp_garden' | 'lamp_stone_wood' | 'lamp_fence_small'
+    ) => {
+      const [c, ctx] = makeCanvas(54, 64);
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.34)';
+      ctx.beginPath();
+      ctx.ellipse(28, 57.5, 10, 3.8, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      const halo = ctx.createRadialGradient(27, 56, 2, 27, 56, 22);
+      halo.addColorStop(0, 'rgba(251, 191, 36, 0.34)');
+      halo.addColorStop(1, 'rgba(251, 191, 36, 0)');
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.ellipse(27, 56, 22, 8.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (lampType === 'lamp_stone_wood') {
+        ctx.fillStyle = '#57534e';
+        ctx.fillRect(20, 44, 14, 14);
+        ctx.fillStyle = '#a8a29e';
+        ctx.fillRect(21, 45, 5, 12);
+        ctx.fillStyle = '#5c2808';
+        ctx.fillRect(24, 24, 6, 21);
+        ctx.fillStyle = '#92400e';
+        ctx.fillRect(24.5, 24, 3, 20);
+        drawCornerLampHead(ctx, 27, 25, 'lamp_stone_wood');
+      } else if (lampType === 'lamp_fence_small') {
+        ctx.fillStyle = '#451a03';
+        ctx.fillRect(22, 52, 10, 6);
+        ctx.fillStyle = '#78350f';
+        ctx.fillRect(24, 36, 6, 17);
+        ctx.fillStyle = '#b45309';
+        ctx.fillRect(24.5, 36, 2.5, 16);
+        drawCornerLampHead(ctx, 27, 36, 'lamp_fence_small');
+      } else if (lampType === 'lamp_garden') {
+        // Stone plinth + dark green fluted post + flower ring
+        ctx.fillStyle = '#44403c';
+        ctx.fillRect(21, 53, 12, 5);
+        ctx.fillStyle = '#15803d';
+        ctx.beginPath();
+        ctx.arc(27, 52, 6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#f472b6';
+        ctx.fillRect(23, 50, 2, 2);
+        ctx.fillRect(29, 51, 2, 2);
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(25, 23, 4, 29);
+        drawCornerLampHead(ctx, 27, 24, 'lamp_garden');
+      } else if (lampType === 'lamp_rustic_farm') {
+        ctx.fillStyle = '#451a03';
+        ctx.fillRect(21.5, 53, 11, 5);
+        ctx.fillStyle = '#78350f';
+        ctx.fillRect(24.2, 24, 5.6, 29);
+        ctx.fillStyle = '#b45309';
+        ctx.fillRect(24.6, 25, 2.2, 27);
+        drawCornerLampHead(ctx, 27, 24, 'lamp_rustic_farm');
+      } else {
+        // lamp_tall_wood
+        ctx.fillStyle = '#44403c';
+        ctx.fillRect(21, 54, 12, 4);
+        ctx.fillStyle = '#5c2808';
+        ctx.fillRect(24.5, 19, 5, 35);
+        ctx.fillStyle = '#92400e';
+        ctx.fillRect(25, 20, 2.2, 33);
+        drawCornerLampHead(ctx, 27, 21, 'lamp_tall_wood');
+      }
+      regBoth(lampType, c);
+    };
+
+    for (const lt of [
+      'lamp_tall_wood',
+      'lamp_rustic_farm',
+      'lamp_garden',
+      'lamp_stone_wood',
+      'lamp_fence_small',
+    ] as const) {
+      drawStandaloneLamp(lt);
+    }
+
+    // === C. EXPANDED FLOWERS & NON-SOLID GROUND DECOR (36x32, originY=0.72..0.84) ===
+    const drawFlowerPatch = (
+      id: string,
+      petals: string[],
+      tallStalks = false,
+      potStyle: 'none' | 'wood' | 'stone' = 'none'
+    ) => {
+      const [c, ctx] = makeCanvas(36, 32);
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.24)';
+      ctx.beginPath();
+      ctx.ellipse(18, 27, potStyle === 'none' ? 12 : 9, 3.8, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (potStyle !== 'none') {
+        ctx.fillStyle = potStyle === 'wood' ? '#78350f' : '#57534e';
+        ctx.beginPath();
+        ctx.roundRect(10, 17, 16, 11, 2);
+        ctx.fill();
+        ctx.fillStyle = potStyle === 'wood' ? '#334155' : '#a8a29e';
+        ctx.fillRect(10, 20, 16, 1.8);
+        ctx.fillStyle = '#451a03';
+        ctx.fillRect(11, 16, 14, 2);
+      }
+
+      // Lush leaf cushion
+      ctx.fillStyle = '#15803d';
+      ctx.beginPath();
+      ctx.ellipse(18, potStyle === 'none' ? 21 : 14, 11, 6.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#22c55e';
+      ctx.beginPath();
+      ctx.ellipse(17.5, potStyle === 'none' ? 19.5 : 13, 8.5, 5, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      const spots = tallStalks
+        ? [
+            [12, 10],
+            [18, 7],
+            [24, 10],
+            [15, 14],
+            [21, 14],
+          ]
+        : [
+            [11, 17],
+            [15, 14],
+            [19, 17],
+            [23, 14],
+            [25, 19],
+            [13, 21],
+          ];
+      spots.forEach(([fx, fy], idx) => {
+        const yOff = potStyle === 'none' ? fy : fy - 5;
+        if (tallStalks) {
+          ctx.strokeStyle = '#166534';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(fx, 21);
+          ctx.lineTo(fx, yOff + 2);
+          ctx.stroke();
+        }
+        const col = petals[idx % petals.length];
+        ctx.fillStyle = col;
+        ctx.beginPath();
+        ctx.arc(fx, yOff, tallStalks ? 3.1 : 2.3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#fef08a';
+        ctx.fillRect(fx - 0.8, yOff - 0.8, 1.6, 1.6);
+      });
+      regBoth(id, c);
+    };
+
+    drawFlowerPatch('decor_wildflower_patch', ['#facc15', '#fb7185', '#f8fafc', '#c084fc']);
+    drawFlowerPatch('decor_colorful_flowers', ['#ef4444', '#facc15', '#38bdf8', '#f472b6']);
+    drawFlowerPatch('decor_rose_bush', ['#e11d48', '#f43f5e', '#be123c']);
+    drawFlowerPatch('decor_sunflower_cluster', ['#facc15', '#eab308', '#f59e0b'], true);
+    drawFlowerPatch('decor_lavender_patch', ['#a855f7', '#c084fc', '#9333ea'], true);
+    drawFlowerPatch('decor_white_blossom', ['#ffffff', '#f1f5f9', '#fef9c3']);
+    drawFlowerPatch('decor_dense_flowers', ['#fb7185', '#facc15', '#c084fc', '#fb923c', '#38bdf8']);
+    drawFlowerPatch('decor_wood_flower_pot', ['#ef4444', '#facc15', '#c084fc'], false, 'wood');
+    drawFlowerPatch('decor_stone_flower_pot', ['#f472b6', '#ffffff', '#38bdf8'], false, 'stone');
+    drawFlowerPatch('decor_ground_flower', ['#bef264', '#facc15', '#fb7185']);
+    regBothFromKey('flower_pot', 'obj_flower_pot');
+    regBothFromKey('flowerbed', 'obj_town_flowerbed');
+    regBothFromKey('flower_stand', 'obj_flower_stand');
+
+    // === D. DECORATIVE TREES & BUSHES (Solid) ===
+    const drawDecorTree = (
+      id: string,
+      canopyColor: string,
+      highlightColor: string,
+      accentKind: 'none' | 'blossom' | 'fruit' | 'pine'
+    ) => {
+      const [c, ctx] = makeCanvas(56, 72);
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.32)';
+      ctx.beginPath();
+      ctx.ellipse(28, 63, 16, 6, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Trunk
+      ctx.fillStyle = '#451a03';
+      ctx.fillRect(24, 42, 8, 20);
+      ctx.fillStyle = '#92400e';
+      ctx.fillRect(25, 43, 3.5, 18);
+
+      if (accentKind === 'pine') {
+        for (const [ty, rw] of [
+          [46, 18],
+          [34, 15],
+          [22, 11],
+        ] as const) {
+          ctx.fillStyle = canopyColor;
+          ctx.beginPath();
+          ctx.moveTo(28, ty - 18);
+          ctx.lineTo(28 + rw, ty);
+          ctx.lineTo(28 - rw, ty);
+          ctx.closePath();
+          ctx.fill();
+          ctx.fillStyle = highlightColor;
+          ctx.beginPath();
+          ctx.moveTo(28, ty - 18);
+          ctx.lineTo(28, ty);
+          ctx.lineTo(28 - rw, ty);
+          ctx.closePath();
+          ctx.fill();
+        }
+      } else {
+        ctx.fillStyle = canopyColor;
+        ctx.beginPath();
+        ctx.arc(28, 28, 17, 0, Math.PI * 2);
+        ctx.arc(19, 32, 11, 0, Math.PI * 2);
+        ctx.arc(37, 32, 11, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = highlightColor;
+        ctx.beginPath();
+        ctx.arc(24, 24, 12, 0, Math.PI * 2);
+        ctx.fill();
+
+        if (accentKind === 'blossom') {
+          for (const [bx, by] of [
+            [18, 24],
+            [26, 18],
+            [35, 25],
+            [22, 33],
+            [32, 34],
+          ]) {
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(bx, by, 3, 3);
+            ctx.fillStyle = '#f43f5e';
+            ctx.fillRect(bx + 1, by + 1, 1.5, 1.5);
+          }
+        } else if (accentKind === 'fruit') {
+          for (const [fx, fy] of [
+            [19, 25],
+            [28, 20],
+            [36, 27],
+            [24, 34],
+          ]) {
+            ctx.fillStyle = '#dc2626';
+            ctx.beginPath();
+            ctx.arc(fx, fy, 2.8, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#fef08a';
+            ctx.fillRect(fx - 1, fy - 1.5, 1.2, 1.2);
+          }
+        }
+      }
+      regBoth(id, c);
+    };
+
+    drawDecorTree('decor_tree_small', '#15803d', '#22c55e', 'none');
+    drawDecorTree('decor_tree_blossom', '#f472b6', '#fbcfe8', 'blossom');
+    drawDecorTree('decor_tree_fruit', '#166534', '#22c55e', 'fruit');
+    drawDecorTree('decor_tree_tall_pine', '#0f766e', '#14b8a6', 'pine');
+
+    const drawDecorBush = (id: string, flowering: boolean) => {
+      const [c, ctx] = makeCanvas(40, 34);
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.30)';
+      ctx.beginPath();
+      ctx.ellipse(20, 28, 13, 4.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#14532d';
+      ctx.beginPath();
+      ctx.arc(20, 19, 11, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#16a34a';
+      ctx.beginPath();
+      ctx.arc(18.5, 17, 9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#4ade80';
+      ctx.beginPath();
+      ctx.arc(16.5, 14.5, 5, 0, Math.PI * 2);
+      ctx.fill();
+      if (flowering) {
+        for (const [px, py, col] of [
+          [14, 15, '#fb7185'],
+          [22, 14, '#facc15'],
+          [25, 20, '#f472b6'],
+          [17, 22, '#ffffff'],
+        ] as const) {
+          ctx.fillStyle = col;
+          ctx.beginPath();
+          ctx.arc(px, py, 2.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      regBoth(id, c);
+    };
+
+    drawDecorBush('decor_bush_green', false);
+    drawDecorBush('decor_bush_round', true);
+
+    // === E. GARDEN DECOR, OUTDOOR FURNITURE & FARM DECOR PROPS ===
+    // 1) Wood & Stone Planters
+    const drawPlanterBox = (id: string, stone: boolean) => {
+      const [c, ctx] = makeCanvas(40, 34);
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.32)';
+      ctx.beginPath();
+      ctx.ellipse(20, 28.5, 15, 4.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = stone ? '#57534e' : '#78350f';
+      ctx.fillRect(6, 17, 28, 11);
+      ctx.fillStyle = stone ? '#a8a29e' : '#b45309';
+      ctx.fillRect(7, 17, 26, 3);
+      ctx.fillStyle = '#15803d';
+      ctx.beginPath();
+      ctx.ellipse(20, 15, 12, 5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      for (const [fx, fy, col] of [
+        [12, 13, '#ef4444'],
+        [18, 12, '#facc15'],
+        [24, 14, '#c084fc'],
+        [28, 13, '#fb7185'],
+      ] as const) {
+        ctx.fillStyle = col;
+        ctx.beginPath();
+        ctx.arc(fx, fy, 2.3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      regBoth(id, c);
+    };
+    drawPlanterBox('decor_wood_planter', false);
+    drawPlanterBox('decor_stone_planter', true);
+
+    // 2) Flower Basket (non-solid)
+    {
+      const [c, ctx] = makeCanvas(34, 30);
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.25)';
+      ctx.beginPath();
+      ctx.ellipse(17, 25, 10, 3.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#92400e';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(17, 15, 7, Math.PI, 0);
+      ctx.stroke();
+      ctx.fillStyle = '#d97706';
+      ctx.beginPath();
+      ctx.roundRect(9, 16, 16, 9, 3);
+      ctx.fill();
+      ctx.fillStyle = '#16a34a';
+      ctx.fillRect(10, 14, 14, 3);
+      for (const [fx, col] of [
+        [12, '#f43f5e'],
+        [17, '#facc15'],
+        [22, '#c084fc'],
+      ] as const) {
+        ctx.fillStyle = col;
+        ctx.beginPath();
+        ctx.arc(fx, 14, 2.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      regBoth('decor_flower_basket', c);
+    }
+
+    // 3) Stone Cluster (non-solid pebbles)
+    {
+      const [c, ctx] = makeCanvas(36, 26);
+      for (const [sx, sy, rx, ry, col] of [
+        [12, 16, 6, 4, '#57534e'],
+        [21, 17, 7, 4.5, '#78716c'],
+        [16, 19, 4.5, 3, '#a8a29e'],
+        [26, 14, 4, 2.5, '#64748b'],
+      ] as const) {
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
+        ctx.beginPath();
+        ctx.ellipse(sx, sy + 2, rx, ry * 0.7, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = col;
+        ctx.beginPath();
+        ctx.ellipse(sx, sy, rx, ry, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = '#65a30d';
+      ctx.fillRect(10, 17, 3, 2);
+      regBoth('decor_stone_cluster', c);
+    }
+
+    // 4) Garden Wooden Post & Farm Sign
+    const drawPostSign = (id: string, withBoard: boolean) => {
+      const [c, ctx] = makeCanvas(38, 46);
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.34)';
+      ctx.beginPath();
+      ctx.ellipse(19, 41, 10, 3.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#5c2808';
+      ctx.fillRect(16.5, 18, 5, 23);
+      ctx.fillStyle = '#92400e';
+      ctx.fillRect(17, 18, 2.5, 22);
+      if (withBoard) {
+        ctx.fillStyle = '#78350f';
+        ctx.beginPath();
+        ctx.roundRect(6, 9, 26, 14, 2.5);
+        ctx.fill();
+        ctx.fillStyle = '#fde68a';
+        ctx.fillRect(8, 11, 22, 10);
+        ctx.fillStyle = '#15803d';
+        ctx.fillRect(10, 13, 6, 6);
+        ctx.fillStyle = '#78350f';
+        ctx.fillRect(18, 14, 10, 1.8);
+        ctx.fillRect(18, 17.5, 8, 1.5);
+      } else {
+        ctx.fillStyle = '#d97706';
+        ctx.fillRect(15, 15, 8, 3);
+        ctx.fillStyle = '#22c55e';
+        ctx.fillRect(14, 37, 4, 3);
+      }
+      regBoth(id, c);
+    };
+    drawPostSign('decor_garden_post', false);
+    drawPostSign('decor_farm_sign', true);
+
+    // 5) Stone Bench, Wood Table, Picnic Set
+    {
+      const [c, ctx] = makeCanvas(42, 28);
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.32)';
+      ctx.beginPath();
+      ctx.ellipse(21, 23.5, 18, 4.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#57534e';
+      ctx.fillRect(9, 15, 5, 8);
+      ctx.fillRect(28, 15, 5, 8);
+      ctx.fillStyle = '#a8a29e';
+      ctx.fillRect(5, 11, 32, 5);
+      ctx.fillStyle = '#e7e5e4';
+      ctx.fillRect(6, 11, 30, 1.8);
+      regBoth('decor_stone_bench', c);
+    }
+    {
+      const [c, ctx] = makeCanvas(44, 34);
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.34)';
+      ctx.beginPath();
+      ctx.ellipse(22, 28, 17, 5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#451a03';
+      ctx.fillRect(10, 18, 3.5, 10);
+      ctx.fillRect(30.5, 18, 3.5, 10);
+      ctx.fillStyle = '#92400e';
+      ctx.fillRect(6, 12, 32, 6.5);
+      ctx.fillStyle = '#d97706';
+      ctx.fillRect(7, 12, 30, 2);
+      // Small ceramic teapot + cups
+      ctx.fillStyle = '#38bdf8';
+      ctx.fillRect(18, 8.5, 5, 4);
+      ctx.fillStyle = '#fef3c7';
+      ctx.fillRect(26, 9.5, 3, 3);
+      regBoth('decor_wood_table', c);
+    }
+    {
+      const [c, ctx] = makeCanvas(52, 38);
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.34)';
+      ctx.beginPath();
+      ctx.ellipse(26, 31, 22, 6.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#5c2808';
+      ctx.fillRect(12, 20, 28, 9);
+      ctx.fillStyle = '#92400e';
+      ctx.fillRect(6, 22, 40, 4);
+      ctx.fillStyle = '#b45309';
+      ctx.fillRect(11, 13, 30, 6);
+      ctx.fillStyle = '#ef4444';
+      ctx.fillRect(21, 13, 10, 6);
+      ctx.fillStyle = '#fef3c7';
+      ctx.fillRect(22, 14, 8, 2);
+      regBoth('decor_picnic_set', c);
+    }
+
+    // 6) Farm Decor aliases + Countryside Market Props
+    regBothFromKey('decor_hay_bale', 'obj_hay_bale');
+    regBothFromKey('decor_water_barrel', 'obj_barrel');
+    regBothFromKey('decor_produce_crates', 'obj_crate_fruit');
+
+    // === F. COUNTRYSIDE MARKET & REST PAVILION WORLD PROPS ===
+    registerAlias('obj_countryside_hay_bale', 'obj_hay_bale');
+    registerAlias('obj_countryside_produce_crates', 'obj_crate_fruit');
+    registerAlias('obj_countryside_flower_barrel', 'obj_flower_pot');
+    registerAlias('obj_countryside_bench', 'obj_bench');
+    registerAlias('obj_countryside_lamp', 'obj_lamp_rustic_farm');
+    registerAlias('obj_countryside_sign_farm', 'obj_decor_farm_sign');
+    registerAlias('obj_countryside_wildflowers', 'obj_decor_wildflower_patch');
+    registerAlias('obj_countryside_rest_table', 'obj_decor_wood_table');
+
+    // 1) Countryside Covered Rest Pavilion (78x74)
+    if (!textures.exists('obj_countryside_pavilion')) {
+      const [c, ctx] = makeCanvas(78, 74);
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.42)';
+      ctx.beginPath();
+      ctx.ellipse(39, 63, 33, 10, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // Timber floor deck
+      ctx.fillStyle = '#78350f';
+      ctx.fillRect(13, 52, 52, 10);
+      ctx.fillStyle = '#b45309';
+      ctx.fillRect(15, 52, 48, 4);
+      // 4 sturdy timber pillars
+      ctx.fillStyle = '#451a03';
+      ctx.fillRect(16, 26, 4.5, 29);
+      ctx.fillRect(57.5, 26, 4.5, 29);
+      ctx.fillStyle = '#92400e';
+      ctx.fillRect(23, 24, 3.5, 28);
+      ctx.fillRect(51.5, 24, 3.5, 28);
+      // Pitched cozy shingle gazebo roof
+      ctx.fillStyle = '#9a3412';
+      ctx.beginPath();
+      ctx.moveTo(39, 4);
+      ctx.lineTo(72, 27);
+      ctx.lineTo(6, 27);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#c2410c';
+      ctx.beginPath();
+      ctx.moveTo(39, 4);
+      ctx.lineTo(39, 27);
+      ctx.lineTo(6, 27);
+      ctx.closePath();
+      ctx.fill();
+      // Roof trim + hanging center warm lantern
+      ctx.fillStyle = '#fef3c7';
+      ctx.fillRect(37, 27, 4, 3);
+      ctx.fillStyle = '#fbbf24';
+      ctx.fillRect(36, 30, 6, 7);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(38, 32, 2, 3);
+      textures.addCanvas('obj_countryside_pavilion', c);
+    }
+
+    // 2) Horse Cart — Produce & Flowers (76x64)
+    const drawMarketCart = (texKey: string, flowerCart: boolean) => {
+      if (textures.exists(texKey)) return;
+      const [c, ctx] = makeCanvas(76, 64);
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.38)';
+      ctx.beginPath();
+      ctx.ellipse(38, 53, 30, 9, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // Cart tongue shafts on left
+      ctx.strokeStyle = '#5c2808';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(8, 44);
+      ctx.lineTo(22, 41);
+      ctx.stroke();
+      // Cart bed
+      ctx.fillStyle = '#78350f';
+      ctx.fillRect(20, 32, 42, 16);
+      ctx.fillStyle = '#b45309';
+      ctx.fillRect(21, 32, 40, 4);
+      // Goods on cart
+      if (flowerCart) {
+        for (const [bx, col] of [
+          [26, '#fb7185'],
+          [34, '#facc15'],
+          [42, '#c084fc'],
+          [50, '#38bdf8'],
+          [56, '#f43f5e'],
+        ] as const) {
+          ctx.fillStyle = '#16a34a';
+          ctx.beginPath();
+          ctx.arc(bx, 31, 4.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = col;
+          ctx.beginPath();
+          ctx.arc(bx, 29, 3.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else {
+        ctx.fillStyle = '#ea580c';
+        ctx.beginPath();
+        ctx.arc(28, 30, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#22c55e';
+        ctx.beginPath();
+        ctx.arc(38, 30, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#dc2626';
+        ctx.beginPath();
+        ctx.arc(48, 30, 4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#facc15';
+        ctx.beginPath();
+        ctx.arc(56, 30.5, 3.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // Canopy awning frame + striped cloth
+      ctx.fillStyle = '#451a03';
+      ctx.fillRect(22, 14, 2.5, 18);
+      ctx.fillRect(57, 14, 2.5, 18);
+      const stripes = flowerCart
+        ? ['#be185d', '#fdf2f8', '#be185d', '#fdf2f8', '#be185d']
+        : ['#15803d', '#fef9c3', '#15803d', '#fef9c3', '#15803d'];
+      for (let i = 0; i < stripes.length; i++) {
+        ctx.fillStyle = stripes[i];
+        ctx.fillRect(19 + i * 8.4, 12, 8.4, 9);
+      }
+      // Spoked wooden wheels
+      for (const wx of [29, 53]) {
+        ctx.strokeStyle = '#3b1504';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(wx, 49, 7, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.strokeStyle = '#d97706';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(wx - 6, 49);
+        ctx.lineTo(wx + 6, 49);
+        ctx.moveTo(wx, 43);
+        ctx.lineTo(wx, 55);
+        ctx.stroke();
+      }
+      textures.addCanvas(texKey, c);
+    };
+    drawMarketCart('obj_countryside_horse_cart_produce', false);
+    drawMarketCart('obj_countryside_horse_cart_flowers', true);
+
+    // 3) Wagon Wheel, Water Buckets, Clay Pots
+    if (!textures.exists('obj_countryside_wagon_wheel')) {
+      const [c, ctx] = makeCanvas(34, 34);
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.30)';
+      ctx.beginPath();
+      ctx.ellipse(17, 29, 10, 3.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#5c2808';
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.arc(17, 18, 10, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = '#b45309';
+      ctx.lineWidth = 1.5;
+      for (const a of [0, Math.PI / 4, Math.PI / 2, (3 * Math.PI) / 4]) {
+        ctx.beginPath();
+        ctx.moveTo(17 - Math.cos(a) * 9, 18 - Math.sin(a) * 9);
+        ctx.lineTo(17 + Math.cos(a) * 9, 18 + Math.sin(a) * 9);
+        ctx.stroke();
+      }
+      textures.addCanvas('obj_countryside_wagon_wheel', c);
+    }
+
+    if (!textures.exists('obj_countryside_water_buckets')) {
+      const [c, ctx] = makeCanvas(38, 32);
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.32)';
+      ctx.beginPath();
+      ctx.ellipse(19, 27, 14, 4, 0, 0, Math.PI * 2);
+      ctx.fill();
+      for (const bx of [12, 26]) {
+        ctx.fillStyle = '#78350f';
+        ctx.fillRect(bx - 5, 14, 10, 11);
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(bx - 5, 17, 10, 1.5);
+        ctx.fillStyle = '#0284c7';
+        ctx.beginPath();
+        ctx.ellipse(bx, 14, 4.5, 1.8, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = '#b45309';
+      ctx.fillRect(8, 10, 22, 2.5);
+      textures.addCanvas('obj_countryside_water_buckets', c);
+    }
+
+    if (!textures.exists('obj_countryside_clay_pots')) {
+      const [c, ctx] = makeCanvas(36, 32);
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.30)';
+      ctx.beginPath();
+      ctx.ellipse(18, 27, 13, 4, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // Large terracotta jar
+      ctx.fillStyle = '#b45309';
+      ctx.beginPath();
+      ctx.ellipse(14, 20, 6.5, 7, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ea580c';
+      ctx.fillRect(10.5, 12, 7, 2.5);
+      // Companion pot
+      ctx.fillStyle = '#9a3412';
+      ctx.beginPath();
+      ctx.ellipse(24, 22, 5, 5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#16a34a';
+      ctx.fillRect(21, 15, 6, 3);
+      textures.addCanvas('obj_countryside_clay_pots', c);
     }
   }
 }

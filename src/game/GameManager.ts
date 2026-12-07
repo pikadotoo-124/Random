@@ -35,6 +35,16 @@ import {
   PlayerWorldChanges,
 } from './types';
 
+export interface SelectiveWateringHudState {
+  active: boolean;
+  maxCapacity: number;
+  currentWater: number;
+  plantedCount: number;
+  selectedCount: number;
+  selectedTiles: Array<{ tx: number; ty: number }>;
+  remainingAfter: number;
+}
+
 export class GameManager {
   public game: Phaser.Game | null = null;
   public worldScene: WorldScene | null = null;
@@ -56,6 +66,8 @@ export class GameManager {
   public onSceneReady?: () => void;
   public onClothingChanged?: () => void;
   public onPlantingSeedChange?: (seedItemId: CropSeedItemId | null) => void;
+  public onWaterStateChanged?: (water: { units: number; maxUnits: number }) => void;
+  public onSelectiveWateringStateChanged?: (state: SelectiveWateringHudState) => void;
 
   private pendingJoystickVector = { x: 0, y: 0 };
   private pendingUiOverlayOpen = false;
@@ -226,6 +238,10 @@ export class GameManager {
             : undefined,
         ownedClothing: Array.isArray(syncState.ownedClothing) ? syncState.ownedClothing : undefined,
       });
+      this.onWaterStateChanged?.({
+        units: this.networkSystem.playerWaterUnits,
+        maxUnits: this.networkSystem.playerMaxWaterUnits,
+      });
     });
 
     this.networkSystem.on('world_clock', (evt) => {
@@ -330,15 +346,68 @@ export class GameManager {
         action?: 'plant' | 'water' | 'harvest';
         quantity?: number;
         inventorySlots?: InventorySlot[];
+        waterUnits?: number;
+        maxWaterUnits?: number;
       };
       if (Array.isArray(payload?.inventorySlots)) {
         this.applyAuthoritativeSnapshot({ inventorySlots: payload.inventorySlots });
+      }
+      if (typeof payload?.waterUnits === 'number' || typeof payload?.maxWaterUnits === 'number') {
+        this.onWaterStateChanged?.({
+          units: this.networkSystem.playerWaterUnits,
+          maxUnits: this.networkSystem.playerMaxWaterUnits,
+        });
       }
       if (payload?.ok) {
         if (payload.action === 'harvest' && typeof payload.quantity === 'number' && payload.quantity > 0) {
           this.recordStat('totalGathered', payload.quantity);
         }
         void this.saveCurrentState(false);
+      }
+    });
+
+    this.networkSystem.on('well_fetch_result', () => {
+      this.onWaterStateChanged?.({
+        units: this.networkSystem.playerWaterUnits,
+        maxUnits: this.networkSystem.playerMaxWaterUnits,
+      });
+    });
+
+    this.networkSystem.on('water_batch_result', (evt) => {
+      this.onWaterStateChanged?.({
+        units: this.networkSystem.playerWaterUnits,
+        maxUnits: this.networkSystem.playerMaxWaterUnits,
+      });
+      if (evt.payload?.ok) {
+        void this.saveCurrentState(false);
+      }
+    });
+
+    this.networkSystem.on('farm_plot_purchase_result', (evt) => {
+      if (evt.payload?.playerWater) {
+        this.onWaterStateChanged?.({
+          units: this.networkSystem.playerWaterUnits,
+          maxUnits: this.networkSystem.playerMaxWaterUnits,
+        });
+      }
+    });
+
+    this.networkSystem.on('player_renamed', (evt) => {
+      const { playerId, playerName } = evt.payload || {};
+      if (!playerId || !playerName) return;
+      let changed = false;
+      for (const b of this.buildingSystem.buildings) {
+        if (b.ownerId === playerId && b.placedBy !== playerName) {
+          b.placedBy = playerName;
+          changed = true;
+        }
+      }
+      if (playerId === this.userId) {
+        this.playerProfile.name = playerName;
+        this.worldScene?.refreshLocalPlayerNameplate();
+      }
+      if (changed) {
+        this.worldScene?.refreshHouseSignLabels();
       }
     });
   }
@@ -368,6 +437,9 @@ export class GameManager {
     };
     this.worldScene.onPlantingSeedChange = (seedItemId: CropSeedItemId | null) => {
       this.onPlantingSeedChange?.(seedItemId);
+    };
+    this.worldScene.onSelectiveWateringStateChange = (state: SelectiveWateringHudState) => {
+      this.onSelectiveWateringStateChanged?.(state);
     };
     this.worldScene.onSceneReady = () => {
       this.isSceneReady = true;
@@ -458,6 +530,45 @@ export class GameManager {
     }
   }
 
+  public getWaterState(): { units: number; maxUnits: number } {
+    return {
+      units: this.networkSystem.playerWaterUnits,
+      maxUnits: this.networkSystem.playerMaxWaterUnits,
+    };
+  }
+
+  public setSelectiveWateringMode(enabled: boolean): void {
+    if (this.worldScene) {
+      this.worldScene.setSelectiveWateringMode(enabled);
+    } else if (!enabled) {
+      this.onSelectiveWateringStateChanged?.({
+        active: false,
+        maxCapacity: this.networkSystem.playerMaxWaterUnits,
+        currentWater: this.networkSystem.playerWaterUnits,
+        plantedCount: 0,
+        selectedCount: 0,
+        selectedTiles: [],
+        remainingAfter: this.networkSystem.playerWaterUnits,
+      });
+    }
+  }
+
+  public clearSelectiveWateringTiles(): void {
+    this.worldScene?.clearSelectiveWateringTiles();
+  }
+
+  public async submitSelectiveWateringBatch(tiles?: Array<{ tx: number; ty: number }>) {
+    if (this.worldScene) {
+      return this.worldScene.submitSelectiveWateringBatch(tiles);
+    }
+    const targetTiles = tiles || [];
+    return this.networkSystem.waterCropsBatch(targetTiles);
+  }
+
+  public async fetchWaterFromWell() {
+    return this.networkSystem.fetchWaterFromWell();
+  }
+
   public rotateBuildPreview(): void {
     if (this.worldScene) {
       this.worldScene.rotateBuildPreview();
@@ -496,7 +607,11 @@ export class GameManager {
       );
       return false;
     }
-    if (!this.inventorySystem.canFitItem(target.type, 1)) {
+    const refundChecks: Array<{ item: typeof target.type; quantity: number }> = [{ item: target.type, quantity: 1 }];
+    if (target.type === 'fence_corner_post' && target.attachedLampType) {
+      refundChecks.push({ item: target.attachedLampType, quantity: 1 });
+    }
+    if (!this.inventorySystem.canFitItems(refundChecks)) {
       this.worldScene?.onPlacementNotice?.(
         '🎒 အိတ်ထဲတွင် နေရာလွတ်မရှိသဖြင့် ဖျက်သိမ်း၍မရပါ',
         'error'
@@ -556,7 +671,7 @@ export class GameManager {
   public setUiOverlayOpen(open: boolean): void {
     this.pendingUiOverlayOpen = open;
     if (this.worldScene) {
-      this.worldScene.isUiOverlayOpen = open;
+      this.worldScene.setUiOverlayOpen(open);
     }
   }
 
@@ -607,7 +722,8 @@ export class GameManager {
   public async executeShopItemTrade(
     action: 'buy_item' | 'sell_item',
     itemId: string,
-    quantity = 1
+    quantity = 1,
+    shopSource?: 'farmer_npc' | 'town_center'
   ): Promise<{
     ok: boolean;
     balance: number;
@@ -627,7 +743,7 @@ export class GameManager {
 
     const prevGold = this.inventorySystem.coins;
     const cleanQty = Math.max(1, Math.min(99, Math.floor(Number.isFinite(quantity) ? quantity : 1)));
-    const res = await this.networkSystem.executeShopTrade(action, itemId, cleanQty);
+    const res = await this.networkSystem.executeShopTrade(action, itemId, cleanQty, shopSource);
     const nextBalance =
       typeof res.balance === 'number' && Number.isFinite(res.balance)
         ? Math.max(0, Math.round(res.balance))

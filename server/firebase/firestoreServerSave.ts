@@ -10,8 +10,8 @@ import {
 } from '../save/stagingIsolation';
 import { MAP_CONFIG } from '../../src/game/constants';
 import { ClothingSystem } from '../../src/game/systems/ClothingSystem';
-import { isFenceBuildingType, normalizeFenceRotation } from '../../src/game/systems/FenceTopology';
-import { getAuthoritativeFootprint } from '../../src/game/systems/LandOwnershipSystem';
+import { isFenceBuildingType, isFenceGateType, isLampBuildingType, normalizeFenceRotation } from '../../src/game/systems/FenceTopology';
+import { VALID_BUILDING_TYPES, getAuthoritativeFootprint } from '../../src/game/systems/LandOwnershipSystem';
 import {
   BuildingType,
   EquippedClothingState,
@@ -28,23 +28,6 @@ import {
   resolveServiceAccountCredentials,
   ServiceAccountCredentials,
 } from './serviceAccountAuth';
-
-const VALID_BUILDING_TYPES = new Set<BuildingType>([
-  'house_small',
-  'house_medium',
-  'house_large',
-  'fence_wood',
-  'fence_gate',
-  'fence_gate_post',
-  'fence_corner_post',
-  'campfire',
-  'storage_box',
-  'lantern',
-  'decor_bench',
-  'decor_flower_pot',
-  'decor_flowerbed',
-  'decor_flower_stand',
-]);
 
 const VALID_TOOLS = new Set<string>([
   'axe_basic',
@@ -381,7 +364,10 @@ export function validateAndSanitizeClientSaveBody(params: {
       rotation: isFenceBuildingType(type)
         ? normalizeFenceRotation(typeof b.rotation === 'number' ? b.rotation : undefined)
         : 0,
-      ...(type === 'fence_gate' ? { isOpen: Boolean(b.isOpen) } : {}),
+      ...(isFenceGateType(type) ? { isOpen: Boolean(b.isOpen) } : {}),
+      ...(type === 'fence_corner_post' && isLampBuildingType(b.attachedLampType as string | undefined)
+        ? { attachedLampType: b.attachedLampType as PlacedBuilding['attachedLampType'] }
+        : {}),
       ownerId: verifiedUid,
       placedBy:
         typeof b.placedBy === 'string' && b.placedBy.trim()

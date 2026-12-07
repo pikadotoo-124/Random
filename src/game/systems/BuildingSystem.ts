@@ -3,12 +3,18 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { getModularBuildingSpec } from '../data/BuildingCatalog';
 import { BuildingType, FarmPlotOwnersMap, FenceRotation, PlacedBuilding } from '../types';
 import { isTileInsideFarmPlot } from './FarmPlotOwnershipSystem';
-import { isFenceBuildingType } from './FenceTopology';
+import {
+  isFenceBuildingType,
+  isFenceGateType,
+  isLampBuildingType,
+} from './FenceTopology';
 import { InventorySystem } from './InventorySystem';
 import {
   canOwnerModifyBuilding,
+  findAttachableCornerPost,
   validateServerOrClientBuild,
 } from './LandOwnershipSystem';
 import { MapSystem } from './MapSystem';
@@ -40,12 +46,12 @@ export class BuildingSystem {
   }
 
   public static isNonSolidBuilding(type: BuildingType): boolean {
-    return type === 'campfire' || type === 'decor_flowerbed';
+    return Boolean(getModularBuildingSpec(type).isNonSolid);
   }
 
   public static isBuildingSolid(b: Pick<PlacedBuilding, 'type' | 'isOpen'>): boolean {
     if (BuildingSystem.isNonSolidBuilding(b.type)) return false;
-    if (b.type === 'fence_gate' && b.isOpen) return false;
+    if (isFenceGateType(b.type) && b.isOpen) return false;
     return true;
   }
 
@@ -86,15 +92,18 @@ export class BuildingSystem {
     options?: { ownerId?: string; checkLandOwnership?: boolean }
   ): { valid: boolean; reason?: string } {
     const { width, height } = BuildingSystem.getFootprint(type);
+    const attachableCorner = !excludeBuildingId
+      ? findAttachableCornerPost(this.buildings, type, tileX, tileY, options?.ownerId)
+      : null;
 
     for (let dy = 0; dy < height; dy++) {
       for (let dx = 0; dx < width; dx++) {
         const tx = tileX + dx;
         const ty = tileY + dy;
 
-        // 1. Check map boundaries & designated Buildable Zone (or Farm Plot fence exception)
+        // 1. Check map boundaries & designated Buildable Zone (or Farm Plot fence/corner-lamp exception)
         if (isTileInsideFarmPlot(tx, ty)) {
-          if (!isFenceBuildingType(type)) {
+          if (!isFenceBuildingType(type) && !attachableCorner) {
             return {
               valid: false,
               reason: 'စိုက်ပျိုးမြေကွက်ပေါ်တွင် ခြံစည်းရိုး (Fence / Gate / Post) များကိုသာ ဆောက်လုပ်နိုင်ပါသည်',
@@ -118,7 +127,8 @@ export class BuildingSystem {
         }
 
         // 2. Check if Player is currently standing on the footprint (Prevent self-trapping bug!)
-        if (playerPos) {
+        // If attaching a lamp onto an existing solid corner post, skip distance/self check because corner post already exists
+        if (playerPos && !attachableCorner) {
           const pIntX = Math.round(playerPos.x);
           const pIntY = Math.round(playerPos.y);
           if (pIntX === tx && pIntY === ty) {
@@ -130,7 +140,7 @@ export class BuildingSystem {
         }
 
         // 3. Check if Remote Players are standing on the footprint
-        if (remotePlayers && remotePlayers.length > 0) {
+        if (remotePlayers && remotePlayers.length > 0 && !attachableCorner) {
           for (const rp of remotePlayers) {
             if (Math.round(rp.x) === tx && Math.round(rp.y) === ty) {
               return { valid: false, reason: 'အခြားကစားသမား ရပ်နေသောနေရာတွင် ဆောက်လုပ်၍မရပါ' };
@@ -148,7 +158,7 @@ export class BuildingSystem {
         }
 
         // 5. Check if any intact Resource Node (Tree, Rock, Fish spot) is on this tile
-        if (resourceNodes && resourceNodes.length > 0) {
+        if (resourceNodes && resourceNodes.length > 0 && !attachableCorner) {
           for (const node of resourceNodes) {
             if (node.tileX === tx && node.tileY === ty) {
               return { valid: false, reason: 'သစ်ပင် သို့မဟုတ် ကျောက်တုံးရှိနေသောနေရာတွင် ဆောက်လုပ်၍မရပါ' };
@@ -156,11 +166,24 @@ export class BuildingSystem {
           }
         }
 
-        // 6. Check if overlaps an existing placed building (ignoring self if in move mode)
+        // 6. Check if overlaps an existing placed building (ignoring self if in move mode or target corner post when attaching lamp)
         for (const b of this.buildings) {
           if (excludeBuildingId && b.id === excludeBuildingId) continue;
           if (tx >= b.tileX && tx < b.tileX + b.width && ty >= b.tileY && ty < b.tileY + b.height) {
-            return { valid: false, reason: 'အခြားအဆောက်အအုံနှင့် ထပ်နေပါသည်' };
+            if (attachableCorner && b.id === attachableCorner.id) continue;
+            if (!excludeBuildingId && isLampBuildingType(type) && b.type === 'fence_corner_post') {
+              if (b.attachedLampType) {
+                return { valid: false, reason: 'ဤခြံထောင့်တိုင်တွင် မီးအိမ်တပ်ဆင်ထားပြီးဖြစ်ပါသည်' };
+              }
+              return { valid: false, reason: 'အခြားကစားသမားပိုင် ခြံထောင့်တိုင်ပေါ်တွင် မီးအိမ်တပ်ဆင်၍မရပါ' };
+            }
+            return {
+              valid: false,
+              reason:
+                !excludeBuildingId && isLampBuildingType(type) && isFenceBuildingType(b.type)
+                  ? 'ခြံထောင့်တိုင် (Corner Post) ပေါ်တွင်သာ မီးအိမ်ပေါင်းစပ်တပ်ဆင်နိုင်ပါသည်'
+                  : 'အခြားအဆောက်အအုံနှင့် ထပ်နေပါသည်',
+            };
           }
         }
       }
@@ -218,6 +241,22 @@ export class BuildingSystem {
       return null;
     }
 
+    const attachableCorner = findAttachableCornerPost(
+      this.buildings,
+      type,
+      tileX,
+      tileY,
+      ownerId || playerName
+    );
+    if (attachableCorner && isLampBuildingType(type)) {
+      inventory.removeItem(type, 1);
+      attachableCorner.attachedLampType = type;
+      if (this.onUpdate) {
+        this.onUpdate();
+      }
+      return { ...attachableCorner };
+    }
+
     inventory.removeItem(type, 1);
 
     const { width, height } = BuildingSystem.getFootprint(type);
@@ -230,7 +269,7 @@ export class BuildingSystem {
       width,
       height,
       rotation: isFenceBuildingType(type) ? BuildingSystem.normalizeRotation(rotation) : 0,
-      isOpen: type === 'fence_gate' ? false : undefined,
+      isOpen: isFenceGateType(type) ? false : undefined,
       ownerId,
       placedBy: playerName,
       createdAt: Date.now(),
@@ -323,11 +362,11 @@ export class BuildingSystem {
   }
 
   /**
-   * Toggle open/closed state of a fence_gate and update tile passability
+   * Toggle open/closed state of any wooden fence gate and update tile passability
    */
   public toggleGate(id: string, mapSystem: MapSystem, nextOpen?: boolean): PlacedBuilding | null {
     const building = this.buildings.find((b) => b.id === id);
-    if (!building || building.type !== 'fence_gate') return null;
+    if (!building || !isFenceGateType(building.type)) return null;
 
     building.isOpen = typeof nextOpen === 'boolean' ? nextOpen : !Boolean(building.isOpen);
     const solid = BuildingSystem.isBuildingSolid(building);
@@ -345,7 +384,7 @@ export class BuildingSystem {
   }
 
   /**
-   * Remove/demolish a building and refund material
+   * Remove/demolish a building and refund material (plus attached corner lamp if equipped)
    */
   public dismantleBuilding(id: string, mapSystem: MapSystem, inventory: InventorySystem): boolean {
     const index = this.buildings.findIndex((b) => b.id === id);
@@ -359,8 +398,11 @@ export class BuildingSystem {
       }
     }
 
-    // Refund building item
+    // Refund building item (+ attached corner lamp if any)
     inventory.addItem(b.type, 1);
+    if (b.type === 'fence_corner_post' && isLampBuildingType(b.attachedLampType)) {
+      inventory.addItem(b.attachedLampType, 1);
+    }
     this.buildings.splice(index, 1);
 
     if (this.onUpdate) {
@@ -388,7 +430,10 @@ export class BuildingSystem {
         width: b.width || fp.width,
         height: b.height || fp.height,
         rotation: isFenceBuildingType(b.type) ? BuildingSystem.normalizeRotation(b.rotation) : 0,
-        isOpen: b.type === 'fence_gate' ? Boolean(b.isOpen) : undefined,
+        isOpen: isFenceGateType(b.type) ? Boolean(b.isOpen) : undefined,
+        ...(b.type === 'fence_corner_post' && isLampBuildingType(b.attachedLampType)
+          ? { attachedLampType: b.attachedLampType }
+          : {}),
         ownerId: b.ownerId || defaultOwnerId,
       };
     });

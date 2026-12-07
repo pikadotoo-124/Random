@@ -173,7 +173,7 @@ export const BuildMenuModal: React.FC<BuildMenuModalProps> = ({
           </div>
         </div>
 
-        {/* 5 Modular Category Tabs */}
+        {/* 9 Modular Category Tabs */}
         <div className="flex items-center gap-1.5 overflow-x-auto border-b border-[#3a3329] bg-[#171410] px-4 sm:px-6 py-2.5 shrink-0">
           {BUILD_MENU_CATEGORIES.map((cat) => {
             const isActive = cat.id === activeCategory;
@@ -209,7 +209,12 @@ export const BuildMenuModal: React.FC<BuildMenuModalProps> = ({
               <span>{activeCategoryDef.description}</span>
               {activeCategory === 'fencing' && (
                 <span className="block text-[11px] text-amber-200/95 mt-1">
-                  💡 အိမ်ရာဇုန် (X: 40–114, Y: 40–114) နှင့် မိမိပိုင် စိုက်ပျိုးမြေကွက်များတွင် ဆောက်လုပ်နိုင်ပြီး [R] ဖြင့် လှည့်နိုင်သည်။ တံခါး (Gate) ကို [E] ဖြင့် ဖွင့်/ပိတ်နိုင်သည်။
+                  💡 အိမ်ရာဇုန် (X: 40–114, Y: 40–114) နှင့် မိမိပိုင် စိုက်ပျိုးမြေကွက်များတွင် ဆောက်လုပ်နိုင်ပြီး [R] ဖြင့် လှည့်နိုင်သည်။ တံခါး (Gate) ၅ မျိုးစလုံးကို [E] ဖြင့် ဖွင့်/ပိတ်နိုင်သည်။
+                </span>
+              )}
+              {activeCategory === 'lighting' && (
+                <span className="block text-[11px] text-amber-200/95 mt-1">
+                  🏮 မီးအိမ်များကို မြေပြင်တွင် သီးသန့်စိုက်ထူနိုင်သလို မိမိပိုင် ခြံထောင့်တိုင် (Corner Post) ပေါ်တွင်လည်း တစ်ကွက်တည်း ပေါင်းစပ်တပ်ဆင်နိုင်ပါသည်။
                 </span>
               )}
               {activeCategory === 'houses' && (
@@ -541,6 +546,21 @@ export const BuildMenuModal: React.FC<BuildMenuModalProps> = ({
                           {spec.farmPlotAllowed && (
                             <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-lime-500/15 border border-lime-500/30 text-lime-300 font-semibold">
                               🌾 စိုက်ခင်းသုံး
+                            </span>
+                          )}
+                          {spec.isNonSolid && !spec.isInteractive && (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-teal-500/15 border border-teal-500/30 text-teal-300 font-semibold">
+                              🌿 ဖြတ်လျှောက်နိုင်
+                            </span>
+                          )}
+                          {spec.canCombineWithFenceCorner && (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/35 text-amber-200 font-semibold">
+                              🏮 ထောင့်တိုင်တွဲနိုင်
+                            </span>
+                          )}
+                          {typeof spec.priceCoins === 'number' && spec.priceCoins > 0 && (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-amber-500/12 border border-amber-500/30 text-amber-300 font-mono tabular-nums">
+                              🪙 {spec.priceCoins}
                             </span>
                           )}
                           {inBagCount > 0 && (

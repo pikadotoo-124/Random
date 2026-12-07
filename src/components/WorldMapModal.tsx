@@ -384,9 +384,16 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                     🔨
                   </div>
                   <div
-                    style={{ left: `${toPctX(49)}%`, top: `${toPctY(74)}%` }}
+                    style={{ left: `${toPctX(35)}%`, top: `${toPctY(87)}%` }}
                     className="absolute -translate-x-1/2 -translate-y-1/2 text-[10px] pointer-events-none"
-                    title="ရွာရေတွင်း"
+                    title="ရွာရေတွင်း (Water Well)"
+                  >
+                    💧
+                  </div>
+                  <div
+                    style={{ left: `${toPctX(39)}%`, top: `${toPctY(90)}%` }}
+                    className="absolute -translate-x-1/2 -translate-y-1/2 text-[10px] pointer-events-none"
+                    title="လယ်သမားကြီး မျိုးစေ့ဆိုင် (Farmer Thomas)"
                   >
                     🌾
                   </div>

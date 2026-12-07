@@ -13,9 +13,10 @@ import {
   ShopInfoGroupId,
 } from '../game/data/BuildingCatalog';
 import {
-  CROP_CATALOG_LIST,
   CROP_CATEGORIES,
   CropCategoryId,
+  FARMER_NPC_SEEDS,
+  TOWN_CENTER_SEEDS,
 } from '../game/farming/cropCatalog';
 import { InventorySystem } from '../game/systems/InventorySystem';
 import { ItemId, ShopCategoryId } from '../game/types';
@@ -25,13 +26,15 @@ import { UI_THEME } from './uiTheme';
 interface ShopModalProps {
   inventory: InventorySystem;
   isOnlineShopAvailable: boolean;
+  shopMode?: 'town_center' | 'farmer_npc';
   initialTab?: 'buy' | 'sell' | 'info';
   initialCategory?: ShopCategoryId;
   infoOnly?: boolean;
   onExecuteTrade: (
     action: 'buy_item' | 'sell_item',
     itemId: ItemId,
-    quantity: number
+    quantity: number,
+    shopSource?: 'farmer_npc' | 'town_center'
   ) => Promise<{
     ok: boolean;
     balance: number;
@@ -45,6 +48,7 @@ interface ShopModalProps {
 export const ShopModal: React.FC<ShopModalProps> = ({
   inventory,
   isOnlineShopAvailable,
+  shopMode = 'town_center',
   initialTab = 'buy',
   initialCategory = 'seeds',
   infoOnly = false,
@@ -54,16 +58,21 @@ export const ShopModal: React.FC<ShopModalProps> = ({
   const [activeTab, setActiveTab] = useState<'buy' | 'sell' | 'info'>(
     infoOnly ? 'info' : initialTab
   );
-  const [activeCategory, setActiveCategory] = useState<ShopCategoryId>(initialCategory);
+  const [activeCategory, setActiveCategory] = useState<ShopCategoryId>(
+    shopMode === 'farmer_npc' ? 'seeds' : initialCategory
+  );
   const [activeCropGroup, setActiveCropGroup] = useState<'all' | CropCategoryId>('all');
   const [activeInfoGroup, setActiveInfoGroup] = useState<ShopInfoGroupId>('food');
   const [isTradePending, setIsTradePending] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const pendingRef = React.useRef(false);
 
+  const tradeShopSource: 'farmer_npc' | 'town_center' =
+    shopMode === 'farmer_npc' ? 'farmer_npc' : 'town_center';
+
   useEffect(() => {
-    setActiveCategory(initialCategory);
-  }, [initialCategory]);
+    setActiveCategory(shopMode === 'farmer_npc' ? 'seeds' : initialCategory);
+  }, [initialCategory, shopMode]);
 
   const filteredCatalog = useMemo(
     () =>
@@ -73,12 +82,14 @@ export const ShopModal: React.FC<ShopModalProps> = ({
     [activeCategory]
   );
 
+  const seedPool = shopMode === 'farmer_npc' ? FARMER_NPC_SEEDS : TOWN_CENTER_SEEDS;
+
   const filteredCrops = useMemo(
     () =>
       activeCropGroup === 'all'
-        ? CROP_CATALOG_LIST
-        : CROP_CATALOG_LIST.filter((crop) => crop.category === activeCropGroup),
-    [activeCropGroup]
+        ? seedPool
+        : seedPool.filter((crop) => crop.category === activeCropGroup),
+    [activeCropGroup, seedPool]
   );
 
   const sellableSlots = useMemo(
@@ -130,7 +141,7 @@ export const ShopModal: React.FC<ShopModalProps> = ({
     setIsTradePending(true);
     setFeedback(null);
     try {
-      const res = await onExecuteTrade('buy_item', itemId, cleanQty);
+      const res = await onExecuteTrade('buy_item', itemId, cleanQty, tradeShopSource);
       if (res.ok) {
         SoundSynth.playCoin();
         const def = ITEMS[itemId];
@@ -165,7 +176,7 @@ export const ShopModal: React.FC<ShopModalProps> = ({
     setIsTradePending(true);
     setFeedback(null);
     try {
-      const res = await onExecuteTrade('sell_item', itemId, quantity);
+      const res = await onExecuteTrade('sell_item', itemId, quantity, tradeShopSource);
       if (res.ok) {
         SoundSynth.playCoin();
         const def = ITEMS[itemId];
@@ -186,6 +197,8 @@ export const ShopModal: React.FC<ShopModalProps> = ({
     }
   };
 
+  const isSeedView = shopMode === 'farmer_npc' || activeCategory === 'seeds';
+
   return (
     <div className={UI_THEME.backdrop} onClick={onClose}>
       <div
@@ -196,17 +209,21 @@ export const ShopModal: React.FC<ShopModalProps> = ({
         <div className={UI_THEME.header}>
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-10 h-10 rounded-xl bg-amber-950/75 border border-amber-700/55 flex items-center justify-center text-amber-300 text-xl shrink-0">
-              {infoOnly || activeTab === 'info' ? '📖' : '🏪'}
+              {infoOnly || activeTab === 'info' ? '📖' : shopMode === 'farmer_npc' ? '🌾' : '🏪'}
             </div>
             <div className="min-w-0">
               <h2 className="text-base font-bold text-white tracking-tight leading-snug truncate">
                 {infoOnly
                   ? 'Random City ဆိုင်လမ်းညွှန်နှင့် ဈေးနှုန်းစာရင်း'
+                  : shopMode === 'farmer_npc'
+                  ? 'လယ်သမားကြီး သောမတ်စ် — မျိုးစေ့ဆိုင်'
                   : 'ဘားနဘီ၏ အထွေထွေကုန်စုံဆိုင်'}
               </h2>
               <p className="text-xs text-[#b7ad9d] leading-snug truncate">
                 {infoOnly
                   ? 'မည်သည့်ဆိုင်တွင် မည်သည့်ပစ္စည်းများ ဝယ်/ရောင်းနိုင်ကြောင်း လမ်းညွှန်'
+                  : shopMode === 'farmer_npc'
+                  ? 'စပါး၊ ဟင်းသီးဟင်းရွက်၊ သစ်သီးနှင့် ပန်းမျိုးစေ့ ၁၀ မျိုး (39, 90)'
                   : 'မြို့လယ်ပလာဇာရှိ ကုန်စည်နှင့် အလှဆင်ပစ္စည်း အရောင်းအဝယ်ဆိုင်'}
               </p>
             </div>
@@ -215,7 +232,7 @@ export const ShopModal: React.FC<ShopModalProps> = ({
           <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
             <div className={UI_THEME.goldBadge}>
               <span>🪙</span>
-              <span className="font-mono">{inventory.coins}</span>
+              <span className="font-mono tabular-nums">{inventory.coins}</span>
               <span>ရွှေ</span>
             </div>
 
@@ -247,7 +264,7 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                 }`}
               >
                 <ArrowDownLeft size={15} />
-                <span>ပစ္စည်းများ ဝယ်ယူရန်</span>
+                <span>{shopMode === 'farmer_npc' ? 'မျိုးစေ့များ ဝယ်ယူရန်' : 'ပစ္စည်းများ ဝယ်ယူရန်'}</span>
               </button>
 
               <button
@@ -402,30 +419,38 @@ export const ShopModal: React.FC<ShopModalProps> = ({
             </div>
           ) : activeTab === 'buy' ? (
             <div className="space-y-3">
-              {/* 5 Clean Category Tabs */}
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-                {SHOP_CATEGORIES.map((cat) => {
-                  const isActive = cat.id === activeCategory;
-                  return (
-                    <button
-                      key={cat.id}
-                      type="button"
-                      onClick={() => setActiveCategory(cat.id)}
-                      className={`flex items-center justify-center gap-1.5 px-2.5 py-2.5 min-h-[42px] rounded-xl border text-xs font-bold transition cursor-pointer min-w-0 ${
-                        isActive
-                          ? 'bg-amber-500/20 border-amber-400 text-amber-200 shadow-sm'
-                          : 'bg-[#14110e]/85 border-[#342d24] text-[#b7ad9d] hover:border-[#4e4336] hover:text-white'
-                      }`}
-                    >
-                      <span className="shrink-0">{cat.icon}</span>
-                      <span className="truncate">{cat.shortLabel}</span>
-                    </button>
-                  );
-                })}
-              </div>
+              {/* Town Center 5 Clean Category Tabs (Hidden in Farmer NPC dedicated Seed Shop) */}
+              {shopMode !== 'farmer_npc' && (
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                  {SHOP_CATEGORIES.map((cat) => {
+                    const isActive = cat.id === activeCategory;
+                    return (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => setActiveCategory(cat.id)}
+                        className={`flex items-center justify-center gap-1.5 px-2.5 py-2.5 min-h-[42px] rounded-xl border text-xs font-bold transition cursor-pointer min-w-0 ${
+                          isActive
+                            ? 'bg-amber-500/20 border-amber-400 text-amber-200 shadow-sm'
+                            : 'bg-[#14110e]/85 border-[#342d24] text-[#b7ad9d] hover:border-[#4e4336] hover:text-white'
+                        }`}
+                      >
+                        <span className="shrink-0">{cat.icon}</span>
+                        <span className="truncate">{cat.shortLabel}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
 
-              {activeCategory === 'seeds' ? (
+              {isSeedView ? (
                 <div className="space-y-3">
+                  <div className="px-3 py-2 rounded-xl bg-emerald-950/35 border border-emerald-500/30 text-[11px] text-emerald-200 leading-relaxed">
+                    {shopMode === 'farmer_npc'
+                      ? '🌾 ဤနေရာတွင် အခြေခံမျိုးစေ့ ၁၀ မျိုး ဝယ်ယူနိုင်ပါသည်။ အထူးမျိုးစေ့ ၁၀ မျိုးကို မြို့လယ် ဘားနဘီဆိုင် (24, 28) တွင် ဝယ်ယူနိုင်ပါသည်။'
+                      : '🌱 ဤဆိုင်တွင် အထူးမျိုးစေ့ ၁၀ မျိုး ရောင်းချပါသည်။ စပါး၊ ဂျုံ၊ ပြောင်း အစရှိသော အခြေခံမျိုးစေ့ ၁၀ မျိုးကို မှန်ကြည်ရေကန်တောင်ဘက် လယ်သမား NPC သောမတ်စ် (39, 90) ထံတွင် ဝယ်ယူနိုင်ပါသည်။'}
+                  </div>
+
                   {/* 4 Crop Group Sub-filters */}
                   <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
                     <button
@@ -437,7 +462,7 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                           : 'bg-[#14110e]/85 border-[#342d24] text-[#b7ad9d] hover:text-white'
                       }`}
                     >
-                      🌱 အားလုံး (၂၀)
+                      {shopMode === 'farmer_npc' ? '🌱 အားလုံး (၁၀)' : '🌱 အထူးမျိုးစေ့ (၁၀)'}
                     </button>
                     {CROP_CATEGORIES.map((group) => {
                       const isActive = activeCropGroup === group.id;
@@ -459,7 +484,7 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                     })}
                   </div>
 
-                  {/* 20 Seed Cards with x1 / x5 / x10 Quick Purchase */}
+                  {/* 10 Shop-Scoped Seed Cards with x1 / x5 / x10 Quick Purchase */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     {filteredCrops.map((crop) => {
                       const ownedQty = inventory.getItemCount(crop.seedItemId);
@@ -480,17 +505,17 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                                 <div className="text-xs font-bold text-white truncate leading-snug">
                                   {crop.seedNameMy} ({crop.nameEn})
                                 </div>
-                                <div className="text-[11px] text-[#b7ad9d] font-mono leading-snug">
+                                <div className="text-[11px] text-[#b7ad9d] font-mono leading-snug tabular-nums">
                                   ⏱️ {crop.growthDays} ရက် · 📦 x{crop.harvestYield} · 💰 +{crop.sellPrice}🪙
                                 </div>
                               </div>
                             </div>
                             <div className="text-right shrink-0">
-                              <div className="text-xs font-mono font-bold text-amber-300">
+                              <div className="text-xs font-mono font-bold text-amber-300 tabular-nums">
                                 🪙 {crop.seedPrice}
                               </div>
                               {ownedQty > 0 && (
-                                <div className="text-[10px] font-mono text-emerald-300">
+                                <div className="text-[10px] font-mono text-emerald-300 tabular-nums">
                                   အိတ်: {ownedQty}
                                 </div>
                               )}
@@ -523,7 +548,7 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                                   type="button"
                                   disabled={!okQty}
                                   onClick={() => void handleBuy(crop.seedItemId, crop.seedPrice, qty)}
-                                  className={`py-2 min-h-[38px] px-2.5 rounded-lg text-xs font-mono font-bold transition shrink-0 ${
+                                  className={`py-2 min-h-[38px] px-2.5 rounded-lg text-xs font-mono font-bold tabular-nums transition shrink-0 ${
                                     okQty
                                       ? 'bg-[#2a241d] hover:bg-[#3a3127] border border-[#4d4133] text-amber-200 cursor-pointer active:scale-95'
                                       : UI_THEME.disabledBtn
@@ -545,11 +570,12 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                     const def = ITEMS[item.id];
                     const ownedCount = inventory.getItemCount(item.id);
                     const isHuntingSpear = item.id === 'hunting_spear';
+                    const isHouseSign = item.id === 'house_sign';
                     const canAfford = inventory.coins >= item.price;
                     const canFit = inventory.canFitItem(item.id, 1);
                     const canBuy = isOnlineShopAvailable && !isTradePending && canAfford && canFit;
 
-                    if (isHuntingSpear) {
+                    if (isHuntingSpear || isHouseSign) {
                       return (
                         <div
                           key={item.id}
@@ -565,13 +591,15 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                                   {def.name}
                                 </span>
                                 {ownedCount > 0 && (
-                                  <span className="text-[10px] font-bold text-emerald-300 bg-emerald-500/15 border border-emerald-500/35 px-1.5 py-0.5 rounded-md">
+                                  <span className="text-[10px] font-bold text-emerald-300 bg-emerald-500/15 border border-emerald-500/35 px-1.5 py-0.5 rounded-md tabular-nums">
                                     အိတ်ထဲရှိပြီး (x{ownedCount})
                                   </span>
                                 )}
                               </div>
                               <div className="text-[11px] text-[#c7beae] leading-snug">
-                                🐊 မိချောင်း အထူးလက်နက် (34 DMG · ၃ ချက်) · လက်မှုခုံ [33,25] တွင်လည်း ဖန်တီးနိုင်
+                                {isHuntingSpear
+                                  ? '🐊 မိချောင်း အထူးလက်နက် (34 DMG · ၃ ချက်) · လက်မှုခုံ [33,25] တွင်လည်း ဖန်တီးနိုင်'
+                                  : '🏡 ၁x၁ အိမ်ပိုင်ရှင်ဆိုင်းဘုတ် — မိမိပိုင်ဆိုင်သော အိမ်ဘေး ၂ ကွက်အတွင်း ၁ အိမ် ၁ ခု စိုက်ထူနိုင်'}
                               </div>
                               <div className="text-xs text-amber-300 font-mono font-bold tabular-nums">
                                 🪙 {item.price} ရွှေ
@@ -583,7 +611,7 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                             type="button"
                             onClick={() => void handleBuy(item.id, item.price, 1)}
                             disabled={!canBuy}
-                            className={`px-4 py-2 min-h-[40px] rounded-xl text-xs font-bold shrink-0 whitespace-nowrap ${
+                            className={`px-4 py-2 min-h-[44px] rounded-xl text-xs font-bold shrink-0 whitespace-nowrap ${
                               canBuy ? UI_THEME.primaryAmberBtn : UI_THEME.disabledBtn
                             }`}
                           >

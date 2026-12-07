@@ -83,12 +83,22 @@ function testMapAndSaveCompatibility() {
 }
 
 function testStorageBoxHiddenFromBuildMenuOnly() {
-  assertEqual(BUILD_MENU_CATEGORIES.length, 5, 'BuildMenu must expose 5 modular categories');
+  assertEqual(BUILD_MENU_CATEGORIES.length, 9, 'BuildMenu must expose 9 modular categories (Step 65 expansion)');
   const expectedIds = BUILD_MENU_CATEGORIES.map((c) => c.id);
   assertEqual(
     JSON.stringify(expectedIds),
-    JSON.stringify(['houses', 'fencing', 'lighting_fire', 'tools_weapons', 'decoration']),
-    'BuildMenu category IDs match Step 59 taxonomy'
+    JSON.stringify([
+      'houses',
+      'fencing',
+      'flowers_plants',
+      'trees_bushes',
+      'garden_decor',
+      'lighting',
+      'outdoor_furniture',
+      'farm_decor',
+      'tools_weapons',
+    ]),
+    'BuildMenu category IDs match expanded modular taxonomy'
   );
 
   const allVisible = getVisibleBuildMenuSpecs();

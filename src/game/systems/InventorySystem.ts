@@ -149,6 +149,35 @@ export class InventorySystem {
   }
 
   /**
+   * Simulate adding multiple distinct items sequentially to verify full bag capacity (e.g. fence corner post + attached lamp).
+   */
+  public canFitItems(entries: ReadonlyArray<{ item: ItemId; quantity: number }>): boolean {
+    const simSlots = this.slots.map((s) => ({ item: s.item, quantity: s.quantity }));
+    for (const entry of entries) {
+      if (!entry || entry.quantity <= 0) continue;
+      const itemDef = ITEMS[entry.item];
+      if (!itemDef) return false;
+      let remaining = entry.quantity;
+      for (const slot of simSlots) {
+        if (slot.item === entry.item && slot.quantity < itemDef.maxStack) {
+          const space = itemDef.maxStack - slot.quantity;
+          const add = Math.min(space, remaining);
+          slot.quantity += add;
+          remaining -= add;
+          if (remaining <= 0) break;
+        }
+      }
+      while (remaining > 0 && simSlots.length < this.maxSlots) {
+        const add = Math.min(itemDef.maxStack, remaining);
+        simSlots.push({ item: entry.item, quantity: add });
+        remaining -= add;
+      }
+      if (remaining > 0) return false;
+    }
+    return true;
+  }
+
+  /**
    * Remove specified quantity of an item from inventory
    */
   public removeItem(itemId: ItemId, amount = 1): boolean {

@@ -689,15 +689,41 @@ export class MapSystem {
       }
     }
 
-    // E. Farm District entrance trail connecting Homestead avenue (42, 70) -> Stone Well (49, 74)
-    for (let x = 42; x <= 48; x++) {
-      this.carveRoadTile(x, 72, 'trail');
+    // E. Farming Service / Utility Zone (x: 33..39, y: 85..93) connecting Homestead avenue (42, 84/90)
+    // to Stone Well (35, 87) and Farmer Thomas (39, 90)
+    for (let y = 84; y <= 87; y++) {
+      this.carveRoadTile(35, y, 'trail');
     }
-    for (let y = 70; y <= 75; y++) {
+    for (let y = 84; y <= 90; y++) {
+      this.carveRoadTile(39, y, 'trail');
+    }
+    for (let x = 35; x <= 39; x++) {
+      this.carveRoadTile(x, 88, 'trail');
+    }
+    for (let x = 39; x <= 42; x++) {
+      this.carveRoadTile(x, 90, 'trail');
+    }
+    for (let wy = 86; wy <= 88; wy++) {
+      for (let wx = 34; wx <= 36; wx++) {
+        if (this.getTile(wx, wy) === 'grass') {
+          this.carveRoadTile(wx, wy, 'trail');
+        }
+      }
+    }
+    for (let fy = 89; fy <= 91; fy++) {
+      for (let fx = 38; fx <= 39; fx++) {
+        if (this.getTile(fx, fy) === 'grass') {
+          this.carveRoadTile(fx, fy, 'trail');
+        }
+      }
+    }
+    // Farm District north entrance spur connecting Homestead avenue (42, 70) -> Farm District Signpost (43, 71)
+    this.carveRoadTile(42, 71, 'trail');
+    this.carveRoadTile(43, 71, 'trail');
+    this.carveRoadTile(44, 71, 'trail');
+    for (let y = 71; y <= 75; y++) {
       this.carveRoadTile(44, y, 'trail');
     }
-    this.carveRoadTile(49, 72, 'trail');
-    this.carveRoadTile(49, 73, 'trail');
 
     // 9. Homestead District clearing roads (Southeast: x: 42..112, y: 42..112)
     for (let y = 42; y <= 112; y += 14) {
@@ -762,14 +788,6 @@ export class MapSystem {
     }
 
     // 11. Structured Agricultural Farmland Plots in Farm District (separated by walkable dirt paths)
-    for (let cy = 72; cy <= 75; cy++) {
-      for (let cx = 44; cx <= 52; cx++) {
-        if (this.getTile(cx, cy) === 'grass') {
-          this.carveRoadTile(cx, cy, 'trail');
-        }
-      }
-    }
-
     for (const plot of FARM_PLOTS) {
       const { minX, minY, maxX, maxY } = plot.bounds;
       for (let py = minY - 1; py <= maxY + 1; py++) {

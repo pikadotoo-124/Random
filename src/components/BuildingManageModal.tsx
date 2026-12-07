@@ -5,8 +5,13 @@
 
 import React, { useState } from 'react';
 import { Trash2, Move, Package, X, AlertTriangle, MapPin, DoorOpen } from 'lucide-react';
-import { isFenceBuildingType } from '../game/systems/FenceTopology';
-import { PlacedBuilding } from '../game/types';
+import { getModularBuildingSpec } from '../game/data/BuildingCatalog';
+import {
+  isFenceBuildingType,
+  isFenceGateType,
+  isLampBuildingType,
+} from '../game/systems/FenceTopology';
+import { BuildingType, PlacedBuilding } from '../game/types';
 import { UI_THEME } from './uiTheme';
 
 interface BuildingManageModalProps {
@@ -28,117 +33,18 @@ export const BuildingManageModal: React.FC<BuildingManageModalProps> = ({
 }) => {
   const [isConfirmingDemolish, setIsConfirmingDemolish] = useState(false);
 
-  const getBuildingInfo = (type: string) => {
-    switch (type) {
-      case 'house_small':
-        return {
-          name: 'သစ်သားအိမ်ငယ်',
-          size: '၂x၂ ကွက်',
-          icon: '🏡',
-          desc: 'နွေးထွေးသော အမိုးနှင့် ပြတင်းပေါက်ပါ သစ်သားအိမ်ငယ်',
-        };
-      case 'house_medium':
-        return {
-          name: 'နှစ်ထပ်သစ်သားအိမ်',
-          size: '၃x၂ ကွက်',
-          icon: '🏘️',
-          desc: 'ကျယ်ဝန်းသော နှစ်ထပ်သစ်သားနှင့် ကျောက်သားစပ် လူနေအိမ်ကောင်း',
-        };
-      case 'house_large':
-        return {
-          name: 'စံအိမ်ကြီး',
-          size: '၃x၃ ကွက်',
-          icon: '🏰',
-          desc: 'ခိုင်ခံ့သော ကျောက်အုတ်မြစ်နှင့် နှစ်ထပ်ခေါင်မိုးပါ ဥယျာဉ်စံအိမ်ကြီး',
-        };
-      case 'fence_wood':
-        return {
-          name: 'သစ်သားခြံစည်းရိုး',
-          size: '၁x၁ ကွက်',
-          icon: '🪵',
-          desc: 'အိမ်ခြံဝင်း ကာရံထားသော သစ်သားစည်းရိုး',
-        };
-      case 'fence_gate':
-        return {
-          name: 'ခြံစည်းရိုးတံခါး (Fence Gate)',
-          size: '၁x၁ ကွက်',
-          icon: '🚪',
-          desc: '[E] ဖြင့် ဖွင့်/ပိတ် ဖြတ်သန်းနိုင်သော ခြံစည်းရိုးတံခါး',
-        };
-      case 'fence_gate_post':
-        return {
-          name: 'ခြံတံခါးတိုင် (Gate Post)',
-          size: '၁x၁ ကွက်',
-          icon: '🪵',
-          desc: 'တံခါးပေါက်ဘေးတွင် အလှဆင်ခိုင်ခံ့စေသော မီးအိမ်ထိပ်တိုင်',
-        };
-      case 'fence_corner_post':
-        return {
-          name: 'ခြံထောင့်တိုင် (Corner Post)',
-          size: '၁x၁ ကွက်',
-          icon: '🧱',
-          desc: 'ခြံစည်းရိုးထောင့်ချိုးများတွင် ကျောက်ခြေခံတိုင်ဖြင့် ချိတ်ဆက်ပေးသည်',
-        };
-      case 'campfire':
-        return {
-          name: 'မီးဖို',
-          size: '၁x၁ ကွက်',
-          icon: '🔥',
-          desc: 'အနွေးဓာတ်ပေးပြီး အသား/ငါး ကင်နိုင်သော ကျောက်စီမီးဖို',
-        };
-      case 'storage_box':
-        return {
-          name: 'သိုလှောင်သေတ္တာ',
-          size: '၁x၁ ကွက်',
-          icon: '📦',
-          desc: 'ပစ္စည်းနှင့် သယံဇာတများ သိမ်းဆည်းနိုင်သော သေတ္တာ',
-        };
-      case 'lantern':
-        return {
-          name: 'မီးအိမ်တိုင်',
-          size: '၁x၁ ကွက်',
-          icon: '🏮',
-          desc: 'ညဘက် လင်းထိန်စေသော သစ်သားမီးတိုင်',
-        };
-      case 'decor_bench':
-        return {
-          name: 'ဥယျာဉ်ထိုင်ခုံ',
-          size: '၁x၁ ကွက်',
-          icon: '🪑',
-          desc: 'အိမ်ခြံဝင်းအပြင်တွင် အပန်းဖြေရန် ထားရှိနိုင်သော သစ်သားထိုင်ခုံ',
-        };
-      case 'decor_flower_pot':
-        return {
-          name: 'ပန်းအိုးအလှ',
-          size: '၁x၁ ကွက်',
-          icon: '🪴',
-          desc: 'အိမ်ရှေ့နှင့် ခြံဝင်းအလှဆင်ရန် ရောင်စုံပန်းအိုးငယ်',
-        };
-      case 'decor_flowerbed':
-        return {
-          name: 'ပန်းခင်းငယ်',
-          size: '၁x၁ ကွက်',
-          icon: '🌷',
-          desc: 'ခြံဝင်းထဲတွင် စိုက်ပျိုးအလှဆင်နိုင်သော သစ်သားဘောင်ပန်းခင်း',
-        };
-      case 'decor_flower_stand':
-        return {
-          name: 'ပန်းစင်အလှ',
-          size: '၁x၁ ကွက်',
-          icon: '💐',
-          desc: 'ပန်းမျိုးစုံ တင်ဆင်နိုင်သော သစ်သားပန်းစင်',
-        };
-      default:
-        return {
-          name: 'အဆောက်အအုံ',
-          size: '၁x၁ ကွက်',
-          icon: '🏗️',
-          desc: 'ဆောက်လုပ်ထားသော အဆောက်အအုံ',
-        };
-    }
+  const spec = getModularBuildingSpec(building.type as BuildingType);
+  const info = {
+    name: spec?.title || 'အဆောက်အအုံ',
+    size: `${spec?.sizeLabel || '၁×၁'} ကွက်`,
+    icon: spec?.icon || '🏗️',
+    desc: spec?.description || 'ဆောက်လုပ်ထားသော အဆောက်အအုံ',
   };
-
-  const info = getBuildingInfo(building.type);
+  const isGate = isFenceGateType(building.type);
+  const attachedLampSpec =
+    building.type === 'fence_corner_post' && isLampBuildingType(building.attachedLampType)
+      ? getModularBuildingSpec(building.attachedLampType)
+      : undefined;
 
   return (
     <div className={UI_THEME.backdrop} onClick={onClose}>
@@ -171,7 +77,7 @@ export const BuildingManageModal: React.FC<BuildingManageModalProps> = ({
                     </span>
                   </>
                 )}
-                {building.type === 'fence_gate' && (
+                {isGate && (
                   <>
                     <span>•</span>
                     <span className={building.isOpen ? 'text-emerald-300 font-semibold' : 'text-stone-300'}>
@@ -200,9 +106,27 @@ export const BuildingManageModal: React.FC<BuildingManageModalProps> = ({
                 {info.desc}
               </p>
 
+              {attachedLampSpec && (
+                <div className="px-3.5 py-2.5 rounded-xl bg-amber-950/35 border border-amber-500/40 flex items-center justify-between gap-2 text-xs">
+                  <span className="text-[#d3c9b9]">တွဲဖက်မီးအိမ် (Corner Lamp)</span>
+                  <span className="font-bold text-amber-200 truncate">
+                    {attachedLampSpec.icon} {attachedLampSpec.title}
+                  </span>
+                </div>
+              )}
+
+              {building.type === 'house_sign' && (
+                <div className="px-3.5 py-2.5 rounded-xl bg-amber-950/35 border border-amber-500/40 flex items-center justify-between gap-2 text-xs">
+                  <span className="text-[#d3c9b9]">ဆိုင်းဘုတ်ပိုင်ရှင်အမည်</span>
+                  <span className="font-bold text-amber-200 truncate">
+                    🏡 {building.placedBy || 'ပိုင်ရှင်'}
+                  </span>
+                </div>
+              )}
+
               {/* Action Buttons */}
               <div className="space-y-2.5 pt-1">
-                {building.type === 'fence_gate' && onToggleGate && (
+                {isGate && onToggleGate && (
                   <button
                     type="button"
                     onClick={() => {
@@ -266,7 +190,9 @@ export const BuildingManageModal: React.FC<BuildingManageModalProps> = ({
               </div>
 
               <p className="text-xs text-[#d6cec0] leading-relaxed">
-                ဤအဆောက်အအုံကို ဖျက်သိမ်းပါက ဆောက်လုပ်ရာတွင် အသုံးပြုခဲ့သော ပစ္စည်းများအားလုံးကို အိတ်ထဲသို့ ပြန်လည်ထည့်သွင်းပေးပါမည်။
+                {attachedLampSpec
+                  ? `ဤခြံထောင့်တိုင်ကို ဖျက်သိမ်းပါက ခြံထောင့်တိုင်နှင့် တွဲဖက်ထားသော ${attachedLampSpec.title} နှစ်ခုစလုံးကို အိတ်ထဲသို့ ပြန်လည်ထည့်သွင်းပေးပါမည်။`
+                  : 'ဤအဆောက်အအုံကို ဖျက်သိမ်းပါက ဆောက်လုပ်ရာတွင် အသုံးပြုခဲ့သော ပစ္စည်းများအားလုံးကို အိတ်ထဲသို့ ပြန်လည်ထည့်သွင်းပေးပါမည်။'}
               </p>
 
               <div className="flex items-center justify-end gap-2 pt-1">
