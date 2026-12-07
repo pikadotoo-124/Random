@@ -11,7 +11,7 @@ import {
   ZONE_SIGNPOSTS,
 } from '../constants';
 import { LAKESIDE_DOUBLE_BENCHES } from '../data/LakesideBenches';
-import { BuildingType, FarmPlotOwnersMap, PlacedBuilding } from '../types';
+import { BuildingType, FarmCropTilesMap, FarmPlotOwnersMap, PlacedBuilding } from '../types';
 import {
   getFarmPlotAtTile,
   isTileInsideFarmPlot,
@@ -432,7 +432,7 @@ export function validateServerOrClientBuild(
   },
   requesterUid: string | undefined,
   mapSystem: MapSystem,
-  options?: { excludeBuildingId?: string; farmPlotOwners?: FarmPlotOwnersMap }
+  options?: { excludeBuildingId?: string; farmPlotOwners?: FarmPlotOwnersMap; crops?: FarmCropTilesMap }
 ): OwnershipCheckResult {
   if (!requesterUid || requesterUid.trim().length === 0) {
     return {
@@ -513,7 +513,7 @@ export function validateServerOrClientBuild(
       },
       requesterUid,
       mapSystem,
-      { excludeBuildingId: excludeId }
+      { excludeBuildingId: excludeId, crops: options?.crops }
     );
   }
 

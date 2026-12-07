@@ -16,6 +16,7 @@ import {
 import { CraftingSystem } from './systems/CraftingSystem';
 import { InventorySystem } from './systems/InventorySystem';
 import { validateDismantleAction } from './systems/LandOwnershipSystem';
+import type { NearbyPlotWaterPrompt } from './systems/FarmPlotOwnershipSystem';
 import { MapSystem } from './systems/MapSystem';
 import { NetworkSystem } from './systems/NetworkSystem';
 import { ResourceSystem } from './systems/ResourceSystem';
@@ -68,6 +69,7 @@ export class GameManager {
   public onPlantingSeedChange?: (seedItemId: CropSeedItemId | null) => void;
   public onWaterStateChanged?: (water: { units: number; maxUnits: number }) => void;
   public onSelectiveWateringStateChanged?: (state: SelectiveWateringHudState) => void;
+  public onNearbyWaterPromptChanged?: (prompt: NearbyPlotWaterPrompt | null) => void;
 
   private pendingJoystickVector = { x: 0, y: 0 };
   private pendingUiOverlayOpen = false;
@@ -441,6 +443,9 @@ export class GameManager {
     this.worldScene.onSelectiveWateringStateChange = (state: SelectiveWateringHudState) => {
       this.onSelectiveWateringStateChanged?.(state);
     };
+    this.worldScene.onNearbyWaterPromptChange = (prompt: NearbyPlotWaterPrompt | null) => {
+      this.onNearbyWaterPromptChanged?.(prompt);
+    };
     this.worldScene.onSceneReady = () => {
       this.isSceneReady = true;
       if (this.worldScene) {
@@ -537,9 +542,9 @@ export class GameManager {
     };
   }
 
-  public setSelectiveWateringMode(enabled: boolean): void {
+  public setSelectiveWateringMode(enabled: boolean, preselectPlotId?: string): void {
     if (this.worldScene) {
-      this.worldScene.setSelectiveWateringMode(enabled);
+      this.worldScene.setSelectiveWateringMode(enabled, preselectPlotId);
     } else if (!enabled) {
       this.onSelectiveWateringStateChanged?.({
         active: false,
@@ -551,6 +556,10 @@ export class GameManager {
         remainingAfter: this.networkSystem.playerWaterUnits,
       });
     }
+  }
+
+  public guideToWaterWell(): void {
+    this.worldScene?.guideToWaterWell();
   }
 
   public clearSelectiveWateringTiles(): void {

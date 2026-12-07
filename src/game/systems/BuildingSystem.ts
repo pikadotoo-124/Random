@@ -4,7 +4,7 @@
  */
 
 import { getModularBuildingSpec } from '../data/BuildingCatalog';
-import { BuildingType, FarmPlotOwnersMap, FenceRotation, PlacedBuilding } from '../types';
+import { BuildingType, FarmCropTilesMap, FarmPlotOwnersMap, FenceRotation, PlacedBuilding } from '../types';
 import { isTileInsideFarmPlot } from './FarmPlotOwnershipSystem';
 import {
   isFenceBuildingType,
@@ -89,7 +89,7 @@ export class BuildingSystem {
     npcs?: Array<{ tileX: number; tileY: number }>,
     resourceNodes?: Array<{ tileX: number; tileY: number }>,
     excludeBuildingId?: string,
-    options?: { ownerId?: string; checkLandOwnership?: boolean }
+    options?: { ownerId?: string; checkLandOwnership?: boolean; crops?: FarmCropTilesMap }
   ): { valid: boolean; reason?: string } {
     const { width, height } = BuildingSystem.getFootprint(type);
     const attachableCorner = !excludeBuildingId
@@ -195,7 +195,7 @@ export class BuildingSystem {
         { id: excludeBuildingId, type, tileX, tileY },
         options.ownerId,
         mapSystem,
-        { excludeBuildingId, farmPlotOwners: this.farmPlotOwners }
+        { excludeBuildingId, farmPlotOwners: this.farmPlotOwners, crops: options.crops }
       );
       if (!ownershipCheck.allowed) {
         return { valid: false, reason: ownershipCheck.reason };
@@ -220,7 +220,8 @@ export class BuildingSystem {
     npcs?: Array<{ tileX: number; tileY: number }>,
     resourceNodes?: Array<{ tileX: number; tileY: number }>,
     rotation: FenceRotation = 0,
-    ownerId?: string
+    ownerId?: string,
+    crops?: FarmCropTilesMap
   ): PlacedBuilding | null {
     const check = this.canPlaceBuilding(
       type,
@@ -232,7 +233,7 @@ export class BuildingSystem {
       npcs,
       resourceNodes,
       undefined,
-      { ownerId: ownerId || playerName, checkLandOwnership: true }
+      { ownerId: ownerId || playerName, checkLandOwnership: true, crops }
     );
     if (!check.valid) return null;
 
@@ -307,7 +308,8 @@ export class BuildingSystem {
     npcs?: Array<{ tileX: number; tileY: number }>,
     resourceNodes?: Array<{ tileX: number; tileY: number }>,
     newRotation?: FenceRotation,
-    requesterUid?: string
+    requesterUid?: string,
+    crops?: FarmCropTilesMap
   ): PlacedBuilding | null {
     const building = this.buildings.find((b) => b.id === id);
     if (!building) return null;
@@ -327,7 +329,7 @@ export class BuildingSystem {
       npcs,
       resourceNodes,
       id,
-      { ownerId: requesterUid || building.ownerId || building.placedBy, checkLandOwnership: true }
+      { ownerId: requesterUid || building.ownerId || building.placedBy, checkLandOwnership: true, crops }
     );
     if (!check.valid) return null;
 

@@ -788,6 +788,8 @@ export class MapSystem {
     }
 
     // 11. Structured Agricultural Farmland Plots in Farm District (separated by walkable dirt paths)
+    // Connect South Plot (farm_plot_2) north gate walkway (48,86) cleanly to y=84 Homestead Avenue
+    this.carveRoadTile(48, 85, 'trail');
     for (const plot of FARM_PLOTS) {
       const { minX, minY, maxX, maxY } = plot.bounds;
       for (let py = minY - 1; py <= maxY + 1; py++) {

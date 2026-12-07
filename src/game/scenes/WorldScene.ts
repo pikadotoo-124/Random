@@ -46,10 +46,16 @@ import {
 import { getModularBuildingSpec } from '../data/BuildingCatalog';
 import { findAttachableCornerPost } from '../systems/LandOwnershipSystem';
 import {
+  computeNearbyPlotWaterPrompt,
   formatFarmSignboardText,
   getFarmPlotAtTile,
+  getFarmPlotFencePerimeterTiles,
+  getFarmPlotInnerPlantingBounds,
+  getFarmPlotTileZoneRole,
   getNearestInteractiveFarmPlot,
   getShortFarmPlotName,
+  getSuggestedFarmEdgeRotation,
+  NearbyPlotWaterPrompt,
 } from '../systems/FarmPlotOwnershipSystem';
 import { InventorySystem } from '../systems/InventorySystem';
 import { MapSystem } from '../systems/MapSystem';
@@ -87,7 +93,9 @@ import {
   CropSeedItemId,
   getCropById,
   getCropBySeedItemId,
+  getCropHarvestEffectProfile,
   getCropSpriteTextureKey,
+  getCropSwayProfile,
 } from '../farming/cropCatalog';
 import {
   FARM_COUNTRYSIDE_MARKET_VENDOR,
@@ -184,6 +192,7 @@ export class WorldScene extends Phaser.Scene {
   public buildModeType: BuildingType | null = null;
   public movingBuildingId: string | null = null;
   public buildRotation: FenceRotation = 0;
+  private hasManualBuildRotation = false;
   public isPlacementPinned = false;
   public placementCooldown = 0;
   public selectedPlacementTile = { tx: 30, ty: 30 };
@@ -270,6 +279,8 @@ export class WorldScene extends Phaser.Scene {
   private wateringOverlayGfx: Phaser.GameObjects.Graphics | null = null;
   private buildingSignLabels: Map<string, Phaser.GameObjects.Text> = new Map();
   private buildingLampOverlays: Map<string, Phaser.GameObjects.Image> = new Map();
+  private lastNearbyWaterPromptKey = '';
+  public onNearbyWaterPromptChange?: (prompt: NearbyPlotWaterPrompt | null) => void;
   public onSelectiveWateringStateChange?: (state: {
     active: boolean;
     maxCapacity: number;
@@ -1037,6 +1048,7 @@ export class WorldScene extends Phaser.Scene {
     this.wateringOverlayGfx = null;
     this.selectiveWateringActive = false;
     this.selectedWaterTiles.clear();
+    this.lastNearbyWaterPromptKey = '';
     this.playerWaterBadgeSprite = null;
     this.lastRenderedWaterDayKey = '';
     this.serverWildlifeVisuals.clear();
@@ -1837,6 +1849,35 @@ export class WorldScene extends Phaser.Scene {
       this.farmPlotOverlayGfx.lineTo(w.x, w.y);
       this.farmPlotOverlayGfx.closePath();
       this.farmPlotOverlayGfx.strokePath();
+
+      // Step 66: Distinguish Inner Planting Area vs Outer 1-tile Fence Perimeter ring
+      const inner = getFarmPlotInnerPlantingBounds(plot);
+      if (inner.maxX >= inner.minX && inner.maxY >= inner.minY) {
+        const inNRaw = MapSystem.tileToWorld(inner.minX - 0.5, inner.minY - 0.5);
+        const inERaw = MapSystem.tileToWorld(inner.maxX + 0.5, inner.minY - 0.5);
+        const inSRaw = MapSystem.tileToWorld(inner.maxX + 0.5, inner.maxY + 0.5);
+        const inWRaw = MapSystem.tileToWorld(inner.minX - 0.5, inner.maxY + 0.5);
+        const inN = { x: inNRaw.x, y: inNRaw.y + 16 };
+        const inE = { x: inERaw.x, y: inERaw.y + 16 };
+        const inS = { x: inSRaw.x, y: inSRaw.y + 16 };
+        const inW = { x: inWRaw.x, y: inWRaw.y + 16 };
+
+        const innerLineCol = isMine ? 0x86efac : owner ? 0x7dd3fc : 0xfde68a;
+        const innerLineAlpha = isMine ? 0.52 : owner ? 0.38 : 0.28;
+        this.farmPlotOverlayGfx.lineStyle(1.3, innerLineCol, innerLineAlpha);
+        this.farmPlotOverlayGfx.beginPath();
+        this.farmPlotOverlayGfx.moveTo(inN.x, inN.y);
+        this.farmPlotOverlayGfx.lineTo(inE.x, inE.y);
+        this.farmPlotOverlayGfx.lineTo(inS.x, inS.y);
+        this.farmPlotOverlayGfx.lineTo(inW.x, inW.y);
+        this.farmPlotOverlayGfx.closePath();
+        this.farmPlotOverlayGfx.strokePath();
+
+        this.farmPlotOverlayGfx.fillStyle(innerLineCol, isMine ? 0.65 : 0.42);
+        for (const ic of [inN, inE, inS, inW]) {
+          this.farmPlotOverlayGfx.fillCircle(ic.x, ic.y, 1.6);
+        }
+      }
 
       for (const corner of [n, e, s, w]) {
         this.farmPlotOverlayGfx.fillStyle(0x451a03, 0.92);
@@ -4109,6 +4150,7 @@ export class WorldScene extends Phaser.Scene {
       if (state.farmCropTiles) {
         this.syncFarmCropTiles(state.farmCropTiles as FarmCropTilesMap);
       }
+      this.updateNearbyWaterPrompt();
       if (state.benchSeats) {
         syncLocalBenchSeat(state.benchSeats);
       }
@@ -4298,10 +4340,12 @@ export class WorldScene extends Phaser.Scene {
 
     this.networkSystem.on('farm_water_sync', () => {
       this.renderFarmPlotOwnershipOverlays();
+      this.updateNearbyWaterPrompt();
     });
 
     this.networkSystem.on('farm_water_result', (evt) => {
       this.renderFarmPlotOwnershipOverlays();
+      this.updateNearbyWaterPrompt();
       const res = evt.payload;
       if (!res) return;
       if (res.ok) {
@@ -4331,6 +4375,7 @@ export class WorldScene extends Phaser.Scene {
     });
 
     this.networkSystem.on('well_fetch_result', () => {
+      this.updateNearbyWaterPrompt();
       if (this.selectiveWateringActive) {
         this.redrawSelectiveWateringOverlay();
         this.emitSelectiveWateringState();
@@ -4341,6 +4386,7 @@ export class WorldScene extends Phaser.Scene {
       if (evt.payload?.farmCropTiles) {
         this.syncFarmCropTiles(evt.payload.farmCropTiles as FarmCropTilesMap);
       }
+      this.updateNearbyWaterPrompt();
     });
 
     // 7. Full Room State Hydration
@@ -4858,7 +4904,12 @@ export class WorldScene extends Phaser.Scene {
       g.strokePath();
     }
 
-    if (this.activeSeedItemId || (this.buildModeType && isFenceBuildingType(this.buildModeType))) {
+    const isFenceOrLampBuild = Boolean(
+      this.buildModeType &&
+        (isFenceBuildingType(this.buildModeType) || isLampBuildingType(this.buildModeType))
+    );
+
+    if (this.activeSeedItemId || isFenceOrLampBuild) {
       const effectiveUid = this.networkSystem?.localPlayerId || this.playerProfile?.name;
       const owners = this.buildingSystem?.farmPlotOwners || {};
       for (const plot of FARM_PLOTS) {
@@ -4876,6 +4927,70 @@ export class WorldScene extends Phaser.Scene {
         g.lineTo(wRaw.x, wRaw.y + 16);
         g.closePath();
         g.strokePath();
+
+        if (this.activeSeedItemId) {
+          const inner = getFarmPlotInnerPlantingBounds(plot);
+          if (inner.maxX >= inner.minX && inner.maxY >= inner.minY) {
+            const inN = MapSystem.tileToWorld(inner.minX - 0.5, inner.minY - 0.5);
+            const inE = MapSystem.tileToWorld(inner.maxX + 0.5, inner.minY - 0.5);
+            const inS = MapSystem.tileToWorld(inner.maxX + 0.5, inner.maxY + 0.5);
+            const inW = MapSystem.tileToWorld(inner.minX - 0.5, inner.maxY + 0.5);
+            g.fillStyle(0x4ade80, 0.08);
+            g.beginPath();
+            g.moveTo(inN.x, inN.y + 16);
+            g.lineTo(inE.x, inE.y + 16);
+            g.lineTo(inS.x, inS.y + 16);
+            g.lineTo(inW.x, inW.y + 16);
+            g.closePath();
+            g.fillPath();
+
+            g.lineStyle(1.8, 0x86efac, 0.85);
+            g.beginPath();
+            g.moveTo(inN.x, inN.y + 16);
+            g.lineTo(inE.x, inE.y + 16);
+            g.lineTo(inS.x, inS.y + 16);
+            g.lineTo(inW.x, inW.y + 16);
+            g.closePath();
+            g.strokePath();
+          }
+        }
+
+        if (isFenceOrLampBuild) {
+          const highlightCorners = Boolean(
+            this.buildModeType === 'fence_corner_post' || isLampBuildingType(this.buildModeType!)
+          );
+          const perimeterTiles = getFarmPlotFencePerimeterTiles(plot);
+          for (const pt of perimeterTiles) {
+            const tn = MapSystem.tileToWorld(pt.tx - 0.44, pt.ty - 0.44);
+            const te = MapSystem.tileToWorld(pt.tx + 0.44, pt.ty - 0.44);
+            const ts = MapSystem.tileToWorld(pt.tx + 0.44, pt.ty + 0.44);
+            const tw = MapSystem.tileToWorld(pt.tx - 0.44, pt.ty + 0.44);
+
+            const isGate = pt.role === 'gate_threshold';
+            const isCorner = pt.role === 'fence_corner';
+            const fillCol = isGate ? 0xfbbf24 : isCorner && highlightCorners ? 0xf59e0b : 0x34d399;
+            const fillAlpha = isGate ? 0.18 : isCorner && highlightCorners ? 0.24 : 0.09;
+            const strokeAlpha = isGate ? 0.82 : isCorner && highlightCorners ? 0.88 : 0.42;
+
+            g.fillStyle(fillCol, fillAlpha);
+            g.beginPath();
+            g.moveTo(tn.x, tn.y + 16);
+            g.lineTo(te.x, te.y + 16);
+            g.lineTo(ts.x, ts.y + 16);
+            g.lineTo(tw.x, tw.y + 16);
+            g.closePath();
+            g.fillPath();
+
+            g.lineStyle(isGate || (isCorner && highlightCorners) ? 1.8 : 1.1, fillCol, strokeAlpha);
+            g.beginPath();
+            g.moveTo(tn.x, tn.y + 16);
+            g.lineTo(te.x, te.y + 16);
+            g.lineTo(ts.x, ts.y + 16);
+            g.lineTo(tw.x, tw.y + 16);
+            g.closePath();
+            g.strokePath();
+          }
+        }
       }
     }
   }
@@ -5445,6 +5560,7 @@ export class WorldScene extends Phaser.Scene {
 
   public rotateBuildPreview(): void {
     if (!this.buildModeType || !isFenceBuildingType(this.buildModeType)) return;
+    this.hasManualBuildRotation = true;
     this.buildRotation = ((this.buildRotation + 1) % 4) as FenceRotation;
     SoundSynth.playRustle();
     this.updateBuildPreview(this.selectedPlacementTile.tx, this.selectedPlacementTile.ty);
@@ -5456,6 +5572,7 @@ export class WorldScene extends Phaser.Scene {
     }
     this.buildModeType = type;
     this.movingBuildingId = movingBuildingId || null;
+    this.hasManualBuildRotation = false;
     this.isPlacementPinned = false;
     this.placementCooldown = Date.now() + 260;
 
@@ -5520,6 +5637,20 @@ export class WorldScene extends Phaser.Scene {
 
     this.selectedPlacementTile = { tx, ty };
 
+    const hoverFarmPlot = getFarmPlotAtTile(tx, ty);
+    const hoverFarmRole = hoverFarmPlot ? getFarmPlotTileZoneRole(hoverFarmPlot, tx, ty) : 'outside';
+    if (
+      !this.movingBuildingId &&
+      !this.hasManualBuildRotation &&
+      isFenceBuildingType(this.buildModeType) &&
+      hoverFarmPlot &&
+      (hoverFarmRole === 'fence_perimeter' ||
+        hoverFarmRole === 'gate_threshold' ||
+        hoverFarmRole === 'fence_corner')
+    ) {
+      this.buildRotation = getSuggestedFarmEdgeRotation(hoverFarmPlot, tx, ty);
+    }
+
     let previewVisual: { tex: string; originY: number };
     if (isFenceBuildingType(this.buildModeType)) {
       const existingFences = (
@@ -5580,7 +5711,11 @@ export class WorldScene extends Phaser.Scene {
       npcPositions,
       resourcePositions,
       this.movingBuildingId || undefined,
-      { ownerId: effectiveOwnerId, checkLandOwnership: true }
+      {
+        ownerId: effectiveOwnerId,
+        checkLandOwnership: true,
+        crops: this.networkSystem?.farmCropTiles,
+      }
     );
     this.lastPlacementCheck = check;
 
@@ -5645,6 +5780,12 @@ export class WorldScene extends Phaser.Scene {
         : null;
     const comboHint = attachableCornerPreview
       ? '🏮 ခြံထောင့်တိုင်ပေါ်တွင် တစ်ကွက်တည်း ပေါင်းစပ်တပ်ဆင်မည်'
+      : isValid && hoverFarmPlot && !this.movingBuildingId && isFenceBuildingType(this.buildModeType)
+      ? hoverFarmRole === 'planting_interior'
+        ? '💡 အပြင်ဘက် ခြံစည်းရိုးနယ်နိမိတ်ပေါ်တွင် ဆောက်ပါ (အတွင်းဘက်တွင် သီးနှံစိုက်နိုင်သည်)'
+        : hoverFarmRole === 'gate_threshold' && !isFenceGateType(this.buildModeType)
+        ? '🚪 ဤနေရာသည် ခြံဝင်ပေါက် (Gate) နေရာဖြစ်သည်'
+        : undefined
       : undefined;
 
     if (this.onPlacementStatusChange) {
@@ -5701,7 +5842,8 @@ export class WorldScene extends Phaser.Scene {
         npcPositions,
         resourcePositions,
         this.buildRotation,
-        effectiveOwnerId
+        effectiveOwnerId,
+        this.networkSystem?.farmCropTiles
       );
 
       if (moved) {
@@ -5753,7 +5895,11 @@ export class WorldScene extends Phaser.Scene {
         npcPositions,
         resourcePositions,
         undefined,
-        { ownerId: effectiveOwnerId, checkLandOwnership: true }
+        {
+          ownerId: effectiveOwnerId,
+          checkLandOwnership: true,
+          crops: this.networkSystem?.farmCropTiles,
+        }
       );
       if (!preCheck.valid) {
         SoundSynth.playRustle();
@@ -5798,7 +5944,8 @@ export class WorldScene extends Phaser.Scene {
       npcPositions,
       resourcePositions,
       this.buildRotation,
-      effectiveOwnerId
+      effectiveOwnerId,
+      this.networkSystem?.farmCropTiles
     );
 
     if (placed) {
@@ -5864,7 +6011,11 @@ export class WorldScene extends Phaser.Scene {
                 npcPositions,
                 resourcePositions,
                 undefined,
-                { ownerId: effectiveOwnerId, checkLandOwnership: true }
+                {
+                  ownerId: effectiveOwnerId,
+                  checkLandOwnership: true,
+                  crops: this.networkSystem?.farmCropTiles,
+                }
               ).valid
           );
           const nextTx = nextTile ? nextTile.tileX : tx;
@@ -7913,6 +8064,7 @@ export class WorldScene extends Phaser.Scene {
     this.nearbySignpost =
       ZONE_SIGNPOSTS.find((s) => Math.hypot(ptx - s.tileX, pty - s.tileY) <= 1.85) || null;
     this.nearbyFarmPlot = getNearestInteractiveFarmPlot(ptx, pty, 1.55) || null;
+    this.updateNearbyWaterPrompt();
 
     this.nearbyServerWildlife = null;
     let bestWildlifeDist = 2.75;
@@ -8648,6 +8800,7 @@ export class WorldScene extends Phaser.Scene {
       this.redrawSelectiveWateringOverlay();
       this.emitSelectiveWateringState();
     }
+    this.updateNearbyWaterPrompt();
   }
 
   private updateCropVisualAnimations(time: number): void {
@@ -8655,12 +8808,22 @@ export class WorldScene extends Phaser.Scene {
     const windMul = 1 + rainIntensity * 0.45;
     for (const entry of this.cropTileVisuals.values()) {
       const stage = entry.state.stage;
+      const swayProfile = getCropSwayProfile(entry.state.cropId);
+      const baseRotAmp = swayProfile.rotAmpByStage[stage] ?? 0;
+
       if (stage >= 1) {
-        const amp = stage === 1 ? 0.025 : stage === 2 ? 0.04 : stage === 3 ? 0.052 : 0.062;
-        const sway = Math.sin(time * 0.0024 * windMul + entry.phase) * amp * windMul;
+        const wave = Math.sin(time * 0.0024 * windMul * swayProfile.speedMul + entry.phase);
+        const sway = wave * baseRotAmp * windMul;
         entry.sprite.setRotation(sway);
-      } else if (entry.sprite.rotation !== 0) {
-        entry.sprite.setRotation(0);
+
+        if (swayProfile.kind === 'ground_gourd') {
+          const breath = Math.sin(time * 0.0020 * swayProfile.speedMul + entry.phase) * swayProfile.breathScaleAmp;
+          entry.sprite.setScale(1 + breath * 0.5, 1 - breath * 0.45);
+        } else if (entry.sprite.scaleX === 1 && entry.sprite.scaleY === 1) {
+          // Leave tween-driven scale transitions untouched
+        }
+      } else {
+        if (entry.sprite.rotation !== 0) entry.sprite.setRotation(0);
       }
 
       if (entry.sparkle && stage >= 4) {
@@ -8864,7 +9027,42 @@ export class WorldScene extends Phaser.Scene {
     }
   }
 
-  public setSelectiveWateringMode(enabled: boolean): void {
+  private updateNearbyWaterPrompt(): void {
+    const effectiveUid = this.networkSystem?.localPlayerId || this.playerProfile?.name;
+    const prompt = computeNearbyPlotWaterPrompt({
+      playerX: this.playerTileX,
+      playerY: this.playerTileY,
+      effectiveUid,
+      farmPlotOwners: this.buildingSystem?.farmPlotOwners,
+      farmCropTiles: this.networkSystem?.farmCropTiles,
+      waterUnits: this.networkSystem?.playerWaterUnits ?? 0,
+      maxWaterUnits: this.networkSystem?.playerMaxWaterUnits ?? 0,
+    });
+    const nextKey = prompt
+      ? `${prompt.plotId}|${prompt.dryCount}|${prompt.plantedCount}|${prompt.availableWater}|${prompt.maxWater}`
+      : 'none';
+    if (nextKey !== this.lastNearbyWaterPromptKey) {
+      this.lastNearbyWaterPromptKey = nextKey;
+      this.onNearbyWaterPromptChange?.(prompt);
+    }
+  }
+
+  public guideToWaterWell(): void {
+    this.showGameplayGuide({
+      kind: 'action',
+      badgeIcon: '💧',
+      title: 'ရွာရေတွင်း (Stone Well) သို့ သွားပါ',
+      subtitle: 'ရေတွင်း (35, 87) အနီးတွင် [E] နှိပ်၍ ရေခပ်နိုင်ပါသည်',
+      targetX: FARMING_SERVICE_ZONE.well.tileX,
+      targetY: FARMING_SERVICE_ZONE.well.tileY,
+      targetLabel: 'ရွာရေတွင်း',
+      durationMs: 6500,
+      cooldownKey: 'water_well_guide',
+      cooldownMs: 2500,
+    });
+  }
+
+  public setSelectiveWateringMode(enabled: boolean, preselectPlotId?: string): void {
     if (enabled) {
       if (this.buildModeType) this.setBuildMode(null);
       if (this.activeSeedItemId) this.setPlantingSeed(null);
@@ -8872,6 +9070,29 @@ export class WorldScene extends Phaser.Scene {
     this.selectiveWateringActive = enabled;
     this.selectedWaterTiles.clear();
     this.placementCooldown = Date.now() + 220;
+
+    if (enabled && preselectPlotId) {
+      const avail = Math.max(0, this.networkSystem?.playerWaterUnits ?? 0);
+      if (avail > 0) {
+        const plot = FARM_PLOTS.find((p) => p.id === preselectPlotId);
+        const ownedDry = this.getOwnedCropStatesList()
+          .filter((c) => {
+            if (c.stage >= 4 || c.wateredToday) return false;
+            if (!plot) return c.plotId === preselectPlotId;
+            return (
+              c.plotId === plot.id ||
+              (c.tx >= plot.bounds.minX &&
+                c.tx <= plot.bounds.maxX &&
+                c.ty >= plot.bounds.minY &&
+                c.ty <= plot.bounds.maxY)
+            );
+          })
+          .sort((a, b) => a.ty - b.ty || a.tx - b.tx);
+        for (const c of ownedDry.slice(0, avail)) {
+          this.selectedWaterTiles.set(`${c.tx},${c.ty}`, { tx: c.tx, ty: c.ty });
+        }
+      }
+    }
 
     if (!this.wateringOverlayGfx && this.add && enabled) {
       this.wateringOverlayGfx = this.add.graphics().setDepth(25036);
@@ -9169,7 +9390,7 @@ export class WorldScene extends Phaser.Scene {
     }
     if (res.ok) {
       SoundSynth.playHarvest();
-      this.spawnCropActionEffects(crop.tx, crop.ty, 'harvest');
+      this.spawnCropActionEffects(crop.tx, crop.ty, 'harvest', crop.cropId);
       const qty = res.quantity ?? spec?.harvestYield ?? 1;
       const label = spec ? `${spec.cropIcon} ${spec.nameMy}` : 'သီးနှံ';
       this.spawnFloatingText(crop.tx, crop.ty, `✨ +${qty} ${label}`, '#fde047');
@@ -9182,7 +9403,8 @@ export class WorldScene extends Phaser.Scene {
   private spawnCropActionEffects(
     tx: number,
     ty: number,
-    kind: 'plant' | 'water' | 'harvest'
+    kind: 'plant' | 'water' | 'harvest',
+    cropId?: string
   ): void {
     const wp = MapSystem.tileToWorld(tx, ty);
     const depth = (tx + ty) * 100 + 68;
@@ -9242,23 +9464,118 @@ export class WorldScene extends Phaser.Scene {
       return;
     }
 
-    // Harvest scythe swing + golden sparkle & foliage burst
-    this.localCombatTool = 'scythe';
+    // Species/Category-matched harvest effect (purely visual, separate from authoritative server state)
+    const fxProfile = getCropHarvestEffectProfile(cropId || 'wheat');
+    this.localCombatTool = fxProfile.kind === 'tuber_dig' ? 'pickaxe' : 'scythe';
     this.localCombatSwingStartedAt = this.time.now;
     this.localCombatSwingUntil = this.time.now + 340;
-    for (let i = 0; i < 6; i++) {
-      const angle = (i / 6) * Math.PI * 2;
-      const dist = 12 + Math.random() * 12;
-      const tex = i % 2 === 0 ? 'fx_harvest_sparkle' : 'fx_chip_grass';
+
+    if (fxProfile.showCutStubble) {
+      const stubble = this.add
+        .image(wp.x, wp.y + 12, 'fx_harvest_stubble')
+        .setOrigin(0.5)
+        .setDepth(depth - 36)
+        .setAlpha(0.92);
+      this.tweens.add({
+        targets: stubble,
+        alpha: 0,
+        scaleY: 0.72,
+        duration: 620,
+        ease: 'Quad.easeOut',
+        onComplete: () => stubble.destroy(),
+      });
+    }
+
+    if (fxProfile.kind === 'tuber_dig') {
+      // Digging soil clods + popping golden potato tubers
+      for (let i = 0; i < fxProfile.burstCount; i++) {
+        const isTuber = i % 2 === 0;
+        const tex = isTuber ? 'fx_harvest_tuber' : 'fx_soil_clod';
+        const angle = -Math.PI * 0.88 + (i / Math.max(1, fxProfile.burstCount - 1)) * Math.PI * 0.76;
+        const dist = 10 + Math.random() * 12;
+        const sp = this.add.image(wp.x + (Math.random() - 0.5) * 6, wp.y + 10, tex).setDepth(depth);
+        this.tweens.add({
+          targets: sp,
+          x: wp.x + Math.cos(angle) * dist,
+          y: wp.y - (isTuber ? 12 : 4) + Math.sin(angle) * 6,
+          alpha: 0,
+          scale: isTuber ? 1.1 : 0.75,
+          angle: (Math.random() - 0.5) * 160,
+          duration: isTuber ? 480 : 360,
+          ease: 'Back.easeOut',
+          onComplete: () => sp.destroy(),
+        });
+      }
+      return;
+    }
+
+    if (fxProfile.kind === 'flower_clip') {
+      // Soft colorful flower petals fluttering outward + sparkle
+      for (let i = 0; i < fxProfile.burstCount; i++) {
+        const isSparkle = i === 0 || i === 4;
+        const sp = this.add
+          .image(wp.x + (Math.random() - 0.5) * 10, wp.y - 2, isSparkle ? 'fx_harvest_sparkle' : 'fx_harvest_petal')
+          .setDepth(depth);
+        if (!isSparkle) {
+          sp.setTint(fxProfile.particleColorHex);
+        }
+        const angle = (i / fxProfile.burstCount) * Math.PI * 2;
+        const dist = 12 + Math.random() * 12;
+        this.tweens.add({
+          targets: sp,
+          x: wp.x + Math.cos(angle) * dist,
+          y: wp.y + Math.sin(angle) * dist * 0.55 + 6,
+          alpha: 0,
+          scale: isSparkle ? 0.65 : 0.8,
+          angle: (Math.random() - 0.5) * 240,
+          duration: 540,
+          ease: 'Sine.easeOut',
+          onComplete: () => sp.destroy(),
+        });
+      }
+      return;
+    }
+
+    if (fxProfile.kind === 'grain_reap') {
+      // Sweeping golden chaff + clipped grass stalks
+      for (let i = 0; i < fxProfile.burstCount; i++) {
+        const tex = i % 3 === 0 ? 'fx_harvest_sparkle' : i % 2 === 0 ? 'fx_harvest_chaff' : 'fx_chip_grass';
+        const angle = -Math.PI * 0.85 + (i / Math.max(1, fxProfile.burstCount - 1)) * Math.PI * 0.7;
+        const dist = 12 + Math.random() * 14;
+        const sp = this.add.image(wp.x, wp.y + 3, tex).setDepth(depth);
+        this.tweens.add({
+          targets: sp,
+          x: wp.x + Math.cos(angle) * dist,
+          y: wp.y + Math.sin(angle) * dist * 0.7 - 5,
+          alpha: 0,
+          scale: 0.6,
+          angle: (Math.random() - 0.5) * 200,
+          duration: 460,
+          ease: 'Cubic.easeOut',
+          onComplete: () => sp.destroy(),
+        });
+      }
+      return;
+    }
+
+    // vine_pick / bush_pick / gourd_lift: species-colored produce sparkles + foliage burst
+    for (let i = 0; i < fxProfile.burstCount; i++) {
+      const angle = (i / fxProfile.burstCount) * Math.PI * 2;
+      const dist = 11 + Math.random() * 12;
+      const isTintPetal = i % 2 === 1;
+      const tex = i === 0 || i === 4 ? 'fx_harvest_sparkle' : isTintPetal ? 'fx_harvest_petal' : 'fx_chip_grass';
       const sp = this.add.image(wp.x, wp.y + 4, tex).setDepth(depth);
+      if (isTintPetal) {
+        sp.setTint(fxProfile.particleColorHex);
+      }
       this.tweens.add({
         targets: sp,
         x: wp.x + Math.cos(angle) * dist,
         y: wp.y + Math.sin(angle) * dist * 0.65 - 6,
         alpha: 0,
-        scale: 0.5,
+        scale: 0.65,
         angle: (Math.random() - 0.5) * 160,
-        duration: 420,
+        duration: 440,
         ease: 'Cubic.easeOut',
         onComplete: () => sp.destroy(),
       });

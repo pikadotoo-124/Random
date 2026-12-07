@@ -6,13 +6,27 @@
 import { FARM_PLOTS } from '../constants';
 import {
   BuildingType,
+  FarmCropTilesMap,
   FarmPlotDefinition,
   FarmPlotOwnerRecord,
   FarmPlotOwnersMap,
+  FenceRotation,
   PlacedBuilding,
 } from '../types';
 import { isFenceBuildingType, isLampBuildingType } from './FenceTopology';
 import { MapSystem } from './MapSystem';
+
+export interface NearbyPlotWaterPrompt {
+  plotId: string;
+  plotLabel: string;
+  dryCount: number;
+  plantedCount: number;
+  readyCount: number;
+  wateredCount: number;
+  availableWater: number;
+  maxWater: number;
+  canWaterNow: boolean;
+}
 
 export type FarmFenceValidationCode =
   | 'INVALID_PLAYER'
@@ -88,6 +102,84 @@ export function getShortFarmPlotName(plot: FarmPlotDefinition): string {
   return plot.label.split('(')[0].trim();
 }
 
+/**
+ * Pure proximity evaluation for Contextual Watering Prompt:
+ * - Returns null when away from plots, unowned/other-player plot, empty plot,
+ *   all-watered plot, or ripe-only plot (dryCount === 0).
+ * - Never mutates crop or water state (manual user confirmation is always required).
+ */
+export function computeNearbyPlotWaterPrompt(params: {
+  playerX: number;
+  playerY: number;
+  effectiveUid?: string;
+  farmPlotOwners?: FarmPlotOwnersMap;
+  farmCropTiles?: FarmCropTilesMap;
+  waterUnits: number;
+  maxWaterUnits: number;
+  maxBorderDistance?: number;
+}): NearbyPlotWaterPrompt | null {
+  const {
+    playerX,
+    playerY,
+    effectiveUid,
+    farmPlotOwners,
+    farmCropTiles,
+    waterUnits,
+    maxWaterUnits,
+    maxBorderDistance = 1.55,
+  } = params;
+
+  if (!effectiveUid || !farmPlotOwners || !farmCropTiles) return null;
+
+  const plot = getNearestInteractiveFarmPlot(playerX, playerY, maxBorderDistance);
+  if (!plot) return null;
+
+  const owner = farmPlotOwners[plot.id];
+  if (!owner || owner.ownerId !== effectiveUid) return null;
+
+  let plantedCount = 0;
+  let dryCount = 0;
+  let readyCount = 0;
+  let wateredCount = 0;
+  const { minX, minY, maxX, maxY } = plot.bounds;
+
+  for (const crop of Object.values(farmCropTiles)) {
+    if (!crop) continue;
+    const inPlot =
+      crop.plotId === plot.id ||
+      (crop.tx >= minX && crop.tx <= maxX && crop.ty >= minY && crop.ty <= maxY);
+    if (!inPlot) continue;
+
+    plantedCount += 1;
+    if (crop.stage >= 4) {
+      readyCount += 1;
+    } else if (crop.wateredToday) {
+      wateredCount += 1;
+    } else {
+      dryCount += 1;
+    }
+  }
+
+  if (plantedCount === 0 || dryCount === 0) {
+    return null;
+  }
+
+  const availableWater = Math.max(0, Math.round(Number.isFinite(waterUnits) ? waterUnits : 0));
+  const maxWater = Math.max(0, Math.round(Number.isFinite(maxWaterUnits) ? maxWaterUnits : 0));
+
+  return {
+    plotId: plot.id,
+    plotLabel: getShortFarmPlotName(plot),
+    dryCount,
+    plantedCount,
+    readyCount,
+    wateredCount,
+    availableWater,
+    maxWater,
+    canWaterNow: availableWater > 0 && dryCount > 0,
+  };
+}
+
 export function formatFarmSignboardText(
   plot: FarmPlotDefinition,
   owner: FarmPlotOwnerRecord | undefined,
@@ -145,12 +237,111 @@ export function normalizeFarmPlotOwners(raw: unknown): FarmPlotOwnersMap {
   return clean;
 }
 
+export type FarmPlotTileZoneRole =
+  | 'gate_threshold'
+  | 'fence_corner'
+  | 'fence_perimeter'
+  | 'planting_interior'
+  | 'outside';
+
+/**
+ * Returns the inner crop planting rectangle inside the outer 1-tile fence perimeter ring.
+ */
+export function getFarmPlotInnerPlantingBounds(plot: FarmPlotDefinition): {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+} {
+  return {
+    minX: plot.bounds.minX + 1,
+    minY: plot.bounds.minY + 1,
+    maxX: plot.bounds.maxX - 1,
+    maxY: plot.bounds.maxY - 1,
+  };
+}
+
+export function getFarmPlotTileZoneRole(
+  plot: FarmPlotDefinition,
+  tx: number,
+  ty: number
+): FarmPlotTileZoneRole {
+  const rx = Math.round(tx);
+  const ry = Math.round(ty);
+  const { minX, minY, maxX, maxY } = plot.bounds;
+  if (rx < minX || rx > maxX || ry < minY || ry > maxY) {
+    return 'outside';
+  }
+  if (plot.gateTile && rx === plot.gateTile.x && ry === plot.gateTile.y) {
+    return 'gate_threshold';
+  }
+  const onXEdge = rx === minX || rx === maxX;
+  const onYEdge = ry === minY || ry === maxY;
+  if (onXEdge && onYEdge) {
+    return 'fence_corner';
+  }
+  if (onXEdge || onYEdge) {
+    return 'fence_perimeter';
+  }
+  return 'planting_interior';
+}
+
+/**
+ * Returns the suggested fence rotation along a plot boundary edge:
+ * - North/South horizontal edges (ty === minY or maxY) use 0 (NW-SE axis)
+ * - West/East vertical edges (tx === minX or maxX) use 1 (NE-SW axis)
+ */
+export function getSuggestedFarmEdgeRotation(
+  plot: FarmPlotDefinition,
+  tx: number,
+  ty: number
+): FenceRotation {
+  const rx = Math.round(tx);
+  const ry = Math.round(ty);
+  const { minX, minY, maxX, maxY } = plot.bounds;
+  if ((rx === minX || rx === maxX) && ry > minY && ry < maxY) {
+    return 1;
+  }
+  return 0;
+}
+
+export function getFarmPlotFencePerimeterTiles(plot: FarmPlotDefinition): Array<{
+  tx: number;
+  ty: number;
+  role: 'gate_threshold' | 'fence_corner' | 'fence_perimeter';
+  suggestedRotation: FenceRotation;
+}> {
+  const { minX, minY, maxX, maxY } = plot.bounds;
+  const tiles: Array<{
+    tx: number;
+    ty: number;
+    role: 'gate_threshold' | 'fence_corner' | 'fence_perimeter';
+    suggestedRotation: FenceRotation;
+  }> = [];
+
+  for (let ty = minY; ty <= maxY; ty++) {
+    for (let tx = minX; tx <= maxX; tx++) {
+      const role = getFarmPlotTileZoneRole(plot, tx, ty);
+      if (role === 'gate_threshold' || role === 'fence_corner' || role === 'fence_perimeter') {
+        tiles.push({
+          tx,
+          ty,
+          role,
+          suggestedRotation: getSuggestedFarmEdgeRotation(plot, tx, ty),
+        });
+      }
+    }
+  }
+  return tiles;
+}
+
 /**
  * Validates whether a building placement or move inside Farming District plots is authorized.
  * Rules:
  * - Fence components (fence_wood, gates, gate post, corner post) can be built inside an owned Farming Plot.
  * - Lamps may also combine onto an existing owned empty `fence_corner_post` on that plot.
  * - The plot must already be purchased and owned by `requesterUid`.
+ * - Active planted crop tiles cannot be overwritten by a new fence/gate/post.
  * - Multi-tile buildings spanning across farm plots and non-farm tiles are rejected.
  */
 export function validateFarmFencePlacement(
@@ -166,7 +357,7 @@ export function validateFarmFencePlacement(
   },
   requesterUid: string | undefined,
   mapSystem: MapSystem,
-  options?: { excludeBuildingId?: string }
+  options?: { excludeBuildingId?: string; crops?: FarmCropTilesMap }
 ): FarmFenceValidationResult {
   if (!requesterUid || requesterUid.trim().length === 0) {
     return {
@@ -299,6 +490,15 @@ export function validateFarmFencePlacement(
     }
     return {
       allowed: true,
+      plot: matchedPlot,
+    };
+  }
+
+  if (options?.crops && options.crops[`${tx},${ty}`]) {
+    return {
+      allowed: false,
+      code: 'TILE_OCCUPIED',
+      reason: '🌱 ဤအကွက်တွင် သီးနှံစိုက်ပျိုးထားသဖြင့် ခြံစည်းရိုးဆောက်၍မရပါ',
       plot: matchedPlot,
     };
   }

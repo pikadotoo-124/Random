@@ -33,6 +33,7 @@ import { auth } from './firebase/config';
 import { GameManager, SelectiveWateringHudState } from './game/GameManager';
 import { ActiveAnnouncement, ChatMessage, ConnectionStatus } from './game/multiplayer/types';
 import type { FishingHudState } from './game/scenes/WorldScene';
+import type { NearbyPlotWaterPrompt } from './game/systems/FarmPlotOwnershipSystem';
 import { RemotePlayer } from './game/systems/NetworkSystem';
 import { SaveSystem } from './game/systems/SaveSystem';
 import { AtmosphereSnapshot, WorldAtmosphereSystem } from './game/systems/WorldAtmosphereSystem';
@@ -160,6 +161,7 @@ function GamePlay() {
     units: 0,
     maxUnits: 0,
   });
+  const [nearbyWaterPrompt, setNearbyWaterPrompt] = useState<NearbyPlotWaterPrompt | null>(null);
   const [selectiveWateringState, setSelectiveWateringState] =
     useState<SelectiveWateringHudState | null>(null);
   const [isWaterConfirmOpen, setIsWaterConfirmOpen] = useState<boolean>(false);
@@ -367,6 +369,9 @@ function GamePlay() {
     gm.onWaterStateChanged = (nextWater) => {
       setWaterState(nextWater);
     };
+    gm.onNearbyWaterPromptChanged = (prompt) => {
+      setNearbyWaterPrompt(prompt);
+    };
     gm.onSelectiveWateringStateChanged = (nextSel) => {
       setSelectiveWateringState(nextSel.active ? nextSel : null);
       if (!nextSel.active) {
@@ -375,6 +380,7 @@ function GamePlay() {
       }
     };
     setWaterState(gm.getWaterState());
+    setNearbyWaterPrompt(null);
     gm.initGame('phaser-canvas-container');
 
     // Subscribe to inventory updates (shop, crafting, chest transfer, building)
@@ -958,37 +964,6 @@ function GamePlay() {
         isModalOpen={isAnyOverlayOpen}
       />
 
-      {/* 2.05 Carried Water Bucket Indicator (only when player owns farm plots or carries water; Compass removed from gameplay HUD) */}
-      {!isAnyOverlayOpen &&
-        !isBuildActive &&
-        !selectiveWateringState?.active &&
-        (waterState.maxUnits > 0 || waterState.units > 0) && (
-          <div
-            onTouchStart={(e) => e.stopPropagation()}
-            onPointerDown={(e) => e.stopPropagation()}
-            className="fixed top-[56px] sm:top-[64px] left-2.5 sm:left-3 z-20 pointer-events-auto"
-            style={{
-              paddingLeft: 'env(safe-area-inset-left)',
-            }}
-          >
-            <button
-              type="button"
-              onClick={() => gameManagerRef.current?.setSelectiveWateringMode(true)}
-              aria-label="သယ်ဆောင်ထားသော ရေပုံး — ရွေးချယ်ရေလောင်းရန် နှိပ်ပါ"
-              title="ရေလောင်းမည့် မြေကွက်များ ရွေးချယ်ရန် နှိပ်ပါ"
-              className={`flex items-center gap-1.5 ${UI_THEME.hudPill} border-cyan-500/45 hover:border-cyan-400 px-3 py-1.5 min-h-[40px] text-xs font-bold text-cyan-200 hover:bg-[#1e272b]/95 transition active:scale-95 cursor-pointer shadow-lg`}
-            >
-              <Droplets size={14} className="text-cyan-400 shrink-0" />
-              <span className="font-mono tabular-nums">
-                {waterState.units}/{waterState.maxUnits}
-              </span>
-              <span className="hidden sm:inline text-[11px] text-cyan-100/90 font-semibold">
-                ရေလောင်းရန်
-              </span>
-            </button>
-          </div>
-        )}
-
       {/* 2A. Live Game Announcement Banner (takes zero space when no announcement is active) */}
       {activeAnnouncement && activeAnnouncement.id !== dismissedAnnouncementId && (
         <div className="fixed top-[112px] sm:top-[68px] left-1/2 -translate-x-1/2 z-20 max-w-xl w-[94%] pointer-events-auto">
@@ -1473,6 +1448,88 @@ function GamePlay() {
             </div>
           );
         })()}
+
+      {/* 12B-2. Step 66 Contextual Proximity Watering Prompt (shown ONLY near owned plot with dry crops) */}
+      {nearbyWaterPrompt &&
+        !isAnyOverlayOpen &&
+        !isBuildActive &&
+        !selectiveWateringState?.active &&
+        !fishingHudState?.active &&
+        !activeSeedItemId &&
+        !isChatOpen && (
+          <div
+            className={`fixed ${
+              interactionPrompt ? 'bottom-[198px] sm:bottom-24' : 'bottom-40 sm:bottom-14'
+            } left-1/2 -translate-x-1/2 z-20 max-w-sm w-[92%] pointer-events-auto transition-all`}
+            style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
+            onTouchStart={(e) => e.stopPropagation()}
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <div className="rc-toast-enter bg-[#16191b]/95 backdrop-blur-md border border-cyan-500/55 rounded-2xl px-3.5 py-3 shadow-2xl space-y-2.5">
+              <div className="flex items-start gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-cyan-500/18 border border-cyan-400/45 flex items-center justify-center text-cyan-300 shrink-0">
+                  <Droplets size={18} />
+                </div>
+                <div className="min-w-0 flex-1 space-y-0.5 leading-snug">
+                  <div className="text-xs sm:text-sm font-bold text-cyan-100">
+                    💧 ဒီအပင်တွေကို ရေလောင်းမလား?
+                  </div>
+                  <div className="text-[11px] text-[#c7beae] flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                    <span className="font-semibold text-emerald-300">
+                      {nearbyWaterPrompt.plotLabel}
+                    </span>
+                    <span>•</span>
+                    <span className="font-mono tabular-nums">
+                      ရေလိုအပ်: <strong className="text-amber-200">{nearbyWaterPrompt.dryCount}</strong> ကွက်
+                    </span>
+                    <span>•</span>
+                    <span className="font-mono tabular-nums">
+                      ရေပုံး:{' '}
+                      <strong
+                        className={
+                          nearbyWaterPrompt.availableWater > 0 ? 'text-cyan-300' : 'text-rose-300'
+                        }
+                      >
+                        {nearbyWaterPrompt.availableWater}/{nearbyWaterPrompt.maxWater}
+                      </strong>
+                    </span>
+                  </div>
+                  {nearbyWaterPrompt.availableWater <= 0 ? (
+                    <div className="text-[11px] text-amber-300 font-medium pt-0.5">
+                      ရေကုန်နေပါသည် — ရွာရေတွင်း (35, 87) မှ ရေခပ်ပါ
+                    </div>
+                  ) : nearbyWaterPrompt.availableWater < nearbyWaterPrompt.dryCount ? (
+                    <div className="text-[11px] text-sky-200/90 pt-0.5">
+                      လက်ရှိရေဖြင့် {nearbyWaterPrompt.availableWater} ကွက်အထိ ရွေးချယ်လောင်းနိုင်သည်
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2">
+                {nearbyWaterPrompt.availableWater > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      gameManagerRef.current?.setSelectiveWateringMode(true, nearbyWaterPrompt.plotId)
+                    }
+                    className="w-full sm:w-auto px-4 py-2 min-h-[44px] rounded-xl text-xs font-bold bg-gradient-to-r from-sky-600 to-cyan-600 hover:from-sky-500 hover:to-cyan-500 text-white border border-sky-400/50 shadow-md active:scale-[0.98] transition cursor-pointer"
+                  >
+                    💧 ရေလောင်းမည် ({Math.min(nearbyWaterPrompt.dryCount, nearbyWaterPrompt.availableWater)}/{nearbyWaterPrompt.dryCount})
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => gameManagerRef.current?.guideToWaterWell()}
+                    className="w-full sm:w-auto px-4 py-2 min-h-[44px] rounded-xl text-xs font-bold bg-[#242c33] hover:bg-[#2c3740] text-cyan-200 border border-cyan-500/45 shadow-md active:scale-[0.98] transition cursor-pointer"
+                  >
+                    💧 ရွာရေတွင်း (35, 87) သို့ လမ်းညွှန်
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
 
       {/* 12C. Selective Crop Watering Mode HUD Bar */}
       {selectiveWateringState?.active && !isAnyOverlayOpen && !isBuildActive && (

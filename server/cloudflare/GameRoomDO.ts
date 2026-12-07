@@ -2536,6 +2536,7 @@ export class GameRoomDO {
           {
             excludeBuildingId: isMove ? building.id : undefined,
             farmPlotOwners: this.farmLedger.serializeOwners(),
+            crops: this.farmCropTiles,
           }
         );
 

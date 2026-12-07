@@ -536,3 +536,146 @@ export function getSeedShopSource(itemId: string): SeedShopSource | undefined {
 export function getCropSpriteTextureKey(cropId: CropSpeciesId, stage: CropGrowthStage): string {
   return `crop_${cropId}_s${stage}`;
 }
+
+export type CropSwayKind = 'tall_stalk' | 'trellis_vine' | 'leafy_bush' | 'ground_gourd' | 'floral_stem';
+export type CropHarvestEffectKind = 'grain_reap' | 'tuber_dig' | 'vine_pick' | 'bush_pick' | 'gourd_lift' | 'flower_clip';
+
+export interface CropSwayProfile {
+  kind: CropSwayKind;
+  rotAmpByStage: readonly [number, number, number, number, number];
+  breathScaleAmp: number;
+  speedMul: number;
+}
+
+export interface CropHarvestEffectProfile {
+  kind: CropHarvestEffectKind;
+  particleColorHex: number;
+  burstCount: number;
+  showCutStubble: boolean;
+}
+
+export function getCropSwayProfile(cropId: string): CropSwayProfile {
+  const entry = getCropById(cropId);
+  const arch = entry?.visualArchetype;
+
+  if (arch === 'ground_gourd' || arch === 'ground_melon_striped' || arch === 'ground_melon_golden') {
+    return {
+      kind: 'ground_gourd',
+      rotAmpByStage: [0, 0.018, 0.015, 0.009, 0.007],
+      breathScaleAmp: 0.024,
+      speedMul: 0.72,
+    };
+  }
+  if (arch === 'paddy_grain' || arch === 'wheat_grain' || arch === 'tall_corn') {
+    return {
+      kind: 'tall_stalk',
+      rotAmpByStage: [0, 0.03, 0.048, 0.062, 0.074],
+      breathScaleAmp: 0.012,
+      speedMul: arch === 'tall_corn' ? 0.92 : 1.15,
+    };
+  }
+  if (arch === 'vine_trellis_red' || arch === 'vine_trellis_green' || arch === 'grape_trellis') {
+    return {
+      kind: 'trellis_vine',
+      rotAmpByStage: [0, 0.025, 0.022, 0.024, 0.026],
+      breathScaleAmp: 0.015,
+      speedMul: 0.85,
+    };
+  }
+  if (
+    arch === 'flower_sunflower' ||
+    arch === 'flower_tulip' ||
+    arch === 'flower_rose' ||
+    arch === 'flower_lavender' ||
+    arch === 'flower_chrysanthemum'
+  ) {
+    return {
+      kind: 'floral_stem',
+      rotAmpByStage: [0, 0.028, 0.042, 0.054, 0.064],
+      breathScaleAmp: 0.014,
+      speedMul: 1.08,
+    };
+  }
+  return {
+    kind: 'leafy_bush',
+    rotAmpByStage: [0, 0.024, 0.032, 0.038, 0.044],
+    breathScaleAmp: 0.018,
+    speedMul: 0.96,
+  };
+}
+
+export function getCropHarvestEffectProfile(cropId: string): CropHarvestEffectProfile {
+  const entry = getCropById(cropId);
+  const colorNum = entry?.accentColor
+    ? Number.parseInt(entry.accentColor.replace('#', ''), 16) || 0xfde047
+    : 0xfde047;
+
+  if (!entry) {
+    return {
+      kind: 'bush_pick',
+      particleColorHex: 0xfde047,
+      burstCount: 7,
+      showCutStubble: false,
+    };
+  }
+
+  if (entry.visualArchetype === 'leafy_tuber') {
+    return {
+      kind: 'tuber_dig',
+      particleColorHex: colorNum,
+      burstCount: 8,
+      showCutStubble: false,
+    };
+  }
+  if (
+    entry.visualArchetype === 'paddy_grain' ||
+    entry.visualArchetype === 'wheat_grain' ||
+    entry.visualArchetype === 'tall_corn'
+  ) {
+    return {
+      kind: 'grain_reap',
+      particleColorHex: colorNum,
+      burstCount: 8,
+      showCutStubble: true,
+    };
+  }
+  if (
+    entry.visualArchetype === 'ground_gourd' ||
+    entry.visualArchetype === 'ground_melon_striped' ||
+    entry.visualArchetype === 'ground_melon_golden'
+  ) {
+    return {
+      kind: 'gourd_lift',
+      particleColorHex: colorNum,
+      burstCount: 7,
+      showCutStubble: true,
+    };
+  }
+  if (
+    entry.visualArchetype === 'vine_trellis_red' ||
+    entry.visualArchetype === 'vine_trellis_green' ||
+    entry.visualArchetype === 'grape_trellis'
+  ) {
+    return {
+      kind: 'vine_pick',
+      particleColorHex: colorNum,
+      burstCount: 8,
+      showCutStubble: false,
+    };
+  }
+  if (entry.category === 'flowers') {
+    return {
+      kind: 'flower_clip',
+      particleColorHex: colorNum,
+      burstCount: 9,
+      showCutStubble: true,
+    };
+  }
+
+  return {
+    kind: 'bush_pick',
+    particleColorHex: colorNum,
+    burstCount: 7,
+    showCutStubble: false,
+  };
+}
