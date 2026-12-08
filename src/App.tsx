@@ -23,6 +23,7 @@ import { SettingsModal } from './components/SettingsModal';
 import { ShopModal } from './components/ShopModal';
 import { StorageBoxModal } from './components/StorageBoxModal';
 import { TopNavHUD } from './components/TopNavHUD';
+import { VoiceCallHUD } from './components/VoiceCallHUD';
 import { WorldMapModal } from './components/WorldMapModal';
 import { UI_THEME } from './components/uiTheme';
 import type { BuildMenuCategoryId } from './game/data/BuildingCatalog';
@@ -37,6 +38,11 @@ import type { NearbyPlotWaterPrompt } from './game/systems/FarmPlotOwnershipSyst
 import { RemotePlayer } from './game/systems/NetworkSystem';
 import { SaveSystem } from './game/systems/SaveSystem';
 import { AtmosphereSnapshot, WorldAtmosphereSystem } from './game/systems/WorldAtmosphereSystem';
+import {
+  createIdleVoiceSnapshot,
+  VoiceCallManager,
+  VoiceCallSnapshot,
+} from './game/voice/VoiceCallManager';
 import {
   BuildingType,
   ClothingEquipmentSlot,
@@ -201,6 +207,8 @@ function GamePlay() {
   );
   const [dismissedAnnouncementId, setDismissedAnnouncementId] = useState<string | null>(null);
   const [kickedNotice, setKickedNotice] = useState<{ reason: string } | null>(null);
+  const voiceCallManagerRef = useRef<VoiceCallManager | null>(null);
+  const [voiceCallState, setVoiceCallState] = useState<VoiceCallSnapshot>(createIdleVoiceSnapshot);
 
   // Public Profile inspection state (opened when clicking/tapping another player)
   const [selectedPublicTarget, setSelectedPublicTarget] = useState<{
@@ -392,6 +400,11 @@ function GamePlay() {
 
     // Connect to Realtime Multiplayer Server with Firebase Auth Token
     gm.networkSystem.localPlayerId = user.uid;
+    const voiceMgr = new VoiceCallManager(gm.networkSystem);
+    voiceCallManagerRef.current = voiceMgr;
+    const unsubVoice = voiceMgr.subscribe((snap) => {
+      setVoiceCallState(snap);
+    });
     const tokenGetter = async (forceRefresh = false) => {
       try {
         return await user.getIdToken(forceRefresh);
@@ -729,6 +742,10 @@ function GamePlay() {
       window.removeEventListener('pagehide', handlePageHide);
       window.removeEventListener('beforeunload', handleBeforeUnload);
       registerBeforeSignOutSave(null);
+      unsubVoice();
+      voiceMgr.destroy();
+      voiceCallManagerRef.current = null;
+      setVoiceCallState(createIdleVoiceSnapshot());
       unsubs.forEach((unsub) => unsub());
       if (
         !isSignOutInProgress() &&
@@ -1002,6 +1019,16 @@ function GamePlay() {
         maxPlayers={10}
       />
 
+      {/* 2C. Private Two-Player Voice Call HUD (auto-hidden when idle; non-blocking during gameplay) */}
+      <VoiceCallHUD
+        snapshot={voiceCallState}
+        onAccept={() => voiceCallManagerRef.current?.acceptIncomingCall()}
+        onReject={() => voiceCallManagerRef.current?.rejectIncomingCall()}
+        onEndCall={() => voiceCallManagerRef.current?.endCurrentCall()}
+        onToggleMute={() => voiceCallManagerRef.current?.toggleMute()}
+        onDismissNotice={() => voiceCallManagerRef.current?.dismissNotice()}
+      />
+
       {/* Room Full Notification Dialog */}
       {roomFullNotice && (
         <div className={UI_THEME.backdrop}>
@@ -1154,21 +1181,55 @@ function GamePlay() {
       )}
 
       {/* 4C. Public Remote Player Profile Panel (Opened when clicking/tapping another player) */}
-      {selectedPublicTarget && (
-        <PublicPlayerProfileModal
-          targetName={selectedPublicTarget.fallbackName}
-          targetGender={selectedPublicTarget.fallbackGender}
-          fallbackClothing={selectedPublicTarget.fallbackClothing}
-          fallbackTitle={selectedPublicTarget.fallbackTitle}
-          profile={publicProfileData}
-          isLoading={publicProfileLoading}
-          error={publicProfileError}
-          onRetry={() => {
-            void loadPublicProfile(selectedPublicTarget.targetId);
-          }}
-          onClose={closePublicProfile}
-        />
-      )}
+      {selectedPublicTarget && (() => {
+        const isTargetOnline = publicProfileData ? publicProfileData.isOnline : true;
+        const isSelfBusyInCall =
+          voiceCallState.phase !== 'idle' && voiceCallState.phase !== 'ended';
+        const canStartVoiceCall = Boolean(
+          connectionStatus === 'connected' &&
+            isTargetOnline &&
+            !isSelfBusyInCall &&
+            selectedPublicTarget.targetId &&
+            selectedPublicTarget.targetId !== user?.uid
+        );
+        const voiceCallDisabledReason =
+          connectionStatus !== 'connected'
+            ? 'အွန်လိုင်းဆာဗာနှင့် ချိတ်ဆက်ထားမှ ခေါ်ဆိုနိုင်ပါမည်'
+            : !isTargetOnline
+            ? 'ဤကစားသမား အွန်လိုင်းတွင် မရှိတော့ပါ'
+            : isSelfBusyInCall
+            ? 'လက်ရှိ Voice Call တစ်ခု ပြောဆို/ခေါ်ဆိုနေပါသည်'
+            : null;
+        return (
+          <PublicPlayerProfileModal
+            targetName={selectedPublicTarget.fallbackName}
+            targetGender={selectedPublicTarget.fallbackGender}
+            fallbackClothing={selectedPublicTarget.fallbackClothing}
+            fallbackTitle={selectedPublicTarget.fallbackTitle}
+            profile={publicProfileData}
+            isLoading={publicProfileLoading}
+            error={publicProfileError}
+            canStartVoiceCall={canStartVoiceCall}
+            voiceCallDisabledReason={voiceCallDisabledReason}
+            onStartVoiceCall={() => {
+              const initiated = voiceCallManagerRef.current?.invitePlayer({
+                uid: selectedPublicTarget.targetId,
+                name: publicProfileData?.displayName || selectedPublicTarget.fallbackName,
+                gender: publicProfileData?.gender || selectedPublicTarget.fallbackGender,
+                equippedClothing:
+                  publicProfileData?.equippedClothing || selectedPublicTarget.fallbackClothing,
+              });
+              if (initiated) {
+                closePublicProfile();
+              }
+            }}
+            onRetry={() => {
+              void loadPublicProfile(selectedPublicTarget.targetId);
+            }}
+            onClose={closePublicProfile}
+          />
+        );
+      })()}
 
       {/* 5. Inventory Modal */}
       {activeModal === 'inventory' && gameManagerRef.current && (

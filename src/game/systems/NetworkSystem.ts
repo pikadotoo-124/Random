@@ -95,7 +95,15 @@ export type NetworkEventType =
   | 'farm_crops_sync'
   | 'crop_action_result'
   | 'well_fetch_result'
-  | 'water_batch_result';
+  | 'water_batch_result'
+  | 'voice_invite_sent'
+  | 'voice_incoming_call'
+  | 'voice_call_accepted'
+  | 'voice_call_rejected'
+  | 'voice_signal'
+  | 'voice_call_state'
+  | 'voice_call_ended'
+  | 'voice_error';
 
 export interface NetworkEvent {
   type: NetworkEventType;
@@ -741,6 +749,46 @@ export class NetworkSystem {
 
       case 's:public_profile': {
         this.emit('public_profile', msg.payload);
+        break;
+      }
+
+      case 's:voice_invite_sent': {
+        this.emit('voice_invite_sent', msg.payload);
+        break;
+      }
+
+      case 's:voice_incoming_call': {
+        this.emit('voice_incoming_call', msg.payload);
+        break;
+      }
+
+      case 's:voice_call_accepted': {
+        this.emit('voice_call_accepted', msg.payload);
+        break;
+      }
+
+      case 's:voice_call_rejected': {
+        this.emit('voice_call_rejected', msg.payload);
+        break;
+      }
+
+      case 's:voice_signal': {
+        this.emit('voice_signal', msg.payload);
+        break;
+      }
+
+      case 's:voice_call_state': {
+        this.emit('voice_call_state', msg.payload);
+        break;
+      }
+
+      case 's:voice_call_ended': {
+        this.emit('voice_call_ended', msg.payload);
+        break;
+      }
+
+      case 's:voice_error': {
+        this.emit('voice_error', msg.payload);
         break;
       }
 
@@ -1705,6 +1753,100 @@ export class NetworkSystem {
       type: 'c:chat',
       payload: { text: clean },
     });
+  }
+
+  public sendVoiceInvite(targetPlayerId: string): boolean {
+    const cleanId = targetPlayerId.trim();
+    if (!cleanId || !this.socket || this.socket.readyState !== WebSocket.OPEN) return false;
+    this.send({
+      type: 'c:voice_invite',
+      payload: {
+        targetPlayerId: cleanId,
+        ...(this.localPlayerId ? { senderUid: this.localPlayerId } : {}),
+      },
+    });
+    return true;
+  }
+
+  public acceptVoiceCall(callId: string): boolean {
+    if (!callId || !this.socket || this.socket.readyState !== WebSocket.OPEN) return false;
+    this.send({
+      type: 'c:voice_accept',
+      payload: {
+        callId,
+        ...(this.localPlayerId ? { senderUid: this.localPlayerId } : {}),
+      },
+    });
+    return true;
+  }
+
+  public rejectVoiceCall(callId: string, reason?: string): boolean {
+    if (!callId || !this.socket || this.socket.readyState !== WebSocket.OPEN) return false;
+    this.send({
+      type: 'c:voice_reject',
+      payload: {
+        callId,
+        ...(this.localPlayerId ? { senderUid: this.localPlayerId } : {}),
+        ...(reason ? { reason } : {}),
+      },
+    });
+    return true;
+  }
+
+  public sendVoiceSignal(payload: {
+    callId: string;
+    targetUid: string;
+    signalType: 'offer' | 'answer' | 'ice';
+    sdp?: { type: 'offer' | 'answer'; sdp: string };
+    candidate?: {
+      candidate: string;
+      sdpMid?: string | null;
+      sdpMLineIndex?: number | null;
+      usernameFragment?: string | null;
+    };
+  }): boolean {
+    if (!payload.callId || !payload.targetUid || !this.socket || this.socket.readyState !== WebSocket.OPEN) {
+      return false;
+    }
+    this.send({
+      type: 'c:voice_signal',
+      payload: {
+        ...payload,
+        ...(this.localPlayerId ? { senderUid: this.localPlayerId } : {}),
+      },
+    });
+    return true;
+  }
+
+  public sendVoiceConnectionState(
+    callId: string,
+    state: 'connecting' | 'connected' | 'failed',
+    reason?: string
+  ): boolean {
+    if (!callId || !this.socket || this.socket.readyState !== WebSocket.OPEN) return false;
+    this.send({
+      type: 'c:voice_conn_state',
+      payload: {
+        callId,
+        state,
+        ...(this.localPlayerId ? { senderUid: this.localPlayerId } : {}),
+        ...(reason ? { reason } : {}),
+      },
+    });
+    return true;
+  }
+
+  public endVoiceCall(callId: string, reason?: string): boolean {
+    if (!callId || !this.socket || this.socket.readyState !== WebSocket.OPEN) return false;
+    this.send({
+      type: 'c:voice_end',
+      payload: {
+        callId,
+        ...(this.localPlayerId ? { senderUid: this.localPlayerId } : {}),
+        ...(reason ? { reason } : {}),
+      },
+    });
+    return true;
   }
 
   public getOnlinePlayers(): RemotePlayer[] {

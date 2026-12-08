@@ -96,6 +96,7 @@ import {
   validateAnnouncementMessage,
   validateTargetUid,
 } from '../admin/adminService';
+import { VoiceSignalingService, VoiceTargetedDelivery } from '../voice/voiceSignalingService';
 
 // Ambient declarations for Cloudflare Workers / Durable Objects environment
 declare class WebSocketPair {
@@ -189,6 +190,7 @@ export class GameRoomDO {
   private startedAtMs = Date.now();
   private startedAtIso = new Date().toISOString();
   private testHooks?: GameRoomDOTestHooks;
+  private voiceSignaling = new VoiceSignalingService();
 
   constructor(state: DurableObjectState, env: Env | StagingEnv, testHooks?: GameRoomDOTestHooks) {
     this.state = state;
@@ -421,6 +423,7 @@ export class GameRoomDO {
       }
     }
     this.releasePlayerBenchSeat(targetUid, true);
+    this.deliverVoiceMessages(this.voiceSignaling.handlePlayerDisconnect(targetUid));
     if (this.players.delete(targetUid)) {
       disconnected = true;
       this.broadcast({
@@ -2139,13 +2142,18 @@ export class GameRoomDO {
 
         // Disconnect previous session of the same player if exists
         this.releasePlayerBenchSeat(verifiedUid, true);
+        let replacedExistingSession = false;
         for (const [s, pid] of this.sockets.entries()) {
           if (pid === verifiedUid && s !== ws) {
+            replacedExistingSession = true;
             try {
               s.close(1000, 'Replaced by new session');
             } catch (e) {}
             this.sockets.delete(s);
           }
+        }
+        if (replacedExistingSession) {
+          this.deliverVoiceMessages(this.voiceSignaling.handlePlayerDisconnect(verifiedUid));
         }
 
         const gender = profile?.gender === 'female' ? 'female' : 'male';
@@ -4024,6 +4032,74 @@ export class GameRoomDO {
         );
         break;
       }
+
+      case 'c:voice_invite': {
+        const playerId = this.sockets.get(ws);
+        if (!playerId) return;
+        const deliveries = this.voiceSignaling.handleInvite({
+          authenticatedUid: playerId,
+          payload: msg.payload,
+          onlinePlayers: this.players,
+          isPlayerConnected: (uid) => this.isPlayerSocketConnected(uid),
+        });
+        this.deliverVoiceMessages(deliveries);
+        break;
+      }
+
+      case 'c:voice_accept': {
+        const playerId = this.sockets.get(ws);
+        if (!playerId) return;
+        const deliveries = this.voiceSignaling.handleAccept({
+          authenticatedUid: playerId,
+          payload: msg.payload,
+        });
+        this.deliverVoiceMessages(deliveries);
+        break;
+      }
+
+      case 'c:voice_reject': {
+        const playerId = this.sockets.get(ws);
+        if (!playerId) return;
+        const deliveries = this.voiceSignaling.handleReject({
+          authenticatedUid: playerId,
+          payload: msg.payload,
+        });
+        this.deliverVoiceMessages(deliveries);
+        break;
+      }
+
+      case 'c:voice_signal': {
+        const playerId = this.sockets.get(ws);
+        if (!playerId) return;
+        const deliveries = this.voiceSignaling.handleSignal({
+          authenticatedUid: playerId,
+          payload: msg.payload,
+        });
+        this.deliverVoiceMessages(deliveries);
+        break;
+      }
+
+      case 'c:voice_conn_state': {
+        const playerId = this.sockets.get(ws);
+        if (!playerId) return;
+        const deliveries = this.voiceSignaling.handleConnectionState({
+          authenticatedUid: playerId,
+          payload: msg.payload,
+        });
+        this.deliverVoiceMessages(deliveries);
+        break;
+      }
+
+      case 'c:voice_end': {
+        const playerId = this.sockets.get(ws);
+        if (!playerId) return;
+        const deliveries = this.voiceSignaling.handleEnd({
+          authenticatedUid: playerId,
+          payload: msg.payload,
+        });
+        this.deliverVoiceMessages(deliveries);
+        break;
+      }
     }
   }
 
@@ -4079,6 +4155,7 @@ export class GameRoomDO {
     this.sockets.delete(ws);
     this.fishingTracker.clearPlayer(playerId);
     this.releasePlayerBenchSeat(playerId, true);
+    this.deliverVoiceMessages(this.voiceSignaling.handlePlayerDisconnect(playerId));
     this.players.delete(playerId);
 
     const leaveMsg: ServerMessage = {
@@ -4106,6 +4183,7 @@ export class GameRoomDO {
 
   private tickWorldSystems(): void {
     const now = Date.now();
+    this.deliverVoiceMessages(this.voiceSignaling.reconcileExpiredCalls(now));
     const clock = getServerWorldClockSnapshot(now);
 
     const rainWater = applyRainyDayWatering({
@@ -4181,6 +4259,35 @@ export class GameRoomDO {
         type: 's:world_clock',
         payload: clock,
       });
+    }
+  }
+
+  private isPlayerSocketConnected(targetUid: string): boolean {
+    for (const [, pid] of this.sockets.entries()) {
+      if (pid === targetUid) return true;
+    }
+    return false;
+  }
+
+  private sendToPlayer(targetUid: string, message: ServerMessage): boolean {
+    const payload = JSON.stringify(message);
+    let sent = false;
+    for (const [socket, pid] of this.sockets.entries()) {
+      if (pid === targetUid) {
+        try {
+          socket.send(payload);
+          sent = true;
+        } catch {
+          // Socket might have closed
+        }
+      }
+    }
+    return sent;
+  }
+
+  private deliverVoiceMessages(deliveries: VoiceTargetedDelivery[]): void {
+    for (const delivery of deliveries) {
+      this.sendToPlayer(delivery.targetUid, delivery.message);
     }
   }
 

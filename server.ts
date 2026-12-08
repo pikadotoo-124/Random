@@ -94,6 +94,7 @@ import {
   validateAnnouncementMessage,
   validateTargetUid,
 } from './server/admin/adminService';
+import { VoiceSignalingService, VoiceTargetedDelivery } from './server/voice/voiceSignalingService';
 
 dotenv.config();
 
@@ -201,6 +202,7 @@ export async function createServer(options?: {
   let activeAnnouncement: ActiveAnnouncement | null = null;
   const recentErrors: ServerErrorEntry[] = [];
   const rateLimiter = new AdminRateLimiter();
+  const voiceSignaling = new VoiceSignalingService();
   const startedAtMs = Date.now();
   const startedAtIso = new Date().toISOString();
 
@@ -217,6 +219,35 @@ export async function createServer(options?: {
       process.exit(1);
     }
   });
+
+  function isPlayerSocketConnected(targetUid: string): boolean {
+    for (const [ws, pid] of sockets.entries()) {
+      if (pid === targetUid && ws.readyState === WebSocket.OPEN) return true;
+    }
+    return false;
+  }
+
+  function sendToPlayer(targetUid: string, message: ServerMessage): boolean {
+    const data = JSON.stringify(message);
+    let sent = false;
+    for (const [ws, pid] of sockets.entries()) {
+      if (pid === targetUid && ws.readyState === WebSocket.OPEN) {
+        try {
+          ws.send(data);
+          sent = true;
+        } catch {
+          // Socket closed
+        }
+      }
+    }
+    return sent;
+  }
+
+  function deliverVoiceMessages(deliveries: VoiceTargetedDelivery[]): void {
+    for (const delivery of deliveries) {
+      sendToPlayer(delivery.targetUid, delivery.message);
+    }
+  }
 
   function broadcast(message: ServerMessage, excludeWs?: WebSocket) {
     const data = JSON.stringify(message);
@@ -253,6 +284,7 @@ export async function createServer(options?: {
       }
     }
     releasePlayerBenchSeat(targetUid, true);
+    deliverVoiceMessages(voiceSignaling.handlePlayerDisconnect(targetUid));
     if (players.delete(targetUid)) {
       disconnected = true;
       broadcast({
@@ -314,6 +346,7 @@ export async function createServer(options?: {
   // Periodic resource respawn, world clock, rain watering, wildlife AI & night mushroom checker
   const respawnInterval = setInterval(() => {
     const now = Date.now();
+    deliverVoiceMessages(voiceSignaling.reconcileExpiredCalls(now));
     for (const [nodeId, respawnAt] of depletedResources.entries()) {
       if (respawnAt <= now) {
         depletedResources.delete(nodeId);
@@ -573,13 +606,18 @@ export async function createServer(options?: {
 
             // Close any existing stale socket for this user
             releasePlayerBenchSeat(verifiedUid, true);
+            let replacedExistingSession = false;
             for (const [s, pid] of sockets.entries()) {
               if (pid === verifiedUid && s !== ws) {
+                replacedExistingSession = true;
                 try {
                   s.close(1000, 'Replaced by new session');
                 } catch (e) {}
                 sockets.delete(s);
               }
+            }
+            if (replacedExistingSession) {
+              deliverVoiceMessages(voiceSignaling.handlePlayerDisconnect(verifiedUid));
             }
 
             const gender = profile?.gender === 'female' ? 'female' : 'male';
@@ -2233,6 +2271,80 @@ export async function createServer(options?: {
             }));
             break;
           }
+
+          case 'c:voice_invite': {
+            const playerId = sockets.get(ws);
+            if (!playerId) return;
+            deliverVoiceMessages(
+              voiceSignaling.handleInvite({
+                authenticatedUid: playerId,
+                payload: msg.payload,
+                onlinePlayers: players,
+                isPlayerConnected: isPlayerSocketConnected,
+              })
+            );
+            break;
+          }
+
+          case 'c:voice_accept': {
+            const playerId = sockets.get(ws);
+            if (!playerId) return;
+            deliverVoiceMessages(
+              voiceSignaling.handleAccept({
+                authenticatedUid: playerId,
+                payload: msg.payload,
+              })
+            );
+            break;
+          }
+
+          case 'c:voice_reject': {
+            const playerId = sockets.get(ws);
+            if (!playerId) return;
+            deliverVoiceMessages(
+              voiceSignaling.handleReject({
+                authenticatedUid: playerId,
+                payload: msg.payload,
+              })
+            );
+            break;
+          }
+
+          case 'c:voice_signal': {
+            const playerId = sockets.get(ws);
+            if (!playerId) return;
+            deliverVoiceMessages(
+              voiceSignaling.handleSignal({
+                authenticatedUid: playerId,
+                payload: msg.payload,
+              })
+            );
+            break;
+          }
+
+          case 'c:voice_conn_state': {
+            const playerId = sockets.get(ws);
+            if (!playerId) return;
+            deliverVoiceMessages(
+              voiceSignaling.handleConnectionState({
+                authenticatedUid: playerId,
+                payload: msg.payload,
+              })
+            );
+            break;
+          }
+
+          case 'c:voice_end': {
+            const playerId = sockets.get(ws);
+            if (!playerId) return;
+            deliverVoiceMessages(
+              voiceSignaling.handleEnd({
+                authenticatedUid: playerId,
+                payload: msg.payload,
+              })
+            );
+            break;
+          }
         }
       } catch (err: any) {
         console.error('Server WebSocket error:', err);
@@ -2247,6 +2359,7 @@ export async function createServer(options?: {
       sockets.delete(ws);
       fishingTracker.clearPlayer(playerId);
       releasePlayerBenchSeat(playerId, true);
+      deliverVoiceMessages(voiceSignaling.handlePlayerDisconnect(playerId));
       players.delete(playerId);
 
       broadcast({

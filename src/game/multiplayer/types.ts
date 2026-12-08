@@ -290,6 +290,64 @@ export type ClientMessage =
       payload: {
         targetPlayerId: string;
       };
+    }
+  | {
+      type: 'c:voice_invite';
+      payload: {
+        targetPlayerId: string;
+        senderUid?: string;
+      };
+    }
+  | {
+      type: 'c:voice_accept';
+      payload: {
+        callId: string;
+        senderUid?: string;
+      };
+    }
+  | {
+      type: 'c:voice_reject';
+      payload: {
+        callId: string;
+        senderUid?: string;
+        reason?: string;
+      };
+    }
+  | {
+      type: 'c:voice_signal';
+      payload: {
+        callId: string;
+        targetUid: string;
+        senderUid?: string;
+        signalType: 'offer' | 'answer' | 'ice';
+        sdp?: {
+          type: 'offer' | 'answer';
+          sdp: string;
+        };
+        candidate?: {
+          candidate: string;
+          sdpMid?: string | null;
+          sdpMLineIndex?: number | null;
+          usernameFragment?: string | null;
+        };
+      };
+    }
+  | {
+      type: 'c:voice_conn_state';
+      payload: {
+        callId: string;
+        senderUid?: string;
+        state: 'connecting' | 'connected' | 'failed';
+        reason?: string;
+      };
+    }
+  | {
+      type: 'c:voice_end';
+      payload: {
+        callId: string;
+        senderUid?: string;
+        reason?: string;
+      };
     };
 
 export type ServerMessage =
@@ -694,6 +752,96 @@ export type ServerMessage =
   | {
       type: 's:error';
       payload: {
+        code: string;
+        message: string;
+      };
+    }
+  | {
+      type: 's:voice_invite_sent';
+      payload: {
+        callId: string;
+        callerUid: string;
+        receiverUid: string;
+        receiverName: string;
+        receiverGender: 'male' | 'female';
+        receiverClothing?: EquippedClothingState;
+        expiresAt: number;
+      };
+    }
+  | {
+      type: 's:voice_incoming_call';
+      payload: {
+        callId: string;
+        callerUid: string;
+        callerName: string;
+        callerGender: 'male' | 'female';
+        callerClothing?: EquippedClothingState;
+        receiverUid: string;
+        expiresAt: number;
+      };
+    }
+  | {
+      type: 's:voice_call_accepted';
+      payload: {
+        callId: string;
+        callerUid: string;
+        receiverUid: string;
+        state: 'connecting';
+      };
+    }
+  | {
+      type: 's:voice_call_rejected';
+      payload: {
+        callId: string;
+        callerUid: string;
+        receiverUid: string;
+        byUid: string;
+        reason: string;
+      };
+    }
+  | {
+      type: 's:voice_signal';
+      payload: {
+        callId: string;
+        fromUid: string;
+        toUid: string;
+        signalType: 'offer' | 'answer' | 'ice';
+        sdp?: {
+          type: 'offer' | 'answer';
+          sdp: string;
+        };
+        candidate?: {
+          candidate: string;
+          sdpMid?: string | null;
+          sdpMLineIndex?: number | null;
+          usernameFragment?: string | null;
+        };
+      };
+    }
+  | {
+      type: 's:voice_call_state';
+      payload: {
+        callId: string;
+        callerUid: string;
+        receiverUid: string;
+        state: 'connecting' | 'connected';
+      };
+    }
+  | {
+      type: 's:voice_call_ended';
+      payload: {
+        callId: string;
+        callerUid: string;
+        receiverUid: string;
+        endedBy?: string;
+        state: 'ended' | 'cancelled' | 'expired' | 'failed' | 'disconnected';
+        reason: string;
+      };
+    }
+  | {
+      type: 's:voice_error';
+      payload: {
+        callId?: string;
         code: string;
         message: string;
       };

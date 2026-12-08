@@ -16,6 +16,7 @@ import {
   Home,
   Lock,
   Package,
+  Phone,
   RefreshCw,
   RotateCw,
   ShieldCheck,
@@ -678,6 +679,10 @@ interface PublicPlayerProfileModalProps {
   profile: PublicPlayerProfile | null;
   isLoading: boolean;
   error: string | null;
+  canStartVoiceCall?: boolean;
+  voiceCallButtonLabel?: string;
+  voiceCallDisabledReason?: string | null;
+  onStartVoiceCall?: () => void;
   onRetry?: () => void;
   onClose: () => void;
 }
@@ -704,6 +709,10 @@ export const PublicPlayerProfileModal: React.FC<PublicPlayerProfileModalProps> =
   profile,
   isLoading,
   error,
+  canStartVoiceCall = false,
+  voiceCallButtonLabel = 'အသံခေါ်ဆိုမည် (Voice Call)',
+  voiceCallDisabledReason = null,
+  onStartVoiceCall,
   onRetry,
   onClose,
 }) => {
@@ -814,6 +823,27 @@ export const PublicPlayerProfileModal: React.FC<PublicPlayerProfileModalProps> =
               )}
 
               <WornOutfitChipList equipped={displayClothing} gender={displayGender} />
+
+              {onStartVoiceCall && (
+                <div className="pt-1 flex flex-col sm:flex-row sm:items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={!canStartVoiceCall}
+                    onClick={onStartVoiceCall}
+                    className={`min-h-[42px] px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-2 whitespace-nowrap ${
+                      canStartVoiceCall ? UI_THEME.primaryGreenBtn : UI_THEME.disabledBtn
+                    }`}
+                  >
+                    <Phone size={15} className="shrink-0" />
+                    <span>{voiceCallButtonLabel}</span>
+                  </button>
+                  {!canStartVoiceCall && voiceCallDisabledReason && (
+                    <span className="text-[11px] text-[#9e9484] leading-snug">
+                      {voiceCallDisabledReason}
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
           </div>
 
