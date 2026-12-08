@@ -1892,7 +1892,93 @@ async function runTests(): Promise<void> {
     );
   });
 
-  console.log(`\nALL ${passed}/26 STEP 38B TESTS PASSED (Mock / Local Harness).`);
+  // 27. Firebase Auth Network Error (auth/network-request-failed) Recovery & Graceful pending_offline Handling
+  await runTest('27. auth/network-request-failed retries inline and degrades to pending_offline without console.error', async () => {
+    const h = createWorkerHarness();
+    const init = await CloudSaveService.initPlayerSaveInDO('uid_a', 'AungAung', 'male', {
+      baseUrlOverride: 'https://game.example.com',
+      idTokenOverride: 'tok_a',
+      fetchImpl: h.workerFetch,
+    });
+
+    // Case A: First getIdToken(false) fails with Firebase auth/network-request-failed, inline retry succeeds
+    let tokenCalls = 0;
+    const authNetErr = Object.assign(new Error('Firebase: Error (auth/network-request-failed).'), {
+      code: 'auth/network-request-failed',
+    });
+    const flakyUser = {
+      uid: 'uid_a',
+      getIdToken: async () => {
+        tokenCalls += 1;
+        if (tokenCalls === 1) {
+          throw authNetErr;
+        }
+        return 'tok_a';
+      },
+    };
+
+    const recovered = await CloudSaveService.saveGameState(
+      'uid_a',
+      { ...init.gameState, position: { tileX: 44, tileY: 45, facingDirection: 'down' } },
+      'Central Plaza (Main City)',
+      {
+        baseUrlOverride: 'https://game.example.com',
+        fetchImpl: h.workerFetch,
+        currentUserOverride: flakyUser,
+        expectedRevision: init.saveRevision,
+      }
+    );
+    assertEqual(recovered.ok, true, 'auth/network-request-failed recovers cleanly on inline token retry');
+    assertEqual(tokenCalls, 2, 'performed 1 inline getIdToken retry');
+
+    // Case B: Persistent auth/network-request-failed throws retryable NETWORK_ERROR and puts SaveSystem in pending_offline without console.error
+    const offlineUser = {
+      uid: 'uid_a',
+      getIdToken: async () => {
+        throw authNetErr;
+      },
+    };
+
+    const origConsoleError = console.error;
+    const loggedErrors: any[] = [];
+    console.error = (...args: any[]) => {
+      loggedErrors.push(args);
+    };
+
+    const statuses: string[] = [];
+    const unsub = SaveSystem.subscribeSyncStatus((s) => statuses.push(s.status));
+    SaveSystem.setCloudAdaptersForTest({
+      isAuthorized: (uid) => uid === 'uid_a',
+      isOnline: () => true,
+      writer: (uid, state, zone, opts) =>
+        CloudSaveService.saveGameState(uid, state, zone, {
+          ...opts,
+          baseUrlOverride: 'https://game.example.com',
+          fetchImpl: h.workerFetch,
+          currentUserOverride: offlineUser,
+        }),
+    });
+
+    try {
+      const ok = await SaveSystem.saveGameWithCloud(
+        'uid_a',
+        { ...init.gameState, lastSaved: Date.now() + 500, position: { tileX: 46, tileY: 47, facingDirection: 'right' } },
+        'Central Plaza (Main City)',
+        true
+      );
+      assertEqual(ok, false, 'offline token failure preserves pending local save and returns false');
+      assert(statuses.includes('pending_offline'), 'transitions to pending_offline on auth/network-request-failed');
+      assert(!statuses.includes('error'), 'never enters fatal error status on auth/network-request-failed');
+      assertEqual(loggedErrors.length, 0, 'emits zero console.error logs on transient auth/network-request-failed');
+    } finally {
+      console.error = origConsoleError;
+      unsub();
+      SaveSystem.cleanupUidSession('uid_a');
+      SaveSystem.setCloudAdaptersForTest(null);
+    }
+  });
+
+  console.log(`\nALL ${passed}/27 STEP 38B TESTS PASSED (Mock / Local Harness).`);
   console.log('NOTE: Real Firebase & Cloudflare Workers Production Integration was NOT executed in local sandbox.');
 }
 

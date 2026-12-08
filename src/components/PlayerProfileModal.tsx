@@ -679,6 +679,8 @@ interface PublicPlayerProfileModalProps {
   profile: PublicPlayerProfile | null;
   isLoading: boolean;
   error: string | null;
+  resolvedStatusBadge?: 'online' | 'busy' | 'offline';
+  shouldShowVoiceCall?: boolean;
   canStartVoiceCall?: boolean;
   voiceCallButtonLabel?: string;
   voiceCallDisabledReason?: string | null;
@@ -709,8 +711,10 @@ export const PublicPlayerProfileModal: React.FC<PublicPlayerProfileModalProps> =
   profile,
   isLoading,
   error,
+  resolvedStatusBadge,
+  shouldShowVoiceCall = true,
   canStartVoiceCall = false,
-  voiceCallButtonLabel = 'အသံခေါ်ဆိုမည် (Voice Call)',
+  voiceCallButtonLabel = 'Voice Call',
   voiceCallDisabledReason = null,
   onStartVoiceCall,
   onRetry,
@@ -724,6 +728,15 @@ export const PublicPlayerProfileModal: React.FC<PublicPlayerProfileModalProps> =
   const displayTitle = profile ? profile.equippedTitle : fallbackTitle || null;
   const collections = profile?.collections || EMPTY_PUBLIC_COLLECTIONS;
   const postsState = profile?.postsState || EMPTY_PROFILE_POST_SECTION_STATE;
+  const effectiveStatusBadge: 'online' | 'busy' | 'offline' | null =
+    resolvedStatusBadge ||
+    (profile
+      ? profile.isOnline
+        ? profile.isInVoiceCall
+          ? 'busy'
+          : 'online'
+        : 'offline'
+      : null);
 
   return (
     <div className={UI_THEME.backdrop} onClick={onClose}>
@@ -793,15 +806,21 @@ export const PublicPlayerProfileModal: React.FC<PublicPlayerProfileModalProps> =
               <div className="space-y-1">
                 <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
                   <h3 className="text-lg font-bold text-white truncate">{displayName}</h3>
-                  {profile && (
+                  {effectiveStatusBadge && (
                     <span
                       className={`px-2 py-0.5 rounded-md text-[10px] font-bold border whitespace-nowrap ${
-                        profile.isOnline
+                        effectiveStatusBadge === 'online'
                           ? 'bg-emerald-950/45 border-emerald-500/40 text-emerald-300'
+                          : effectiveStatusBadge === 'busy'
+                          ? 'bg-amber-950/50 border-amber-500/45 text-amber-300'
                           : 'bg-[#221d17] border-[#3d352a] text-stone-300'
                       }`}
                     >
-                      {profile.isOnline ? 'Online' : 'Offline'}
+                      {effectiveStatusBadge === 'online'
+                        ? 'Online'
+                        : effectiveStatusBadge === 'busy'
+                        ? 'Busy (In Call)'
+                        : 'Offline'}
                     </span>
                   )}
                 </div>
@@ -824,13 +843,14 @@ export const PublicPlayerProfileModal: React.FC<PublicPlayerProfileModalProps> =
 
               <WornOutfitChipList equipped={displayClothing} gender={displayGender} />
 
-              {onStartVoiceCall && (
-                <div className="pt-1 flex flex-col sm:flex-row sm:items-center gap-2">
+              {shouldShowVoiceCall && onStartVoiceCall && (
+                <div className="pt-1.5 flex flex-col sm:flex-row sm:items-center gap-2">
                   <button
                     type="button"
                     disabled={!canStartVoiceCall}
                     onClick={onStartVoiceCall}
-                    className={`min-h-[42px] px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-2 whitespace-nowrap ${
+                    aria-label={voiceCallButtonLabel}
+                    className={`w-full sm:w-auto min-h-[42px] px-4 py-2 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-2 whitespace-nowrap ${
                       canStartVoiceCall ? UI_THEME.primaryGreenBtn : UI_THEME.disabledBtn
                     }`}
                   >
@@ -838,7 +858,7 @@ export const PublicPlayerProfileModal: React.FC<PublicPlayerProfileModalProps> =
                     <span>{voiceCallButtonLabel}</span>
                   </button>
                   {!canStartVoiceCall && voiceCallDisabledReason && (
-                    <span className="text-[11px] text-[#9e9484] leading-snug">
+                    <span className="text-[11px] text-[#b7ad9d] leading-snug">
                       {voiceCallDisabledReason}
                     </span>
                   )}

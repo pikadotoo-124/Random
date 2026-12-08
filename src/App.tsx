@@ -43,6 +43,7 @@ import {
   VoiceCallManager,
   VoiceCallSnapshot,
 } from './game/voice/VoiceCallManager';
+import { resolvePublicProfileVoiceCallState } from './game/voice/voiceCallUiState';
 import {
   BuildingType,
   ClothingEquipmentSlot,
@@ -197,6 +198,7 @@ function GamePlay() {
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('connecting');
   const [economyLedgersVerified, setEconomyLedgersVerified] = useState<boolean>(false);
   const [onlineCount, setOnlineCount] = useState<number>(1);
+  const [onlinePlayers, setOnlinePlayers] = useState<RemotePlayer[]>([]);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [roomFullNotice, setRoomFullNotice] = useState<boolean>(false);
   const [isChatOpen, setIsChatOpen] = useState<boolean>(false);
@@ -309,6 +311,35 @@ function GamePlay() {
       setPublicProfileData(null);
       setPublicProfileError(null);
       void loadPublicProfile(peer.id);
+    },
+    [loadPublicProfile, user?.uid]
+  );
+
+  const openPublicProfileByTarget = useCallback(
+    (target: {
+      targetId: string;
+      name: string;
+      gender?: 'male' | 'female';
+      equippedClothing?: EquippedClothingState;
+      equippedTitle?: TitleDefinition | null;
+    }) => {
+      if (!target?.targetId) return;
+      if (user?.uid && target.targetId === user.uid) {
+        setActiveModal('profile');
+        return;
+      }
+      const livePeer = gameManagerRef.current?.networkSystem.remotePlayers.get(target.targetId);
+      setSelectedPublicTarget({
+        targetId: target.targetId,
+        fallbackName: livePeer?.name || target.name,
+        fallbackGender:
+          livePeer?.gender === 'female' || target.gender === 'female' ? 'female' : 'male',
+        fallbackClothing: livePeer?.equippedClothing || target.equippedClothing,
+        fallbackTitle: livePeer?.equippedTitle ?? target.equippedTitle ?? null,
+      });
+      setPublicProfileData(null);
+      setPublicProfileError(null);
+      void loadPublicProfile(target.targetId);
     },
     [loadPublicProfile, user?.uid]
   );
@@ -451,6 +482,11 @@ function GamePlay() {
         setConnectionStatus(status);
         if (status !== 'connected') {
           setEconomyLedgersVerified(false);
+          if (status === 'disconnected' || status === 'auth_error' || status === 'room_full') {
+            setOnlinePlayers([]);
+          }
+        } else {
+          setOnlinePlayers(gm.networkSystem.getOnlinePlayers());
         }
         if (typeof evt.payload?.playerCount === 'number') {
           setOnlineCount(evt.payload.playerCount);
@@ -461,6 +497,7 @@ function GamePlay() {
       }),
       gm.networkSystem.on('room_state', (evt) => {
         const syncState = evt.payload;
+        setOnlinePlayers(gm.networkSystem.getOnlinePlayers());
         setEconomyLedgersVerified(
           Boolean(syncState?.goldLedgerVerified && syncState?.inventoryVerified)
         );
@@ -516,12 +553,19 @@ function GamePlay() {
         }
       }),
       gm.networkSystem.on('player_joined', (evt) => {
-        const count = evt.payload?.playerCount ?? gm.networkSystem.getOnlinePlayers().length + 1;
+        const peers = gm.networkSystem.getOnlinePlayers();
+        setOnlinePlayers(peers);
+        const count = evt.payload?.playerCount ?? peers.length + 1;
         setOnlineCount(count);
       }),
       gm.networkSystem.on('player_left', (evt) => {
-        const count = evt.payload?.playerCount ?? gm.networkSystem.getOnlinePlayers().length + 1;
+        const peers = gm.networkSystem.getOnlinePlayers();
+        setOnlinePlayers(peers);
+        const count = evt.payload?.playerCount ?? peers.length + 1;
         setOnlineCount(count);
+      }),
+      gm.networkSystem.on('player_outfit', () => {
+        setOnlinePlayers(gm.networkSystem.getOnlinePlayers());
       }),
       gm.networkSystem.on('chat_message', (evt) => {
         const msg = evt.payload as ChatMessage;
@@ -567,6 +611,7 @@ function GamePlay() {
           }
           gm.worldScene?.refreshLocalPlayerNameplate();
         } else {
+          setOnlinePlayers(gm.networkSystem.getOnlinePlayers());
           setSelectedPublicTarget((prev) =>
             prev && prev.targetId === playerId ? { ...prev, fallbackName: playerName } : prev
           );
@@ -1017,6 +1062,24 @@ function GamePlay() {
         }}
         onlineCount={onlineCount}
         maxPlayers={10}
+        onlinePlayers={onlinePlayers}
+        connectionStatus={connectionStatus}
+        canInitiateVoiceCall={
+          connectionStatus === 'connected' &&
+          (voiceCallState.phase === 'idle' || voiceCallState.phase === 'ended')
+        }
+        onOpenPlayerProfile={openPublicProfileByTarget}
+        onStartVoiceCall={(peer) => {
+          const initiated = voiceCallManagerRef.current?.invitePlayer({
+            uid: peer.id,
+            name: peer.name,
+            gender: peer.gender,
+            equippedClothing: peer.equippedClothing,
+          });
+          if (initiated) {
+            setIsChatOpen(false);
+          }
+        }}
       />
 
       {/* 2C. Private Two-Player Voice Call HUD (auto-hidden when idle; non-blocking during gameplay) */}
@@ -1054,23 +1117,28 @@ function GamePlay() {
                 type="button"
                 onClick={() => {
                   setRoomFullNotice(false);
-                  user?.getIdToken(true).then((token) => {
-                    if (token) {
-                      gameManagerRef.current?.networkSystem.connect(
-                        token,
-                        {
-                          name: playerProfile.name,
-                          gender: playerProfile.gender,
-                          positionX: playerCoords.x,
-                          positionY: playerCoords.y,
-                          facingDirection: gameManagerRef.current?.playerProfile.facingDirection || 'down',
-                          equippedClothing: gameManagerRef.current?.playerProfile.equippedClothing,
-                          coins: gameManagerRef.current?.inventorySystem.coins ?? coins,
-                        },
-                        () => user.getIdToken(true)
-                      );
-                    }
-                  });
+                  user
+                    ?.getIdToken(true)
+                    .then((token) => {
+                      if (token) {
+                        gameManagerRef.current?.networkSystem.connect(
+                          token,
+                          {
+                            name: playerProfile.name,
+                            gender: playerProfile.gender,
+                            positionX: playerCoords.x,
+                            positionY: playerCoords.y,
+                            facingDirection:
+                              gameManagerRef.current?.playerProfile.facingDirection || 'down',
+                            equippedClothing:
+                              gameManagerRef.current?.playerProfile.equippedClothing,
+                            coins: gameManagerRef.current?.inventorySystem.coins ?? coins,
+                          },
+                          () => user.getIdToken(true).catch(() => '')
+                        );
+                      }
+                    })
+                    .catch((err) => console.warn('Firebase token retrieval error:', err));
                 }}
                 className={`px-4 py-2 min-h-[40px] text-xs font-bold rounded-xl ${UI_THEME.primaryAmberBtn}`}
               >
@@ -1106,23 +1174,28 @@ function GamePlay() {
                 type="button"
                 onClick={() => {
                   setKickedNotice(null);
-                  user?.getIdToken(true).then((token) => {
-                    if (token) {
-                      gameManagerRef.current?.networkSystem.connect(
-                        token,
-                        {
-                          name: playerProfile.name,
-                          gender: playerProfile.gender,
-                          positionX: playerCoords.x,
-                          positionY: playerCoords.y,
-                          facingDirection: gameManagerRef.current?.playerProfile.facingDirection || 'down',
-                          equippedClothing: gameManagerRef.current?.playerProfile.equippedClothing,
-                          coins: gameManagerRef.current?.inventorySystem.coins ?? coins,
-                        },
-                        () => user.getIdToken(true)
-                      );
-                    }
-                  });
+                  user
+                    ?.getIdToken(true)
+                    .then((token) => {
+                      if (token) {
+                        gameManagerRef.current?.networkSystem.connect(
+                          token,
+                          {
+                            name: playerProfile.name,
+                            gender: playerProfile.gender,
+                            positionX: playerCoords.x,
+                            positionY: playerCoords.y,
+                            facingDirection:
+                              gameManagerRef.current?.playerProfile.facingDirection || 'down',
+                            equippedClothing:
+                              gameManagerRef.current?.playerProfile.equippedClothing,
+                            coins: gameManagerRef.current?.inventorySystem.coins ?? coins,
+                          },
+                          () => user.getIdToken(true).catch(() => '')
+                        );
+                      }
+                    })
+                    .catch((err) => console.warn('Firebase token retrieval error:', err));
                 }}
                 className={`px-4 py-2 min-h-[40px] text-xs font-bold rounded-xl ${UI_THEME.primaryAmberBtn}`}
               >
@@ -1182,24 +1255,17 @@ function GamePlay() {
 
       {/* 4C. Public Remote Player Profile Panel (Opened when clicking/tapping another player) */}
       {selectedPublicTarget && (() => {
-        const isTargetOnline = publicProfileData ? publicProfileData.isOnline : true;
-        const isSelfBusyInCall =
-          voiceCallState.phase !== 'idle' && voiceCallState.phase !== 'ended';
-        const canStartVoiceCall = Boolean(
-          connectionStatus === 'connected' &&
-            isTargetOnline &&
-            !isSelfBusyInCall &&
-            selectedPublicTarget.targetId &&
-            selectedPublicTarget.targetId !== user?.uid
+        const isTargetInLivePresence = onlinePlayers.some(
+          (p) => p.id === selectedPublicTarget.targetId
         );
-        const voiceCallDisabledReason =
-          connectionStatus !== 'connected'
-            ? 'အွန်လိုင်းဆာဗာနှင့် ချိတ်ဆက်ထားမှ ခေါ်ဆိုနိုင်ပါမည်'
-            : !isTargetOnline
-            ? 'ဤကစားသမား အွန်လိုင်းတွင် မရှိတော့ပါ'
-            : isSelfBusyInCall
-            ? 'လက်ရှိ Voice Call တစ်ခု ပြောဆို/ခေါ်ဆိုနေပါသည်'
-            : null;
+        const voiceUiState = resolvePublicProfileVoiceCallState({
+          currentUserId: user?.uid,
+          targetUserId: selectedPublicTarget.targetId,
+          connectionStatus,
+          isTargetInLivePresence,
+          publicProfile: publicProfileData,
+          voiceCallPhase: voiceCallState.phase,
+        });
         return (
           <PublicPlayerProfileModal
             targetName={selectedPublicTarget.fallbackName}
@@ -1209,9 +1275,13 @@ function GamePlay() {
             profile={publicProfileData}
             isLoading={publicProfileLoading}
             error={publicProfileError}
-            canStartVoiceCall={canStartVoiceCall}
-            voiceCallDisabledReason={voiceCallDisabledReason}
+            resolvedStatusBadge={voiceUiState.statusBadge}
+            shouldShowVoiceCall={voiceUiState.shouldShowButton}
+            canStartVoiceCall={voiceUiState.canStartVoiceCall}
+            voiceCallButtonLabel={voiceUiState.buttonLabel}
+            voiceCallDisabledReason={voiceUiState.disabledReason}
             onStartVoiceCall={() => {
+              if (!voiceUiState.canStartVoiceCall) return;
               const initiated = voiceCallManagerRef.current?.invitePlayer({
                 uid: selectedPublicTarget.targetId,
                 name: publicProfileData?.displayName || selectedPublicTarget.fallbackName,
@@ -1365,7 +1435,7 @@ function GamePlay() {
           farmPlotOwners={farmPlotOwners}
           currentUserId={user?.uid}
           resourceNodes={gameManagerRef.current.resourceSystem.nodes}
-          onlinePlayers={gameManagerRef.current.networkSystem.getOnlinePlayers()}
+          onlinePlayers={onlinePlayers}
           onClose={() => setActiveModal(null)}
         />
       )}

@@ -564,6 +564,7 @@ export interface PublicPlayerProfile {
   displayName: string;
   gender: 'male' | 'female';
   isOnline: boolean;
+  isInVoiceCall?: boolean;
   equippedClothing: EquippedClothingState;
   equippedTitle: TitleDefinition | null;
   collections: PlayerCollectionsSnapshot;

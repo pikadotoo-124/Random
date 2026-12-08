@@ -411,11 +411,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setGameState(null);
       }
     } catch (err: any) {
-      console.error('[CloudSave Error] Error fetching player profile/save:', err);
       const isHardAccessDenied =
         err instanceof CloudSaveRequestError && err.fallbackAllowed === false;
 
       if (isHardAccessDenied) {
+        console.error('[CloudSave Error] Error fetching player profile/save:', err);
         if (mountedRef.current) {
           setProfile(null);
           setGameState(null);
@@ -430,6 +430,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const local = SaveSystem.loadGame(firebaseUser.uid);
       const pending = SaveSystem.getPendingSync(firebaseUser.uid);
       const fallback = pending?.state || local;
+
+      const isTransientNetworkErr =
+        (err instanceof CloudSaveRequestError &&
+          (err.code === 'NETWORK_ERROR' || err.code === 'BACKEND_ROUTE_UNAVAILABLE')) ||
+        err?.code === 'auth/network-request-failed' ||
+        /auth\/network-request-failed|network-request-failed|failed to fetch|timeout|timed out/i.test(
+          String(err?.message || '')
+        );
+
+      if (fallback && isTransientNetworkErr) {
+        console.warn(
+          '[CloudSave Retry] Transient network error during initial load; using cached local save:',
+          err
+        );
+      } else {
+        console.error('[CloudSave Error] Error fetching player profile/save:', err);
+      }
 
       if (fallback && mountedRef.current) {
         setProfile({

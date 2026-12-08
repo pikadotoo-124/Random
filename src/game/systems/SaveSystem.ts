@@ -767,10 +767,18 @@ export class SaveSystem {
               (activeErr.code === 'STALE_SAVE' || activeErr.code === 'SAVE_REVISION_CONFLICT');
             const isRetryable =
               activeErr instanceof CloudSaveRequestError ? activeErr.retryable : true;
+            const isRawNetworkFailure =
+              activeErr?.code === 'auth/network-request-failed' ||
+              activeErr?.name === 'AbortError' ||
+              /auth\/network-request-failed|network-request-failed|failed to fetch|load failed/i.test(
+                msg
+              );
             const isTransientBackendUnavailable =
-              activeErr instanceof CloudSaveRequestError &&
-              isRetryable &&
-              (activeErr.code === 'BACKEND_ROUTE_UNAVAILABLE' || activeErr.code === 'NETWORK_ERROR');
+              (activeErr instanceof CloudSaveRequestError &&
+                isRetryable &&
+                (activeErr.code === 'BACKEND_ROUTE_UNAVAILABLE' ||
+                  activeErr.code === 'NETWORK_ERROR')) ||
+              isRawNetworkFailure;
             const canAutoRetry = !q.queued && isRetryable && q.retryAttempt < MAX_AUTO_RETRIES;
 
             if (isRateLimited) {

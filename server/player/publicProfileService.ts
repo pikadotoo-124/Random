@@ -38,6 +38,7 @@ export async function buildServerVerifiedPublicProfile(params: {
   placedBuildings: readonly PlacedBuilding[];
   knownPlayers?: ReadonlyMap<string, KnownPlayerRecord>;
   storage?: DOStorageAdapter;
+  isTargetInVoiceCall?: boolean;
 }): Promise<PublicProfileLookupResult> {
   const targetUid = typeof params.targetUid === 'string' ? params.targetUid.trim() : '';
   if (!targetUid || !VALID_TARGET_UID_REGEX.test(targetUid)) {
@@ -112,6 +113,7 @@ export async function buildServerVerifiedPublicProfile(params: {
     displayName,
     gender,
     isOnline: Boolean(onlinePlayer),
+    isInVoiceCall: Boolean(onlinePlayer && params.isTargetInVoiceCall),
     equippedClothing,
     equippedTitle: titleState.equippedTitle,
     collections,

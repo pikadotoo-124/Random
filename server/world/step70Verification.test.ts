@@ -12,7 +12,12 @@ import {
   FREE_STUN_ICE_SERVERS,
   VoiceCallManager,
 } from '../../src/game/voice/VoiceCallManager';
+import {
+  getOnlinePlayerListDisplayState,
+  resolvePublicProfileVoiceCallState,
+} from '../../src/game/voice/voiceCallUiState';
 import { GameRoomDO } from '../cloudflare/GameRoomDO';
+import { buildServerVerifiedPublicProfile } from '../player/publicProfileService';
 import {
   VOICE_INVITE_TIMEOUT_MS,
   VoiceSignalingService,
@@ -319,11 +324,11 @@ async function testLiveWebSocketTwoPlayerVoiceSignalingAndDisconnect(): Promise<
       ws.on('error', reject);
     });
 
-  const waitForMsg = (msgs: any[], type: string, timeoutMs = 3000) =>
+  const waitForMsg = (msgs: any[], type: string, fromIndex = 0, timeoutMs = 3000) =>
     new Promise<any>((resolve, reject) => {
       const start = Date.now();
       const timer = setInterval(() => {
-        const found = msgs.find((m) => m.type === type);
+        const found = msgs.slice(fromIndex).find((m) => m.type === type);
         if (found) {
           clearInterval(timer);
           resolve(found);
@@ -357,6 +362,19 @@ async function testLiveWebSocketTwoPlayerVoiceSignalingAndDisconnect(): Promise<
     await waitForMsg(alice.msgs, 's:voice_call_accepted');
     await waitForMsg(bob.msgs, 's:voice_call_accepted');
 
+    // 2b. Step 70A: Observer queries Bob's public profile during active call -> isInVoiceCall must be true
+    const beforeBusyProfileIdx = observer.msgs.length;
+    observer.ws.send(
+      JSON.stringify({
+        type: 'c:get_public_profile',
+        payload: { targetPlayerId: 'uid_ws_bob' },
+      })
+    );
+    const busyProfileMsg = await waitForMsg(observer.msgs, 's:public_profile', beforeBusyProfileIdx);
+    assert.equal(busyProfileMsg.payload.ok, true);
+    assert.equal(busyProfileMsg.payload.profile.isOnline, true);
+    assert.equal(busyProfileMsg.payload.profile.isInVoiceCall, true);
+
     // 3. Alice sends Offer -> Bob receives; Observer receives zero voice messages
     alice.ws.send(
       JSON.stringify({
@@ -382,6 +400,19 @@ async function testLiveWebSocketTwoPlayerVoiceSignalingAndDisconnect(): Promise<
     const endedOnDrop = await waitForMsg(bob.msgs, 's:voice_call_ended');
     assert.equal(endedOnDrop.payload.state, 'disconnected');
 
+    // 4b. Step 70A: After call ends, Observer queries Bob's public profile -> isInVoiceCall must return false
+    const afterEndProfileIdx = observer.msgs.length;
+    observer.ws.send(
+      JSON.stringify({
+        type: 'c:get_public_profile',
+        payload: { targetPlayerId: 'uid_ws_bob' },
+      })
+    );
+    const freeProfileMsg = await waitForMsg(observer.msgs, 's:public_profile', afterEndProfileIdx);
+    assert.equal(freeProfileMsg.payload.ok, true);
+    assert.equal(freeProfileMsg.payload.profile.isOnline, true);
+    assert.equal(freeProfileMsg.payload.profile.isInVoiceCall, false);
+
     // 5. Verify existing Chat system still works cleanly alongside Voice Signaling
     bob.ws.send(JSON.stringify({ type: 'c:chat', payload: { text: 'Hello Random City!' } }));
     const chatMsg = await waitForMsg(observer.msgs, 's:chat');
@@ -393,7 +424,7 @@ async function testLiveWebSocketTwoPlayerVoiceSignalingAndDisconnect(): Promise<
     await new Promise<void>((res) => srv.server.close(() => res()));
   }
 
-  console.log('✓ Live WebSocket two-player voice invite, accept, isolated signaling, disconnect cleanup & chat preservation verified');
+  console.log('✓ Live WebSocket two-player voice invite, accept, isolated signaling, busy profile status, disconnect cleanup & chat preservation verified');
 }
 
 async function testClientVoiceManagerStunAndMicSafety(): Promise<void> {
@@ -534,12 +565,194 @@ function testCloudflareDOInstantiationWithVoiceSignaling(): void {
   console.log('✓ GameRoomDO instantiation with VoiceSignalingService verified');
 }
 
+async function testStep70AVoiceCallButtonVisibilityAndPresence(): Promise<void> {
+  const onlineMap = new Map<string, PlayerPresenceState>([
+    ['uid_alice', makePresence('uid_alice', 'Alice', 'female')],
+    ['uid_bob', makePresence('uid_bob', 'Bob', 'male')],
+  ]);
+  const knownMap = new Map([
+    [
+      'uid_offline',
+      {
+        uid: 'uid_offline',
+        playerName: 'OfflineUser',
+        gender: 'male' as const,
+        lastSeenAt: Date.now() - 60_000,
+      },
+    ],
+  ]);
+
+  // 1. Server DTO verifies isInVoiceCall only when online & in call
+  const bobAvailableDto = await buildServerVerifiedPublicProfile({
+    targetUid: 'uid_bob',
+    onlinePlayers: onlineMap,
+    placedBuildings: [],
+    knownPlayers: knownMap,
+    isTargetInVoiceCall: false,
+  });
+  assert.equal(bobAvailableDto.ok, true);
+  assert.equal(bobAvailableDto.profile?.isOnline, true);
+  assert.equal(bobAvailableDto.profile?.isInVoiceCall, false);
+
+  const bobBusyDto = await buildServerVerifiedPublicProfile({
+    targetUid: 'uid_bob',
+    onlinePlayers: onlineMap,
+    placedBuildings: [],
+    knownPlayers: knownMap,
+    isTargetInVoiceCall: true,
+  });
+  assert.equal(bobBusyDto.ok, true);
+  assert.equal(bobBusyDto.profile?.isOnline, true);
+  assert.equal(bobBusyDto.profile?.isInVoiceCall, true);
+
+  const offlineDto = await buildServerVerifiedPublicProfile({
+    targetUid: 'uid_offline',
+    onlinePlayers: onlineMap,
+    placedBuildings: [],
+    knownPlayers: knownMap,
+    isTargetInVoiceCall: true, // offline player must never report in call
+  });
+  assert.equal(offlineDto.ok, true);
+  assert.equal(offlineDto.profile?.isOnline, false);
+  assert.equal(offlineDto.profile?.isInVoiceCall, false);
+
+  // 2. Online player present -> button visible, enabled, exact label "Voice Call"
+  const onlineReadyState = resolvePublicProfileVoiceCallState({
+    currentUserId: 'uid_alice',
+    targetUserId: 'uid_bob',
+    connectionStatus: 'connected',
+    isTargetInLivePresence: true,
+    publicProfile: bobAvailableDto.profile!,
+    voiceCallPhase: 'idle',
+  });
+  assert.equal(onlineReadyState.shouldShowButton, true);
+  assert.equal(onlineReadyState.canStartVoiceCall, true);
+  assert.equal(onlineReadyState.buttonLabel, 'Voice Call');
+  assert.equal(onlineReadyState.statusBadge, 'online');
+  assert.equal(onlineReadyState.disabledReason, null);
+
+  // 3. No fake online fallback when WS presence is missing or disconnected
+  const fakeFallbackPrevented = resolvePublicProfileVoiceCallState({
+    currentUserId: 'uid_alice',
+    targetUserId: 'uid_bob',
+    connectionStatus: 'connected',
+    isTargetInLivePresence: false,
+    publicProfile: null,
+    voiceCallPhase: 'idle',
+  });
+  assert.equal(fakeFallbackPrevented.isTargetOnline, false);
+  assert.equal(fakeFallbackPrevented.canStartVoiceCall, false);
+  assert.equal(fakeFallbackPrevented.statusBadge, 'offline');
+
+  // 4. Own profile -> Voice Call button strictly hidden
+  const selfState = resolvePublicProfileVoiceCallState({
+    currentUserId: 'uid_alice',
+    targetUserId: 'uid_alice',
+    connectionStatus: 'connected',
+    isTargetInLivePresence: true,
+    publicProfile: bobAvailableDto.profile!,
+    voiceCallPhase: 'idle',
+  });
+  assert.equal(selfState.shouldShowButton, false);
+  assert.equal(selfState.canStartVoiceCall, false);
+
+  // 5. Offline player -> disabled with clear Offline reason
+  const offlineState = resolvePublicProfileVoiceCallState({
+    currentUserId: 'uid_alice',
+    targetUserId: 'uid_offline',
+    connectionStatus: 'connected',
+    isTargetInLivePresence: false,
+    publicProfile: offlineDto.profile!,
+    voiceCallPhase: 'idle',
+  });
+  assert.equal(offlineState.shouldShowButton, true);
+  assert.equal(offlineState.isTargetOnline, false);
+  assert.equal(offlineState.canStartVoiceCall, false);
+  assert.equal(offlineState.statusBadge, 'offline');
+  assert.ok(offlineState.disabledReason && offlineState.disabledReason.includes('Offline'));
+
+  // 6. Target busy -> disabled with Busy reason & busy badge
+  const targetBusyState = resolvePublicProfileVoiceCallState({
+    currentUserId: 'uid_alice',
+    targetUserId: 'uid_bob',
+    connectionStatus: 'connected',
+    isTargetInLivePresence: true,
+    publicProfile: bobBusyDto.profile!,
+    voiceCallPhase: 'idle',
+  });
+  assert.equal(targetBusyState.shouldShowButton, true);
+  assert.equal(targetBusyState.isTargetBusy, true);
+  assert.equal(targetBusyState.canStartVoiceCall, false);
+  assert.equal(targetBusyState.statusBadge, 'busy');
+  assert.ok(targetBusyState.disabledReason && targetBusyState.disabledReason.includes('Busy'));
+
+  // 7. Self busy -> disabled with Busy reason
+  const selfBusyState = resolvePublicProfileVoiceCallState({
+    currentUserId: 'uid_alice',
+    targetUserId: 'uid_bob',
+    connectionStatus: 'connected',
+    isTargetInLivePresence: true,
+    publicProfile: bobAvailableDto.profile!,
+    voiceCallPhase: 'connected',
+  });
+  assert.equal(selfBusyState.isSelfBusy, true);
+  assert.equal(selfBusyState.canStartVoiceCall, false);
+  assert.ok(selfBusyState.disabledReason && selfBusyState.disabledReason.includes('Busy'));
+
+  // 8. Online Player List display states (2+ players, solo empty message, disconnected)
+  const bobRemote = {
+    id: 'uid_bob',
+    name: 'Bob',
+    gender: 'male' as const,
+    tileX: 30,
+    tileY: 30,
+    targetTileX: 30,
+    targetTileY: 30,
+    worldX: 960,
+    worldY: 960,
+    direction: 'down' as const,
+    isMoving: false,
+    color: '#3b82f6',
+  };
+  const twoPlayersList = getOnlinePlayerListDisplayState({
+    connectionStatus: 'connected',
+    onlinePlayers: [bobRemote],
+    currentUserId: 'uid_alice',
+  });
+  assert.equal(twoPlayersList.isConnected, true);
+  assert.equal(twoPlayersList.players.length, 1);
+  assert.equal(twoPlayersList.emptyMessage, null);
+
+  const soloList = getOnlinePlayerListDisplayState({
+    connectionStatus: 'connected',
+    onlinePlayers: [],
+    currentUserId: 'uid_alice',
+  });
+  assert.equal(soloList.players.length, 0);
+  assert.equal(soloList.emptyMessage, 'လက်ရှိ Online Player မရှိသေးပါ');
+
+  const disconnectedList = getOnlinePlayerListDisplayState({
+    connectionStatus: 'disconnected',
+    onlinePlayers: [bobRemote],
+    currentUserId: 'uid_alice',
+  });
+  assert.equal(disconnectedList.isConnected, false);
+  assert.equal(disconnectedList.players.length, 0);
+  assert.equal(
+    disconnectedList.emptyMessage,
+    'အွန်လိုင်းဆာဗာနှင့် ချိတ်ဆက်ထားခြင်း မရှိသေးပါ'
+  );
+
+  console.log('✓ Step 70A Voice Call UI visibility rules (Online/Solo/Offline/Busy/Self-guard) verified');
+}
+
 async function main(): Promise<void> {
   testVoiceSignalingSecurityAndLifecycle();
   await testLiveWebSocketTwoPlayerVoiceSignalingAndDisconnect();
   await testClientVoiceManagerStunAndMicSafety();
   testCloudflareDOInstantiationWithVoiceSignaling();
-  console.log('\nALL STEP 70 PRIVATE VOICE CALL VERIFICATION CHECKS PASSED!');
+  await testStep70AVoiceCallButtonVisibilityAndPresence();
+  console.log('\nALL STEP 70 & 70A PRIVATE VOICE CALL VERIFICATION CHECKS PASSED!');
   process.exit(0);
 }
 

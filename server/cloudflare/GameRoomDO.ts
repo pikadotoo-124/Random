@@ -1537,6 +1537,7 @@ export class GameRoomDO {
           placedBuildings: this.placedBuildings,
           knownPlayers: this.knownPlayers,
           storage: this.state.storage,
+          isTargetInVoiceCall: Boolean(this.voiceSignaling.getCallForPlayer(targetUid)),
         });
 
         return respondPublic(
@@ -4016,6 +4017,7 @@ export class GameRoomDO {
           placedBuildings: this.placedBuildings,
           knownPlayers: this.knownPlayers,
           storage: this.state.storage,
+          isTargetInVoiceCall: Boolean(this.voiceSignaling.getCallForPlayer(targetPlayerId)),
         });
 
         ws.send(

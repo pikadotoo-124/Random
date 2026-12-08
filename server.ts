@@ -2257,6 +2257,7 @@ export async function createServer(options?: {
               placedBuildings,
               knownPlayers,
               storage: localSaveStorage,
+              isTargetInVoiceCall: Boolean(voiceSignaling.getCallForPlayer(targetPlayerId)),
             });
 
             ws.send(JSON.stringify({
@@ -3279,6 +3280,7 @@ export async function createServer(options?: {
         placedBuildings,
         knownPlayers,
         storage: localSaveStorage,
+        isTargetInVoiceCall: Boolean(voiceSignaling.getCallForPlayer(targetUid)),
       });
 
       res.status(lookup.statusCode).json({

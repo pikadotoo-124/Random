@@ -113,6 +113,10 @@ export interface CloudSaveOptions {
   baseUrlOverride?: string;
   idTokenOverride?: string;
   fetchImpl?: typeof fetch;
+  currentUserOverride?: {
+    uid: string;
+    getIdToken: (forceRefresh?: boolean) => Promise<string>;
+  } | null;
 }
 
 export interface DOLoadResult {
@@ -249,11 +253,31 @@ export class CloudSaveService {
     }
   }
 
+  private static isAuthNetworkError(err: any): boolean {
+    const code = typeof err?.code === 'string' ? err.code : '';
+    const msg = typeof err?.message === 'string' ? err.message : '';
+    return (
+      code === 'auth/network-request-failed' ||
+      err?.name === 'AbortError' ||
+      /auth\/network-request-failed|network-request-failed|failed to fetch|load failed|network error/i.test(
+        msg
+      )
+    );
+  }
+
   private static async resolveAuthToken(
     uid: string,
-    options?: Pick<CloudSaveOptions, 'idTokenOverride'>
-  ): Promise<{ idToken: string; currentUser: (typeof auth)['currentUser'] }> {
-    const currentUser = auth?.currentUser ?? null;
+    options?: Pick<CloudSaveOptions, 'idTokenOverride' | 'fetchImpl' | 'currentUserOverride'>
+  ): Promise<{
+    idToken: string;
+    currentUser:
+      | (typeof auth)['currentUser']
+      | { uid: string; getIdToken: (forceRefresh?: boolean) => Promise<string> };
+  }> {
+    const currentUser =
+      options?.currentUserOverride !== undefined
+        ? options.currentUserOverride
+        : auth?.currentUser ?? null;
     let idToken = options?.idTokenOverride?.trim() || '';
     if (!idToken) {
       if (!currentUser || currentUser.uid !== uid) {
@@ -268,7 +292,43 @@ export class CloudSaveService {
           false
         );
       }
-      idToken = await currentUser.getIdToken(false);
+
+      const fetchTokenWithRetry = async (allowRetry: boolean): Promise<string> => {
+        try {
+          return await currentUser.getIdToken(false);
+        } catch (tokenErr: any) {
+          if (this.isAuthNetworkError(tokenErr)) {
+            if (allowRetry) {
+              await this.waitForBackendWarmup(
+                Boolean(options?.fetchImpl || options?.currentUserOverride)
+              );
+              return fetchTokenWithRetry(false);
+            }
+            throw new CloudSaveRequestError(
+              'Network error while refreshing authentication session; saved locally and retrying.',
+              0,
+              'NETWORK_ERROR',
+              true,
+              undefined,
+              undefined,
+              undefined,
+              true
+            );
+          }
+          throw new CloudSaveRequestError(
+            tokenErr?.message || 'Authentication session could not be refreshed.',
+            401,
+            'AUTH_REQUIRED',
+            false,
+            undefined,
+            undefined,
+            undefined,
+            false
+          );
+        }
+      };
+
+      idToken = await fetchTokenWithRetry(true);
     }
 
     if (!idToken) {
@@ -715,7 +775,23 @@ export class CloudSaveService {
         ? options.baseUrlOverride
         : resolveServerHttpBaseUrl();
 
-    const { idToken, currentUser } = await this.resolveAuthToken(uid, options);
+    let idToken = '';
+    let currentUser:
+      | (typeof auth)['currentUser']
+      | { uid: string; getIdToken: (forceRefresh?: boolean) => Promise<string> } = null;
+    try {
+      const resolved = await this.resolveAuthToken(uid, options);
+      idToken = resolved.idToken;
+      currentUser = resolved.currentUser;
+    } catch (authErr: any) {
+      return {
+        ok: false,
+        status: authErr instanceof CloudSaveRequestError ? authErr.status : 0,
+        code: authErr instanceof CloudSaveRequestError ? authErr.code : 'NETWORK_ERROR',
+        error:
+          authErr?.message || 'ဆာဗာနှင့် ချိတ်ဆက်၍ အမည်ပြောင်းလဲ၍ မရနိုင်သေးပါ။',
+      };
+    }
     let idTokenForRetry = idToken;
 
     const postRename = async (token: string, allowNetworkRetry = true): Promise<Response> => {
@@ -824,7 +900,22 @@ export class CloudSaveService {
         ? options.baseUrlOverride
         : resolveServerHttpBaseUrl();
 
-    const { idToken, currentUser } = await this.resolveAuthToken(uid, options);
+    let idToken = '';
+    let currentUser:
+      | (typeof auth)['currentUser']
+      | { uid: string; getIdToken: (forceRefresh?: boolean) => Promise<string> } = null;
+    try {
+      const resolved = await this.resolveAuthToken(uid, options);
+      idToken = resolved.idToken;
+      currentUser = resolved.currentUser;
+    } catch (authErr: any) {
+      return {
+        ok: false,
+        status: authErr instanceof CloudSaveRequestError ? authErr.status : 0,
+        code: authErr instanceof CloudSaveRequestError ? authErr.code : 'NETWORK_ERROR',
+        reason: authErr?.message || 'အများမြင် ပရိုဖိုင် ဖတ်ယူ၍ မရနိုင်သေးပါ။',
+      };
+    }
     let idTokenForRetry = idToken;
 
     const getProfile = async (token: string, allowNetworkRetry = true): Promise<Response> => {
