@@ -28,6 +28,11 @@ export type FenceGateBuildingType =
   | 'fence_gate_decorative'
   | 'fence_gate_heavy';
 
+export type DecorativePathBuildingType =
+  | 'path_dirt_natural'
+  | 'path_stone_rustic'
+  | 'path_wood_walkway';
+
 export type ItemId =
   | 'wood'
   | 'stone'
@@ -92,6 +97,7 @@ export type ItemId =
   | 'decor_water_barrel'
   | 'decor_produce_crates'
   | 'house_sign'
+  | DecorativePathBuildingType
   | CropSeedItemId
   | CropHarvestItemId;
 
@@ -155,7 +161,8 @@ export type BuildingType =
   | 'decor_farm_sign'
   | 'decor_water_barrel'
   | 'decor_produce_crates'
-  | 'house_sign';
+  | 'house_sign'
+  | DecorativePathBuildingType;
 
 export type FenceRotation = 0 | 1 | 2 | 3;
 

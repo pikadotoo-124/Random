@@ -24,6 +24,7 @@ import { MAP_CONFIG } from '../game/constants';
 import { BuildingSystem } from '../game/systems/BuildingSystem';
 import { ClothingSystem } from '../game/systems/ClothingSystem';
 import { isFenceBuildingType, isFenceGateType, isLampBuildingType } from '../game/systems/FenceTopology';
+import { isDecorativePathType } from '../game/systems/PathTopology';
 import { CURRENT_SAVE_VERSION, SavedGameState, SaveSystem } from '../game/systems/SaveSystem';
 
 export interface UserProfileDoc {
@@ -1017,7 +1018,10 @@ export class CloudSaveService {
           ...b,
           width: b.width || fp.width,
           height: b.height || fp.height,
-          rotation: isFenceBuildingType(b.type) ? BuildingSystem.normalizeRotation(b.rotation) : 0,
+          rotation:
+            isFenceBuildingType(b.type) || isDecorativePathType(b.type)
+              ? BuildingSystem.normalizeRotation(b.rotation)
+              : 0,
           isOpen: isFenceGateType(b.type) ? Boolean(b.isOpen) : undefined,
           ...(b.type === 'fence_corner_post' && isLampBuildingType(b.attachedLampType)
             ? { attachedLampType: b.attachedLampType }
@@ -1119,7 +1123,10 @@ export class CloudSaveService {
         tileY: b.tileY,
         width: b.width || fp.width,
         height: b.height || fp.height,
-        rotation: isFenceBuildingType(b.type) ? BuildingSystem.normalizeRotation(b.rotation) : 0,
+        rotation:
+          isFenceBuildingType(b.type) || isDecorativePathType(b.type)
+            ? BuildingSystem.normalizeRotation(b.rotation)
+            : 0,
         ...(isFenceGateType(b.type) ? { isOpen: Boolean(b.isOpen) } : {}),
         ...(b.type === 'fence_corner_post' && isLampBuildingType(b.attachedLampType)
           ? { attachedLampType: b.attachedLampType }

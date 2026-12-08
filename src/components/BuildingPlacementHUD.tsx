@@ -7,6 +7,7 @@ import React from 'react';
 import { Check, X, Move, AlertCircle, MapPin, RotateCw, Sparkles } from 'lucide-react';
 import { getModularBuildingSpec } from '../game/data/BuildingCatalog';
 import { isFenceBuildingType } from '../game/systems/FenceTopology';
+import { isDecorativePathType } from '../game/systems/PathTopology';
 import { BuildingType, FenceRotation } from '../game/types';
 import { UI_THEME } from './uiTheme';
 
@@ -62,6 +63,8 @@ export const BuildingPlacementHUD: React.FC<BuildingPlacementHUDProps> = ({
   };
 
   const isFence = isFenceBuildingType(buildingType);
+  const isPath = isDecorativePathType(buildingType);
+  const supportsRotate = isFence || isPath;
 
   const stopProp = (e: React.SyntheticEvent) => {
     e.stopPropagation();
@@ -90,9 +93,13 @@ export const BuildingPlacementHUD: React.FC<BuildingPlacementHUDProps> = ({
                 <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-[#28221b] border border-[#453b2f] text-stone-300 font-mono">
                   {info.size}
                 </span>
-                {isFence && (
+                {supportsRotate && (
                   <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/30 text-amber-300">
-                    {getRotationLabel(rotation)}
+                    {isPath
+                      ? rotation % 2 === 0
+                        ? '↖↘ လမ်းကြောင်း'
+                        : '↗↙ ၉၀° လှည့်'
+                      : getRotationLabel(rotation)}
                   </span>
                 )}
                 {isFence && stockLabel && (
@@ -146,7 +153,7 @@ export const BuildingPlacementHUD: React.FC<BuildingPlacementHUDProps> = ({
 
         {/* Action Buttons */}
         <div className="flex items-center justify-end gap-2 pt-0.5 flex-wrap">
-          {isFence && onRotate && (
+          {supportsRotate && onRotate && (
             <button
               type="button"
               onClick={onRotate}

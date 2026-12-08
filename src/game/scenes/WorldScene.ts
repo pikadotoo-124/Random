@@ -43,6 +43,20 @@ import {
   isFenceGateType,
   isLampBuildingType,
 } from '../systems/FenceTopology';
+import {
+  computePathConnectionMask,
+  getNextContinuousPathTile,
+  isDecorativePathType,
+} from '../systems/PathTopology';
+import {
+  WaterBucketCarryState,
+  createInitialWaterBucketState,
+  resolveWaterBucketTick,
+  transitionBucketOnCancelOrActionSwitch,
+  transitionBucketOnWateringComplete,
+  transitionBucketOnWateringMode,
+  transitionBucketOnWellFetch,
+} from '../farming/waterBucketState';
 import { getModularBuildingSpec } from '../data/BuildingCatalog';
 import { findAttachableCornerPost } from '../systems/LandOwnershipSystem';
 import {
@@ -158,6 +172,7 @@ export class WorldScene extends Phaser.Scene {
   public playerSprite!: Phaser.GameObjects.Sprite;
   public playerToolSprite!: Phaser.GameObjects.Sprite;
   private playerWaterBadgeSprite: Phaser.GameObjects.Sprite | null = null;
+  private waterBucketState: WaterBucketCarryState = createInitialWaterBucketState();
   public playerNameText!: Phaser.GameObjects.Text;
   public playerDirection: 'down' | 'left' | 'right' | 'up' = 'down';
   public isMoving = false;
@@ -410,7 +425,17 @@ export class WorldScene extends Phaser.Scene {
 
   public setUiOverlayOpen(open: boolean): void {
     this.isUiOverlayOpen = open;
+    if (open && !this.selectiveWateringActive) {
+      this.stowWaterBucket();
+    }
     this.syncKeyboardInputEnabled();
+  }
+
+  private stowWaterBucket(): void {
+    this.waterBucketState = transitionBucketOnCancelOrActionSwitch();
+    if (this.playerWaterBadgeSprite) {
+      this.playerWaterBadgeSprite.setVisible(false);
+    }
   }
 
   public syncKeyboardInputEnabled(): void {
@@ -1050,6 +1075,7 @@ export class WorldScene extends Phaser.Scene {
     this.selectedWaterTiles.clear();
     this.lastNearbyWaterPromptKey = '';
     this.playerWaterBadgeSprite = null;
+    this.waterBucketState = createInitialWaterBucketState();
     this.lastRenderedWaterDayKey = '';
     this.serverWildlifeVisuals.clear();
     this.nightMushroomVisuals.clear();
@@ -2134,6 +2160,22 @@ export class WorldScene extends Phaser.Scene {
       return { tex: `obj_fence_wood_${braced ? 'b_' : ''}m${baseMask}`, originY: 38 / 56 };
     }
 
+    if (isDecorativePathType(type)) {
+      const rot = BuildingSystem.normalizeRotation(rotation);
+      if (tileX !== undefined && tileY !== undefined) {
+        const info = computePathConnectionMask(
+          fenceSource ?? this.buildingSystem.buildings,
+          tileX,
+          tileY,
+          type,
+          rot
+        );
+        return { tex: info.textureKey, originY: 0.5 };
+      }
+      const orient = rot % 2 === 0 ? 0 : 1;
+      return { tex: `obj_${type}_m0_r${orient}`, originY: 0.5 };
+    }
+
     switch (type) {
       case 'house_small':
         return { tex: 'obj_house_small', originY: 158 / 204 };
@@ -3201,7 +3243,12 @@ export class WorldScene extends Phaser.Scene {
       const w = b.width || fp.width;
       const h = b.height || fp.height;
       const { x, y, depth } = this.getFootprintWorldPos(b.tileX, b.tileY, w, h);
-      const renderDepth = b.type === 'campfire' ? (b.tileX + b.tileY) * 100 + 35 : depth;
+      const renderDepth =
+        b.type === 'campfire'
+          ? (b.tileX + b.tileY) * 100 + 35
+          : isDecorativePathType(b.type)
+          ? (b.tileX + b.tileY) * 100 + 8
+          : depth;
       const rot = BuildingSystem.normalizeRotation(b.rotation);
       const { tex, originY } = this.getBuildingVisualConfig(
         b.type,
@@ -3874,7 +3921,10 @@ export class WorldScene extends Phaser.Scene {
         ...incoming,
         width: incoming.width || fp.width,
         height: incoming.height || fp.height,
-        rotation: isFenceBuildingType(incoming.type) ? BuildingSystem.normalizeRotation(incoming.rotation) : 0,
+        rotation:
+          isFenceBuildingType(incoming.type) || isDecorativePathType(incoming.type)
+            ? BuildingSystem.normalizeRotation(incoming.rotation)
+            : 0,
         ...(isFenceGateType(incoming.type) ? { isOpen: Boolean(incoming.isOpen) } : {}),
         ...(incoming.type === 'fence_corner_post' && isLampBuildingType(incoming.attachedLampType)
           ? { attachedLampType: incoming.attachedLampType }
@@ -4085,9 +4135,10 @@ export class WorldScene extends Phaser.Scene {
           ...restoreSource,
           width: restoreSource.width || fp.width,
           height: restoreSource.height || fp.height,
-          rotation: isFenceBuildingType(restoreSource.type)
-            ? BuildingSystem.normalizeRotation(restoreSource.rotation)
-            : 0,
+          rotation:
+            isFenceBuildingType(restoreSource.type) || isDecorativePathType(restoreSource.type)
+              ? BuildingSystem.normalizeRotation(restoreSource.rotation)
+              : 0,
           ...(isFenceGateType(restoreSource.type) ? { isOpen: Boolean(restoreSource.isOpen) } : {}),
           ...(restoreSource.type === 'fence_corner_post' && isLampBuildingType(restoreSource.attachedLampType)
             ? { attachedLampType: restoreSource.attachedLampType }
@@ -4180,7 +4231,10 @@ export class WorldScene extends Phaser.Scene {
             ...rawB,
             width: rawB.width || fp.width,
             height: rawB.height || fp.height,
-            rotation: isFenceBuildingType(rawB.type) ? BuildingSystem.normalizeRotation(rawB.rotation) : 0,
+            rotation:
+              isFenceBuildingType(rawB.type) || isDecorativePathType(rawB.type)
+                ? BuildingSystem.normalizeRotation(rawB.rotation)
+                : 0,
             ...(isFenceGateType(rawB.type) ? { isOpen: Boolean(rawB.isOpen) } : {}),
             ...(rawB.type === 'fence_corner_post' && isLampBuildingType(rawB.attachedLampType)
               ? { attachedLampType: rawB.attachedLampType }
@@ -4374,7 +4428,13 @@ export class WorldScene extends Phaser.Scene {
       }
     });
 
-    this.networkSystem.on('well_fetch_result', () => {
+    this.networkSystem.on('well_fetch_result', (evt) => {
+      const units = evt?.payload?.waterUnits ?? this.networkSystem.playerWaterUnits ?? 0;
+      if (evt?.payload?.ok && units > 0) {
+        this.waterBucketState = transitionBucketOnWellFetch(units, this.time?.now ?? Date.now());
+      } else if (units <= 0) {
+        this.stowWaterBucket();
+      }
       this.updateNearbyWaterPrompt();
       if (this.selectiveWateringActive) {
         this.redrawSelectiveWateringOverlay();
@@ -4386,7 +4446,20 @@ export class WorldScene extends Phaser.Scene {
       if (evt.payload?.farmCropTiles) {
         this.syncFarmCropTiles(evt.payload.farmCropTiles as FarmCropTilesMap);
       }
+      if (evt.payload?.ok && !this.selectiveWateringActive) {
+        this.waterBucketState = transitionBucketOnWateringComplete(
+          this.networkSystem.playerWaterUnits,
+          this.time?.now ?? Date.now()
+        );
+      }
       this.updateNearbyWaterPrompt();
+    });
+
+    this.networkSystem.on('status_changed', (evt) => {
+      const st = evt?.payload?.status;
+      if (st === 'disconnected' || st === 'auth_error' || st === 'room_full') {
+        this.stowWaterBucket();
+      }
     });
 
     // 7. Full Room State Hydration
@@ -4481,10 +4554,13 @@ export class WorldScene extends Phaser.Scene {
         if (this.onOpenUIModal) this.onOpenUIModal('map');
       });
 
-      // R: Rotate modular fence/gate/post preview
+      // R: Rotate modular fence/gate/post/path preview
       this.keyR.on('down', () => {
         if (this.isShortcutBlocked()) return;
-        if (this.buildModeType && isFenceBuildingType(this.buildModeType)) {
+        if (
+          this.buildModeType &&
+          (isFenceBuildingType(this.buildModeType) || isDecorativePathType(this.buildModeType))
+        ) {
           this.rotateBuildPreview();
         }
       });
@@ -4592,33 +4668,44 @@ export class WorldScene extends Phaser.Scene {
           tx >= b.tileX && tx < b.tileX + b.width && ty >= b.tileY && ty < b.tileY + b.height
         );
         if (clickedBuilding) {
-          const dist = Math.hypot(
-            this.playerTileX - (clickedBuilding.tileX + clickedBuilding.width / 2),
-            this.playerTileY - (clickedBuilding.tileY + clickedBuilding.height / 2)
-          );
-          if (dist <= 3.5) {
-            const isOwner = this.buildingSystem.isPersonalBuilding(
-              clickedBuilding,
-              this.networkSystem.localPlayerId || undefined,
-              this.playerProfile.name
+          const isPathTile = isDecorativePathType(clickedBuilding.type);
+          const isExplicitManageGesture =
+            pointer.rightButtonDown() ||
+            Boolean((pointer.event as MouseEvent | undefined)?.shiftKey) ||
+            (Math.round(this.playerTileX) === clickedBuilding.tileX &&
+              Math.round(this.playerTileY) === clickedBuilding.tileY);
+
+          // For walkable decorative paths, left-click ahead lets the player walk naturally along the path;
+          // right-click, Shift+click, or tapping directly under your own feet opens Move / Rotate / Dismantle.
+          if (!isPathTile || isExplicitManageGesture) {
+            const dist = Math.hypot(
+              this.playerTileX - (clickedBuilding.tileX + clickedBuilding.width / 2),
+              this.playerTileY - (clickedBuilding.tileY + clickedBuilding.height / 2)
             );
-            if (!isOwner) {
-              this.spawnFloatingText(
-                clickedBuilding.tileX,
-                clickedBuilding.tileY,
-                `${clickedBuilding.placedBy || 'အခြားကစားသမား'} ၏ အဆောက်အအုံ`,
-                '#94a3b8'
+            if (dist <= 3.5) {
+              const isOwner = this.buildingSystem.isPersonalBuilding(
+                clickedBuilding,
+                this.networkSystem.localPlayerId || undefined,
+                this.playerProfile.name
               );
+              if (!isOwner) {
+                this.spawnFloatingText(
+                  clickedBuilding.tileX,
+                  clickedBuilding.tileY,
+                  `${clickedBuilding.placedBy || 'အခြားကစားသမား'} ၏ အဆောက်အအုံ`,
+                  '#94a3b8'
+                );
+                return;
+              }
+              if (this.onSelectPlacedBuilding) {
+                this.onSelectPlacedBuilding(clickedBuilding);
+                return;
+              }
+            } else {
+              // Player is distant: walk towards building
+              this.walkTowardsTile(clickedBuilding.tileX, clickedBuilding.tileY);
               return;
             }
-            if (this.onSelectPlacedBuilding) {
-              this.onSelectPlacedBuilding(clickedBuilding);
-              return;
-            }
-          } else {
-            // Player is distant: walk towards building
-            this.walkTowardsTile(clickedBuilding.tileX, clickedBuilding.tileY);
-            return;
           }
         }
 
@@ -4795,6 +4882,7 @@ export class WorldScene extends Phaser.Scene {
     this.scale.on('resize', this.handleViewportResize, this);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       this.scale.off('resize', this.handleViewportResize, this);
+      this.stowWaterBucket();
       for (const layerSprite of Object.values(this.playerClothingLayerSlots)) {
         layerSprite?.destroy();
       }
@@ -5559,7 +5647,12 @@ export class WorldScene extends Phaser.Scene {
   }
 
   public rotateBuildPreview(): void {
-    if (!this.buildModeType || !isFenceBuildingType(this.buildModeType)) return;
+    if (
+      !this.buildModeType ||
+      (!isFenceBuildingType(this.buildModeType) && !isDecorativePathType(this.buildModeType))
+    ) {
+      return;
+    }
     this.hasManualBuildRotation = true;
     this.buildRotation = ((this.buildRotation + 1) % 4) as FenceRotation;
     SoundSynth.playRustle();
@@ -5567,6 +5660,12 @@ export class WorldScene extends Phaser.Scene {
   }
 
   public setBuildMode(type: BuildingType | null, movingBuildingId?: string): void {
+    if (type) {
+      this.stowWaterBucket();
+      if (this.selectiveWateringActive) {
+        this.setSelectiveWateringMode(false);
+      }
+    }
     if (type && this.activeSeedItemId) {
       this.setPlantingSeed(null);
     }
@@ -5652,8 +5751,8 @@ export class WorldScene extends Phaser.Scene {
     }
 
     let previewVisual: { tex: string; originY: number };
-    if (isFenceBuildingType(this.buildModeType)) {
-      const existingFences = (
+    if (isFenceBuildingType(this.buildModeType) || isDecorativePathType(this.buildModeType)) {
+      const existingStructures = (
         this.movingBuildingId
           ? this.buildingSystem.buildings.filter((b) => b.id !== this.movingBuildingId)
           : this.buildingSystem.buildings
@@ -5675,7 +5774,7 @@ export class WorldScene extends Phaser.Scene {
         this.buildRotation,
         tx,
         ty,
-        [...existingFences, previewBuilding],
+        [...existingStructures, previewBuilding],
         false
       );
     } else {
@@ -6023,6 +6122,40 @@ export class WorldScene extends Phaser.Scene {
           this.isPlacementPinned = true;
           this.updateBuildPreview(nextTx, nextTy);
         }
+      } else if (isDecorativePathType(this.buildModeType)) {
+        const remainingPaths = this.inventorySystem.getItemCount(this.buildModeType);
+        if (remainingPaths <= 0) {
+          this.setBuildMode(null);
+        } else {
+          const placedType = this.buildModeType;
+          const nextTile = getNextContinuousPathTile(
+            this.mapSystem,
+            tx,
+            ty,
+            this.buildRotation,
+            (nx, ny) =>
+              this.buildingSystem.canPlaceBuilding(
+                placedType,
+                nx,
+                ny,
+                this.mapSystem,
+                { x: this.playerTileX, y: this.playerTileY },
+                remotePositions,
+                npcPositions,
+                resourcePositions,
+                undefined,
+                {
+                  ownerId: effectiveOwnerId,
+                  checkLandOwnership: true,
+                  crops: this.networkSystem?.farmCropTiles,
+                }
+              ).valid
+          );
+          const nextTx = nextTile ? nextTile.tileX : tx;
+          const nextTy = nextTile ? nextTile.tileY : ty;
+          this.isPlacementPinned = true;
+          this.updateBuildPreview(nextTx, nextTy);
+        }
       } else if (!this.inventorySystem.hasItem(this.buildModeType, 1)) {
         this.setBuildMode(null);
       } else {
@@ -6185,6 +6318,7 @@ export class WorldScene extends Phaser.Scene {
       this.preSitTile = { x: this.lastValidWalkableX, y: this.lastValidWalkableY };
     }
 
+    this.stowWaterBucket();
     this.smoothMoveX = 0;
     this.smoothMoveY = 0;
     this.isMoving = false;
@@ -6455,6 +6589,7 @@ export class WorldScene extends Phaser.Scene {
     }
 
     const actionTool = WorldScene.getToolForResourceNode(node.type);
+    this.stowWaterBucket();
     this.isGathering = true;
     this.currentGatheringNode = node;
     this.gatherActionTool = actionTool;
@@ -6652,6 +6787,7 @@ export class WorldScene extends Phaser.Scene {
       this.playerDirection = dy >= 0 ? 'down' : 'up';
     }
 
+    this.stowWaterBucket();
     const sessionId = `fish_${Date.now()}_${++this.fishingSessionSeq}`;
     this.fishingState = {
       sessionId,
@@ -7561,20 +7697,33 @@ export class WorldScene extends Phaser.Scene {
       }
       this.syncLayerTransformsToBase(this.playerClothingLayerSlots, this.playerSprite, playerDepth);
 
-      const hasBucketWater =
-        this.networkSystem.playerWaterUnits > 0 &&
-        !this.isGathering &&
-        !this.fishingState &&
-        !this.localSeatedBenchId &&
-        time >= this.localCombatSwingUntil;
+      const blockedByOtherAction =
+        this.isGathering ||
+        Boolean(this.fishingState) ||
+        Boolean(this.localSeatedBenchId) ||
+        Boolean(this.buildModeType) ||
+        Boolean(this.activeSeedItemId) ||
+        time < this.localCombatSwingUntil;
+      const bucketTick = resolveWaterBucketTick(
+        this.waterBucketState,
+        this.networkSystem.playerWaterUnits,
+        time,
+        blockedByOtherAction
+      );
+      this.waterBucketState = bucketTick.nextState;
       if (this.playerWaterBadgeSprite) {
-        if (hasBucketWater) {
-          const bx = pScreenX + (this.playerDirection === 'left' ? -13 : 13);
-          const by = pScreenY + 2;
+        if (bucketTick.visible) {
+          const walkBob = this.isMoving ? Math.sin(time * 0.018) * 1.4 : Math.sin(time * 0.004) * 0.45;
+          const dirOffset = this.playerDirection === 'left' ? -13 : 13;
+          const bx = pScreenX + dirOffset;
+          const by = pScreenY + 2 + walkBob;
+          const tiltAngle = this.waterBucketState.phase === 'watering' ? (this.playerDirection === 'left' ? -12 : 12) : 0;
           this.playerWaterBadgeSprite.setPosition(bx, by);
+          this.playerWaterBadgeSprite.setAngle(tiltAngle);
           this.playerWaterBadgeSprite.setDepth(playerDepth + 2);
           this.playerWaterBadgeSprite.setVisible(true);
         } else {
+          this.playerWaterBadgeSprite.setAngle(0);
           this.playerWaterBadgeSprite.setVisible(false);
         }
       }
@@ -8633,6 +8782,7 @@ export class WorldScene extends Phaser.Scene {
       if (Math.abs(dy) > 0.02) this.playerDirection = dy >= 0 ? 'down' : 'up';
     }
 
+    this.stowWaterBucket();
     const hasSpear = this.inventorySystem.hasItem('hunting_spear', 1);
     const weaponItemId = hasSpear ? 'hunting_spear' : this.playerProfile.currentTool || 'axe_basic';
     this.localCombatTool = hasSpear ? 'spear' : 'hunt';
@@ -8838,6 +8988,9 @@ export class WorldScene extends Phaser.Scene {
   }
 
   public setPlantingSeed(seedItemId: CropSeedItemId | null): void {
+    if (seedItemId) {
+      this.stowWaterBucket();
+    }
     if (seedItemId && this.selectiveWateringActive) {
       this.setSelectiveWateringMode(false);
     }
@@ -9008,6 +9161,10 @@ export class WorldScene extends Phaser.Scene {
 
     const res = await this.networkSystem.fetchWaterFromWell();
     if (res.ok) {
+      this.waterBucketState = transitionBucketOnWellFetch(
+        res.waterUnits || this.networkSystem.playerWaterUnits,
+        this.time?.now ?? Date.now()
+      );
       SoundSynth.playWater();
       this.spawnCropActionEffects(FARMING_SERVICE_ZONE.well.tileX, FARMING_SERVICE_ZONE.well.tileY, 'water');
       this.spawnFloatingText(
@@ -9066,6 +9223,9 @@ export class WorldScene extends Phaser.Scene {
     if (enabled) {
       if (this.buildModeType) this.setBuildMode(null);
       if (this.activeSeedItemId) this.setPlantingSeed(null);
+      this.waterBucketState = transitionBucketOnWateringMode(true, this.networkSystem?.playerWaterUnits ?? 0);
+    } else {
+      this.stowWaterBucket();
     }
     this.selectiveWateringActive = enabled;
     this.selectedWaterTiles.clear();
@@ -9300,6 +9460,7 @@ export class WorldScene extends Phaser.Scene {
         '#38bdf8'
       );
       this.setSelectiveWateringMode(false);
+      this.stowWaterBucket();
     } else {
       SoundSynth.playRustle();
       this.spawnFloatingText(
@@ -9346,6 +9507,10 @@ export class WorldScene extends Phaser.Scene {
       const spec = getCropById(crop.cropId);
       SoundSynth.playWater();
       this.spawnCropActionEffects(crop.tx, crop.ty, 'water');
+      this.waterBucketState = transitionBucketOnWateringComplete(
+        this.networkSystem.playerWaterUnits,
+        this.time?.now ?? Date.now()
+      );
       this.spawnFloatingText(
         crop.tx,
         crop.ty,

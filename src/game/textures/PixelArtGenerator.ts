@@ -84,6 +84,7 @@ export class PixelArtGenerator {
     this.createStep14ScenicProps(textures);
     this.createActionToolAndParticleSprites(textures);
     this.createStep65CountrysideAndDecorSprites(textures);
+    this.createStep68DecorativePathSprites(textures);
   }
 
   // Draw smooth seamless isometric diamond without perimeter outline or skirt seams
@@ -11989,6 +11990,323 @@ export class PixelArtGenerator {
       ctx.fillStyle = '#16a34a';
       ctx.fillRect(21, 15, 6, 3);
       textures.addCanvas('obj_countryside_clay_pots', c);
+    }
+  }
+
+  // 29. Step 68 Natural Decorative Paths (Isometric 4-neighbor auto-tiling m0..m15 x 2 orientations)
+  private static createStep68DecorativePathSprites(textures: Phaser.Textures.TextureManager) {
+    if (textures.exists('obj_path_dirt_natural_m0_r0')) return;
+
+    const W = 68;
+    const H = 36;
+    const cx = 34;
+    const cy = 18;
+
+    // Neighbor vector offsets from center toward isometric tile edge midpoints (extended slightly for seamless overlap)
+    const ARMS: ReadonlyArray<{ bit: number; dx: number; dy: number }> = [
+      { bit: 1, dx: -17.5, dy: -8.8 }, // NW (tx - 1, ty)
+      { bit: 2, dx: 17.5, dy: -8.8 },  // NE (tx, ty - 1)
+      { bit: 4, dx: 17.5, dy: 8.8 },   // SE (tx + 1, ty)
+      { bit: 8, dx: -17.5, dy: 8.8 },  // SW (tx, ty + 1)
+    ];
+
+    const makePathCanvas = (): [HTMLCanvasElement, CanvasRenderingContext2D] => {
+      const c = document.createElement('canvas');
+      c.width = W;
+      c.height = H;
+      return [c, c.getContext('2d')!];
+    };
+
+    const cloneCanvas = (source: HTMLCanvasElement): HTMLCanvasElement => {
+      const [copy, copyCtx] = makePathCanvas();
+      copyCtx.drawImage(source, 0, 0);
+      return copy;
+    };
+
+    const drawGrassTuft = (ctx: CanvasRenderingContext2D, gx: number, gy: number, seed: number) => {
+      ctx.fillStyle = seed % 2 === 0 ? '#4d7c2b' : '#3f6823';
+      ctx.fillRect(Math.round(gx - 1), Math.round(gy), 2.5, 1.4);
+      ctx.fillStyle = seed % 2 === 0 ? '#79b545' : '#659e38';
+      ctx.fillRect(Math.round(gx - 0.5), Math.round(gy - 1.6), 1.1, 2);
+      ctx.fillRect(Math.round(gx + 1), Math.round(gy - 1), 1, 1.4);
+    };
+
+    // --- 1) Natural Dirt Path ---
+    const drawDirtPath = (mask: number, orient: 0 | 1): HTMLCanvasElement => {
+      const [c, ctx] = makePathCanvas();
+
+      // Soft soil border base (organic curves, zero harsh blocky edges)
+      const paintDirtShape = (scale: number, fill: string, alpha = 1) => {
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = fill;
+        const hubRx = (mask === 0 ? 15.5 : 14.5) * scale;
+        const hubRy = (mask === 0 ? 8.2 : 7.8) * scale;
+        const hubAngle = mask === 0 ? (orient === 0 ? 0.35 : -0.35) : 0;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, hubRx, hubRy, hubAngle, 0, Math.PI * 2);
+        ctx.fill();
+
+        for (const arm of ARMS) {
+          if ((mask & arm.bit) === 0) continue;
+          const midX = cx + arm.dx * 0.55;
+          const midY = cy + arm.dy * 0.55;
+          const endX = cx + arm.dx;
+          const endY = cy + arm.dy;
+          ctx.lineCap = 'round';
+          ctx.lineWidth = 14.2 * scale;
+          ctx.strokeStyle = fill;
+          ctx.beginPath();
+          ctx.moveTo(cx, cy);
+          ctx.quadraticCurveTo(midX, midY + (arm.bit % 3 === 0 ? 0.7 : -0.7), endX, endY);
+          ctx.stroke();
+        }
+        ctx.restore();
+      };
+
+      // Outer damp earth rim, warm mid-earth, sunlit worn center
+      paintDirtShape(1.06, '#5f4126', 0.55);
+      paintDirtShape(0.96, '#875f3b', 0.96);
+      paintDirtShape(0.72, '#a3774c', 0.92);
+      paintDirtShape(0.42, '#b98c5f', 0.65);
+
+      // Subtle worn soil mottling & tiny natural pebbles
+      const pebbles: Array<[number, number, string]> =
+        orient === 0
+          ? [
+              [cx - 6, cy - 2, '#6b4d32'],
+              [cx + 5, cy + 2, '#c59b6d'],
+              [cx - 2, cy + 4, '#78716c'],
+              [cx + 8, cy - 3, '#a8a29e'],
+            ]
+          : [
+              [cx + 5, cy - 2, '#6b4d32'],
+              [cx - 6, cy + 2, '#c59b6d'],
+              [cx + 2, cy + 4, '#78716c'],
+              [cx - 8, cy - 3, '#a8a29e'],
+            ];
+      for (const [px, py, col] of pebbles) {
+        ctx.fillStyle = col;
+        ctx.beginPath();
+        ctx.ellipse(px, py, 1.5, 0.9, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Grass blades along unconnected borders for lived-in countryside feel
+      for (const arm of ARMS) {
+        if ((mask & arm.bit) !== 0) continue;
+        drawGrassTuft(ctx, cx + arm.dx * 0.68, cy + arm.dy * 0.68, arm.bit + orient);
+      }
+
+      return c;
+    };
+
+    // --- 2) Rustic Stone Path (Irregular Natural Flagstones + Mossy Crevices) ---
+    const drawStonePath = (mask: number, orient: 0 | 1): HTMLCanvasElement => {
+      const [c, ctx] = makePathCanvas();
+
+      // Earthy moss-dirt bed underneath flagstones
+      ctx.save();
+      ctx.fillStyle = 'rgba(72, 58, 42, 0.68)';
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, 15.5, 8.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      for (const arm of ARMS) {
+        if ((mask & arm.bit) === 0) continue;
+        ctx.strokeStyle = 'rgba(72, 58, 42, 0.68)';
+        ctx.lineCap = 'round';
+        ctx.lineWidth = 12.5;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx + arm.dx, cy + arm.dy);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      const drawFlagstone = (
+        sx: number,
+        sy: number,
+        rx: number,
+        ry: number,
+        angle: number,
+        col: string
+      ) => {
+        ctx.save();
+        ctx.translate(sx, sy);
+        ctx.rotate(angle);
+        // Crevice shadow under stone
+        ctx.fillStyle = '#3f3a34';
+        ctx.beginPath();
+        ctx.ellipse(0.3, 0.85, rx + 0.6, ry + 0.45, 0, 0, Math.PI * 2);
+        ctx.fill();
+        // Main irregular stone body
+        ctx.fillStyle = col;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+        ctx.fill();
+        // Top-left sunlit face highlight
+        ctx.fillStyle = 'rgba(255, 250, 240, 0.24)';
+        ctx.beginPath();
+        ctx.ellipse(-rx * 0.2, -ry * 0.25, rx * 0.52, ry * 0.4, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      };
+
+      // Hub flagstones (varied irregular shapes & tones, shifted by orient)
+      if (orient === 0) {
+        drawFlagstone(cx - 5.5, cy - 2.2, 5.4, 3.0, -0.25, '#9b9387');
+        drawFlagstone(cx + 5.8, cy - 1.6, 4.8, 2.7, 0.3, '#847c70');
+        drawFlagstone(cx + 0.5, cy + 2.8, 6.2, 3.3, 0.1, '#a69d90');
+        drawFlagstone(cx - 8.2, cy + 2.5, 3.8, 2.1, -0.15, '#787166');
+      } else {
+        drawFlagstone(cx + 4.8, cy - 2.5, 5.2, 2.9, 0.25, '#9b9387');
+        drawFlagstone(cx - 5.6, cy - 1.2, 4.7, 2.6, -0.28, '#877e72');
+        drawFlagstone(cx - 0.5, cy + 3.0, 5.9, 3.1, -0.12, '#a69d90');
+        drawFlagstone(cx + 8.0, cy + 2.2, 3.9, 2.1, 0.2, '#787166');
+      }
+
+      // Arm stepping stones reaching each connected neighbor
+      for (const arm of ARMS) {
+        if ((mask & arm.bit) === 0) continue;
+        const ax = cx + arm.dx * 0.62;
+        const ay = cy + arm.dy * 0.62;
+        const bx = cx + arm.dx * 0.94;
+        const by = cy + arm.dy * 0.94;
+        drawFlagstone(ax, ay, 4.9, 2.6, arm.bit % 2 === 0 ? 0.28 : -0.28, '#8d8579');
+        drawFlagstone(bx, by, 4.0, 2.2, arm.bit % 2 === 0 ? -0.18 : 0.18, '#9a9285');
+      }
+
+      // Moss accents in crevices & grass tufts on unconnected outer sides
+      ctx.fillStyle = '#65943c';
+      ctx.fillRect(Math.round(cx - 1), Math.round(cy - 1), 2, 1.5);
+      ctx.fillStyle = '#7bb04c';
+      ctx.fillRect(Math.round(cx + 3), Math.round(cy + 1), 2, 1.2);
+      for (const arm of ARMS) {
+        if ((mask & arm.bit) !== 0) continue;
+        drawGrassTuft(ctx, cx + arm.dx * 0.66, cy + arm.dy * 0.66, arm.bit + orient);
+      }
+
+      return c;
+    };
+
+    // --- 3) Rustic Wooden Walkway (Weathered Timber Planks + Stringer Rails) ---
+    const drawWoodWalkway = (mask: number, orient: 0 | 1): HTMLCanvasElement => {
+      const [c, ctx] = makePathCanvas();
+
+      // Determine axis preference: NW-SE (bits 1|4) vs NE-SW (bits 2|8)
+      const hasNwSe = (mask & (1 | 4)) !== 0;
+      const hasNeSw = (mask & (2 | 8)) !== 0;
+      const primaryAxis: 'nw_se' | 'ne_sw' =
+        hasNwSe && !hasNeSw ? 'nw_se' : hasNeSw && !hasNwSe ? 'ne_sw' : orient === 0 ? 'nw_se' : 'ne_sw';
+
+      const drawPlankSegment = (
+        x0: number,
+        y0: number,
+        x1: number,
+        y1: number,
+        axis: 'nw_se' | 'ne_sw',
+        plankCount: number
+      ) => {
+        // Cross vector perpendicular to walkway direction in iso plane
+        const [px, py] = axis === 'nw_se' ? [7.6, -3.8] : [7.6, 3.8];
+
+        // Dark cedar stringer sleeper rails underneath planks
+        ctx.strokeStyle = '#3e1e09';
+        ctx.lineWidth = 2.4;
+        ctx.lineCap = 'round';
+        for (const railSide of [-0.62, 0.62]) {
+          ctx.beginPath();
+          ctx.moveTo(x0 + px * railSide, y0 + py * railSide + 1.2);
+          ctx.lineTo(x1 + px * railSide, y1 + py * railSide + 1.2);
+          ctx.stroke();
+        }
+
+        const tones = ['#9c5d2c', '#884e23', '#ad6c37', '#945628'];
+        for (let i = 0; i < plankCount; i++) {
+          const t = plankCount === 1 ? 0.5 : (i + 0.5) / plankCount;
+          const mx = x0 + (x1 - x0) * t;
+          const my = y0 + (y1 - y0) * t;
+          const jitter = ((i + (axis === 'nw_se' ? 0 : 1)) % 3 - 1) * 0.45;
+
+          // Plank drop shadow
+          ctx.strokeStyle = '#3b1906';
+          ctx.lineWidth = 4.2;
+          ctx.lineCap = 'butt';
+          ctx.beginPath();
+          ctx.moveTo(mx - px * (0.95 + jitter * 0.05), my - py * (0.95 + jitter * 0.05) + 1.1);
+          ctx.lineTo(mx + px * (0.95 - jitter * 0.05), my + py * (0.95 - jitter * 0.05) + 1.1);
+          ctx.stroke();
+
+          // Warm varied wood plank face
+          ctx.strokeStyle = tones[i % tones.length];
+          ctx.lineWidth = 3.2;
+          ctx.beginPath();
+          ctx.moveTo(mx - px * (0.92 + jitter * 0.05), my - py * (0.92 + jitter * 0.05));
+          ctx.lineTo(mx + px * (0.92 - jitter * 0.05), my + py * (0.92 - jitter * 0.05));
+          ctx.stroke();
+
+          // Subtle wood grain highlight & iron nails
+          ctx.strokeStyle = 'rgba(253, 224, 172, 0.25)';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(mx - px * 0.55, my - py * 0.55 - 0.5);
+          ctx.lineTo(mx + px * 0.45, my + py * 0.45 - 0.5);
+          ctx.stroke();
+
+          ctx.fillStyle = '#292524';
+          ctx.fillRect(Math.round(mx - px * 0.62), Math.round(my - py * 0.62 - 0.4), 1.2, 1.2);
+          ctx.fillRect(Math.round(mx + px * 0.62), Math.round(my + py * 0.62 - 0.4), 1.2, 1.2);
+        }
+      };
+
+      // Center hub deck (2..3 planks)
+      if (primaryAxis === 'nw_se') {
+        drawPlankSegment(cx - 9.5, cy - 4.8, cx + 9.5, cy + 4.8, 'nw_se', 3);
+      } else {
+        drawPlankSegment(cx + 9.5, cy - 4.8, cx - 9.5, cy + 4.8, 'ne_sw', 3);
+      }
+
+      // Arm extensions toward connected neighbors
+      for (const arm of ARMS) {
+        if ((mask & arm.bit) === 0) continue;
+        const armAxis: 'nw_se' | 'ne_sw' = arm.bit === 1 || arm.bit === 4 ? 'nw_se' : 'ne_sw';
+        drawPlankSegment(
+          cx + arm.dx * 0.35,
+          cy + arm.dy * 0.35,
+          cx + arm.dx * 1.0,
+          cy + arm.dy * 1.0,
+          armAxis,
+          2
+        );
+      }
+
+      // Tiny grass sprigs beside open plank edges
+      for (const arm of ARMS) {
+        if ((mask & arm.bit) !== 0) continue;
+        drawGrassTuft(ctx, cx + arm.dx * 0.66, cy + arm.dy * 0.66, arm.bit + orient);
+      }
+
+      return c;
+    };
+
+    const generators = [
+      { type: 'path_dirt_natural' as const, fn: drawDirtPath },
+      { type: 'path_stone_rustic' as const, fn: drawStonePath },
+      { type: 'path_wood_walkway' as const, fn: drawWoodWalkway },
+    ];
+
+    for (const { type, fn } of generators) {
+      for (let mask = 0; mask < 16; mask++) {
+        for (const orient of [0, 1] as const) {
+          const texKey = `obj_${type}_m${mask}_r${orient}`;
+          if (!textures.exists(texKey)) {
+            textures.addCanvas(texKey, fn(mask, orient));
+          }
+        }
+      }
+      const fallback = textures.get(`obj_${type}_m0_r0`).getSourceImage() as HTMLCanvasElement;
+      if (!textures.exists(`obj_${type}`)) textures.addCanvas(`obj_${type}`, cloneCanvas(fallback));
+      if (!textures.exists(`bld_${type}`)) textures.addCanvas(`bld_${type}`, cloneCanvas(fallback));
     }
   }
 }

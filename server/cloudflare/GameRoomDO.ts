@@ -22,6 +22,7 @@ import {
   isLampBuildingType,
   normalizeFenceRotation,
 } from '../../src/game/systems/FenceTopology';
+import { isDecorativePathType } from '../../src/game/systems/PathTopology';
 import {
   createAuthoritativeServerMap,
   findAttachableCornerPost,
@@ -2505,7 +2506,10 @@ export class GameRoomDO {
           tileY: Math.round(building.tileY),
           ownerId: playerId,
           placedBy: authoritativePlacedBy,
-          rotation: isFenceBuildingType(building.type) ? normalizeFenceRotation(building.rotation) : 0,
+          rotation:
+            isFenceBuildingType(building.type) || isDecorativePathType(building.type)
+              ? normalizeFenceRotation(building.rotation)
+              : 0,
           ...(isFenceGateType(building.type)
             ? { isOpen: isMove ? Boolean(prevBuilding?.isOpen) : Boolean(building.isOpen) }
             : {}),

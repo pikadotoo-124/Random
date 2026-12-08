@@ -11,6 +11,7 @@ import {
   isFenceGateType,
   isLampBuildingType,
 } from '../game/systems/FenceTopology';
+import { isDecorativePathType } from '../game/systems/PathTopology';
 import { BuildingType, PlacedBuilding } from '../game/types';
 import { UI_THEME } from './uiTheme';
 
@@ -69,7 +70,7 @@ export const BuildingManageModal: React.FC<BuildingManageModalProps> = ({
                 </span>
                 <span>•</span>
                 <span>{info.size}</span>
-                {isFenceBuildingType(building.type) && (
+                {(isFenceBuildingType(building.type) || isDecorativePathType(building.type)) && (
                   <>
                     <span>•</span>
                     <span className="text-amber-300">
@@ -164,7 +165,7 @@ export const BuildingManageModal: React.FC<BuildingManageModalProps> = ({
                 >
                   <Move size={16} className="text-sky-400" />
                   <span>
-                    {isFenceBuildingType(building.type)
+                    {isFenceBuildingType(building.type) || isDecorativePathType(building.type)
                       ? 'နေရာရွှေ့ / လှည့်မည်'
                       : 'အဆောက်အအုံ နေရာရွှေ့ပြောင်းမည်'}
                   </span>

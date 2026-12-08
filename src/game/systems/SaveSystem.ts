@@ -22,6 +22,7 @@ import {
 import { BuildingSystem } from './BuildingSystem';
 import { ClothingSystem } from './ClothingSystem';
 import { isFenceBuildingType, isFenceGateType, isLampBuildingType } from './FenceTopology';
+import { isDecorativePathType } from './PathTopology';
 
 export const CURRENT_SAVE_VERSION = 2;
 
@@ -333,7 +334,10 @@ export class SaveSystem {
               ...b,
               width: b.width || fp.width,
               height: b.height || fp.height,
-              rotation: isFenceBuildingType(b.type) ? BuildingSystem.normalizeRotation(b.rotation) : 0,
+              rotation:
+                isFenceBuildingType(b.type) || isDecorativePathType(b.type)
+                  ? BuildingSystem.normalizeRotation(b.rotation)
+                  : 0,
               ...(isFenceGateType(b.type) ? { isOpen: Boolean(b.isOpen) } : {}),
               ...(b.type === 'fence_corner_post' && isLampBuildingType(b.attachedLampType)
                 ? { attachedLampType: b.attachedLampType }

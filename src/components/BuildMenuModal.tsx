@@ -222,6 +222,11 @@ export const BuildMenuModal: React.FC<BuildMenuModalProps> = ({
                   🏡 Homestead District (X: 40–114, Y: 40–114) အတွင်း မြေလွတ်နေရာများတွင်သာ ဆောက်လုပ်နိုင်ပါသည်။
                 </span>
               )}
+              {activeCategory === 'garden_decor' && (
+                <span className="block text-[11px] text-amber-200/95 mt-1">
+                  🛤️ သဘာဝမြေလမ်း၊ ကျောက်ပြားလမ်းနှင့် သစ်သားလျှောက်လမ်းများသည် ဘေးချင်းကပ်လမ်းများနှင့် အလိုအလျောက် ချိတ်ဆက်ကာ ဖြတ်လျှောက်နိုင်ပြီး [R] ဖြင့် လှည့်နိုင်သည်။ (ပြင်/ဖျက်ရန် Right-Click သို့မဟုတ် လမ်းပေါ်ရပ်၍ နှိပ်ပါ)
+                </span>
+              )}
             </div>
 
             {!isNearWorkbench && onGuideToCraftStation && activeCategory === 'tools_weapons' && (

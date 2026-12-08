@@ -11,6 +11,7 @@ import {
 import { MAP_CONFIG } from '../../src/game/constants';
 import { ClothingSystem } from '../../src/game/systems/ClothingSystem';
 import { isFenceBuildingType, isFenceGateType, isLampBuildingType, normalizeFenceRotation } from '../../src/game/systems/FenceTopology';
+import { isDecorativePathType } from '../../src/game/systems/PathTopology';
 import { VALID_BUILDING_TYPES, getAuthoritativeFootprint } from '../../src/game/systems/LandOwnershipSystem';
 import {
   BuildingType,
@@ -361,9 +362,10 @@ export function validateAndSanitizeClientSaveBody(params: {
       tileY,
       width: fp.width,
       height: fp.height,
-      rotation: isFenceBuildingType(type)
-        ? normalizeFenceRotation(typeof b.rotation === 'number' ? b.rotation : undefined)
-        : 0,
+      rotation:
+        isFenceBuildingType(type) || isDecorativePathType(type)
+          ? normalizeFenceRotation(typeof b.rotation === 'number' ? b.rotation : undefined)
+          : 0,
       ...(isFenceGateType(type) ? { isOpen: Boolean(b.isOpen) } : {}),
       ...(type === 'fence_corner_post' && isLampBuildingType(b.attachedLampType as string | undefined)
         ? { attachedLampType: b.attachedLampType as PlacedBuilding['attachedLampType'] }

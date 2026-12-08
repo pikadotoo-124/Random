@@ -1137,6 +1137,36 @@ export const ITEMS: Record<ItemId, ItemDefinition> = {
     buyPrice: 300,
     maxStack: 20,
   },
+  path_dirt_natural: {
+    id: 'path_dirt_natural',
+    name: 'သဘာဝမြေလမ်း (Natural Dirt Path)',
+    category: 'building',
+    description: 'အိမ်ရှေ့နှင့် ခြံဝင်းအတွင်း သဘာဝကျကျ ခင်းကျင်းနိုင်သော ဖြတ်လျှောက်နိုင်သည့် မြေသားလမ်း (၁×၁)။ ဘေးကပ်လျက်လမ်းများနှင့် အလိုအလျောက် ချိတ်ဆက်ပေးသည်။',
+    icon: '🟤',
+    sellPrice: 3,
+    buyPrice: 6,
+    maxStack: 99,
+  },
+  path_stone_rustic: {
+    id: 'path_stone_rustic',
+    name: 'ကျောက်ပြားလမ်း (Rustic Stone Path)',
+    category: 'building',
+    description: 'ပုံစံမတူသော ကျောက်ပြားများနှင့် ရေညှိစိမ်းများဖြင့် ခင်းကျင်းနိုင်သော ဖြတ်လျှောက်နိုင်သည့် ကျောက်လမ်း (၁×၁)။',
+    icon: '🪨',
+    sellPrice: 5,
+    buyPrice: 10,
+    maxStack: 99,
+  },
+  path_wood_walkway: {
+    id: 'path_wood_walkway',
+    name: 'သစ်သားလျှောက်လမ်း (Rustic Wooden Walkway)',
+    category: 'building',
+    description: 'ရေကန်စပ်၊ ဥယျာဉ်နှင့် အိမ်အဝင်အထွက်များတွင် ခင်းကျင်းနိုင်သော ဖြတ်လျှောက်နိုင်သည့် သစ်သားပြားလမ်း (၁×၁)။',
+    icon: '🪵',
+    sellPrice: 6,
+    buyPrice: 12,
+    maxStack: 99,
+  },
   ...(Object.fromEntries(
     CROP_CATALOG_LIST.flatMap((crop) => [
       [
@@ -1239,6 +1269,9 @@ export const MERCHANT_CATALOG: ShopCatalogEntry[] = [
   { id: 'decor_water_barrel', price: 22, category: 'decoration' },
   { id: 'decor_produce_crates', price: 25, category: 'decoration' },
   { id: 'house_sign', price: 300, category: 'decoration' },
+  { id: 'path_dirt_natural', price: 6, category: 'decoration' },
+  { id: 'path_stone_rustic', price: 10, category: 'decoration' },
+  { id: 'path_wood_walkway', price: 12, category: 'decoration' },
 
   // 3. Garden & Plants (Flowers, Trees, Bushes, Garden Pebbles & Flower Baskets)
   { id: 'decor_flower_pot', price: 15, category: 'garden_plants' },
@@ -1494,6 +1527,33 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
     resultCount: 1,
     ingredients: [{ item: 'fish', quantity: 1 }],
     requiresCampfire: true,
+  },
+  {
+    id: 'craft_path_dirt_natural',
+    resultItem: 'path_dirt_natural',
+    resultCount: 4,
+    ingredients: [
+      { item: 'fiber', quantity: 2 },
+      { item: 'stone', quantity: 1 },
+    ],
+  },
+  {
+    id: 'craft_path_stone_rustic',
+    resultItem: 'path_stone_rustic',
+    resultCount: 4,
+    ingredients: [
+      { item: 'stone', quantity: 2 },
+      { item: 'fiber', quantity: 1 },
+    ],
+  },
+  {
+    id: 'craft_path_wood_walkway',
+    resultItem: 'path_wood_walkway',
+    resultCount: 4,
+    ingredients: [
+      { item: 'wood', quantity: 2 },
+      { item: 'fiber', quantity: 1 },
+    ],
   },
 ];
 

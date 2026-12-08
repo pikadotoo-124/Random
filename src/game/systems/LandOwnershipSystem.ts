@@ -112,6 +112,9 @@ export const VALID_BUILDING_TYPES = new Set<BuildingType>([
   'decor_water_barrel',
   'decor_produce_crates',
   'house_sign',
+  'path_dirt_natural',
+  'path_stone_rustic',
+  'path_wood_walkway',
 ]);
 
 export function findAttachableCornerPost(

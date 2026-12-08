@@ -11,6 +11,7 @@ import {
   isFenceGateType,
   isLampBuildingType,
 } from './FenceTopology';
+import { isDecorativePathType } from './PathTopology';
 import { InventorySystem } from './InventorySystem';
 import {
   canOwnerModifyBuilding,
@@ -126,9 +127,9 @@ export class BuildingSystem {
           }
         }
 
-        // 2. Check if Player is currently standing on the footprint (Prevent self-trapping bug!)
-        // If attaching a lamp onto an existing solid corner post, skip distance/self check because corner post already exists
-        if (playerPos && !attachableCorner) {
+        // 2. Check if Player is currently standing on the footprint (Prevent self-trapping bug for solid buildings)
+        // Walkable non-solid structures (e.g. decorative paths) and attached corner lamps can never trap the player
+        if (playerPos && !attachableCorner && !BuildingSystem.isNonSolidBuilding(type)) {
           const pIntX = Math.round(playerPos.x);
           const pIntY = Math.round(playerPos.y);
           if (pIntX === tx && pIntY === ty) {
@@ -269,7 +270,10 @@ export class BuildingSystem {
       tileY,
       width,
       height,
-      rotation: isFenceBuildingType(type) ? BuildingSystem.normalizeRotation(rotation) : 0,
+      rotation:
+        isFenceBuildingType(type) || isDecorativePathType(type)
+          ? BuildingSystem.normalizeRotation(rotation)
+          : 0,
       isOpen: isFenceGateType(type) ? false : undefined,
       ownerId,
       placedBy: playerName,
@@ -343,7 +347,7 @@ export class BuildingSystem {
     // Set new coordinates & rotation
     building.tileX = newTx;
     building.tileY = newTy;
-    if (isFenceBuildingType(building.type) && newRotation !== undefined) {
+    if ((isFenceBuildingType(building.type) || isDecorativePathType(building.type)) && newRotation !== undefined) {
       building.rotation = BuildingSystem.normalizeRotation(newRotation);
     }
 
@@ -431,7 +435,10 @@ export class BuildingSystem {
         ...b,
         width: b.width || fp.width,
         height: b.height || fp.height,
-        rotation: isFenceBuildingType(b.type) ? BuildingSystem.normalizeRotation(b.rotation) : 0,
+        rotation:
+          isFenceBuildingType(b.type) || isDecorativePathType(b.type)
+            ? BuildingSystem.normalizeRotation(b.rotation)
+            : 0,
         isOpen: isFenceGateType(b.type) ? Boolean(b.isOpen) : undefined,
         ...(b.type === 'fence_corner_post' && isLampBuildingType(b.attachedLampType)
           ? { attachedLampType: b.attachedLampType }

@@ -7,6 +7,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Compass, RotateCcw, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { FARM_PLOTS, TOWN_PROTECTED_BOUNDS, WORLD_COMPASS, ZONE_SIGNPOSTS } from '../game/constants';
 import { isFenceBuildingType } from '../game/systems/FenceTopology';
+import { isDecorativePathType } from '../game/systems/PathTopology';
 import { MapSystem } from '../game/systems/MapSystem';
 import { FarmPlotOwnersMap, PlacedBuilding, ResourceNode } from '../game/types';
 import { UI_THEME } from './uiTheme';
@@ -152,6 +153,8 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
     for (const b of placedBuildings) {
       ctx.fillStyle = b.type.startsWith('house')
         ? '#f97316'
+        : isDecorativePathType(b.type)
+        ? '#a88463'
         : b.type.startsWith('decor_')
         ? '#ec4899'
         : isFenceBuildingType(b.type)
