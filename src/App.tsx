@@ -16,6 +16,7 @@ import { ClothingShopModal } from './components/ClothingShopModal';
 import { FarmPlotPurchaseModal } from './components/FarmPlotPurchaseModal';
 import { FoodCraftingModal } from './components/FoodCraftingModal';
 import { InventoryModal } from './components/InventoryModal';
+import { LoadingScreen } from './components/LoadingScreen';
 import { LoginScreen } from './components/LoginScreen';
 import { MobileControls } from './components/MobileControls';
 import { PlayerProfileModal, PublicPlayerProfileModal } from './components/PlayerProfileModal';
@@ -982,14 +983,14 @@ function GamePlay() {
       {/* 1. Phaser 3 Canvas Viewport */}
       <div id="phaser-canvas-container" className="absolute inset-0 w-full h-full" />
 
-      {/* 1B. Non-blocking World Boot Indicator (never steals joystick touch/pointer events) */}
+      {/* 1B. Non-blocking Official Artwork Loading Screen while Phaser WorldScene boots */}
       {!isWorldReady && (
-        <div className="pointer-events-none fixed inset-0 z-10 flex items-center justify-center bg-stone-950/70">
-          <div className="flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-[#181511]/95 border border-[#4a4134] shadow-2xl text-xs font-semibold text-stone-200">
-            <Loader2 size={16} className="animate-spin text-amber-400 shrink-0" />
-            <span>ကမ္ဘာကြီး ပြင်ဆင်နေသည်...</span>
-          </div>
-        </div>
+        <LoadingScreen
+          progress={85}
+          statusText="ကမ္ဘာကြီး ပြင်ဆင်နေသည်..."
+          nonBlocking
+          zIndexClass="z-40"
+        />
       )}
 
       {/* 2. Top Navigation, Simplified Player Info & Unified Expandable Main HUD */}
@@ -1935,14 +1936,14 @@ function RootContainer() {
 
   // 1. Wait for Auth AND Cloud Save hydration before mounting Character Select or GamePlay
   if (loading || (user && !banStatus?.banned && profile && !gameState && !cloudLoadError)) {
-    return (
-      <div className="w-screen h-[100dvh] flex flex-col items-center justify-center bg-[#14120f] text-stone-200 gap-3 select-none px-4 text-center">
-        <Loader2 size={36} className="animate-spin text-amber-400" />
-        <div className="text-sm font-semibold leading-snug text-stone-200">
-          Random City Cloud သို့ ချိတ်ဆက်နေသည်...
-        </div>
-      </div>
-    );
+    const progress = !user ? 25 : !profile ? 45 : 65;
+    const statusText = !user
+      ? 'အကောင့် အချက်အလက် စစ်ဆေးနေသည်...'
+      : !profile
+      ? 'ကစားသမား ပရိုဖိုင် ရယူနေသည်...'
+      : 'Random City Cloud သို့ ချိတ်ဆက်နေသည်...';
+
+    return <LoadingScreen progress={progress} statusText={statusText} />;
   }
 
   // 2. Unauthenticated: Display Google Login Screen
