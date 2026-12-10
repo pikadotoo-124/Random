@@ -12,12 +12,14 @@ import {
 } from '../../firebase/cloudSaveService';
 import { MAP_CONFIG, STARTER_TOOLS, isStarterTool } from '../constants';
 import {
+  DEFAULT_VOICE_PRIVACY_SETTINGS,
   FacingDirection,
   InventorySlot,
   PlacedBuilding,
   PlayerProfile,
   PlayerStats,
   PlayerWorldChanges,
+  normalizeVoicePrivacySettings,
 } from '../types';
 import { BuildingSystem } from './BuildingSystem';
 import { ClothingSystem } from './ClothingSystem';
@@ -400,6 +402,8 @@ export class SaveSystem {
         ? Math.max(MAP_CONFIG.MIN_Y, Math.min(MAP_CONFIG.MAX_Y, Math.round(raw.position.tileY * 100) / 100))
         : base.position.tileY;
 
+    const voicePrivacy = normalizeVoicePrivacySettings(raw.player?.voicePrivacy);
+
     return {
       version: CURRENT_SAVE_VERSION,
       lastSaved: typeof raw.lastSaved === 'number' && raw.lastSaved > 0 ? raw.lastSaved : Date.now(),
@@ -413,6 +417,7 @@ export class SaveSystem {
         facingDirection,
         ownedClothing,
         equippedClothing,
+        voicePrivacy,
       },
       position: {
         tileX: safeTileX,
@@ -1021,6 +1026,7 @@ export class SaveSystem {
         facingDirection: 'down',
         ownedClothing: [],
         equippedClothing: {},
+        voicePrivacy: { ...DEFAULT_VOICE_PRIVACY_SETTINGS },
       },
       position: { tileX: 30, tileY: 30, facingDirection: 'down' },
       inventory: {

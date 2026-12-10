@@ -2491,6 +2491,266 @@ export class FarmPlotServerLedger {
   }
 
   /**
+   * Computes exact number of additional inventory slots needed beyond maxSlots
+   * to fit all gift parcel items simultaneously, accounting for partial stack merges.
+   */
+  public static calculateParcelSlotsNeeded(
+    currentSlots: readonly InventorySlot[],
+    items: ReadonlyArray<{ itemId: string; quantity: number }>,
+    maxSlots = MAX_INVENTORY_SLOTS
+  ): number {
+    const sim = cloneSlots(currentSlots);
+    for (const entry of items) {
+      const def = (ITEMS as Record<string, (typeof ITEMS)[ItemId] | undefined>)[entry.itemId];
+      const qty = Math.floor(Number.isFinite(entry.quantity) ? entry.quantity : 0);
+      if (!def || qty <= 0) continue;
+
+      let remaining = qty;
+      for (const slot of sim) {
+        if (slot.item === entry.itemId && slot.quantity < def.maxStack) {
+          const space = def.maxStack - slot.quantity;
+          const add = Math.min(space, remaining);
+          slot.quantity += add;
+          remaining -= add;
+          if (remaining <= 0) break;
+        }
+      }
+
+      while (remaining > 0) {
+        const chunk = Math.min(def.maxStack, remaining);
+        sim.push({ item: entry.itemId as ItemId, quantity: chunk });
+        remaining -= chunk;
+      }
+    }
+    return Math.max(0, sim.length - maxSlots);
+  }
+
+  /**
+   * Atomically verifies and deducts gift items from sender inventory, persists economy,
+   * and executes parcel storage commit with rollback on failure.
+   */
+  public async applyGiftDeductAtomic(params: {
+    uid: string;
+    items: ReadonlyArray<{ itemId: ItemId; quantity: number }>;
+    commitParcel: () => Promise<void>;
+    persist?: (economy: EconomyPersistPayload) => Promise<void>;
+  }): Promise<{
+    ok: boolean;
+    code?: string;
+    reason?: string;
+    inventorySlots: InventorySlot[];
+  }> {
+    const { uid, items, commitParcel, persist } = params;
+
+    if (!this.verifiedInventoryUids.has(uid) || !this.playerInventories.has(uid)) {
+      return {
+        ok: false,
+        code: 'LEDGER_UNVERIFIED',
+        reason: 'Inventory စာရင်း အတည်ပြုနေဆဲ ဖြစ်ပါသည်',
+        inventorySlots: this.getPlayerInventory(uid),
+      };
+    }
+
+    if (this.inFlightEconomyPlayers.has(uid)) {
+      return {
+        ok: false,
+        code: 'TRADE_IN_PROGRESS',
+        reason: 'စာရင်းလုပ်ဆောင်နေဆဲ ဖြစ်ပါသည် (ခဏစောင့်ပါ)',
+        inventorySlots: this.getPlayerInventory(uid),
+      };
+    }
+
+    this.inFlightEconomyPlayers.add(uid);
+    const prevInv = cloneSlots(this.playerInventories.get(uid)!);
+    const workingInv = cloneSlots(prevInv);
+
+    try {
+      const requiredTotals = new Map<ItemId, number>();
+      for (const item of items) {
+        const qty = Math.floor(item.quantity);
+        if (qty <= 0) {
+          return {
+            ok: false,
+            code: 'INVALID_QUANTITY',
+            reason: 'ပစ္စည်းအရေအတွက် မမှန်ကန်ပါ',
+            inventorySlots: cloneSlots(prevInv),
+          };
+        }
+        requiredTotals.set(item.itemId, (requiredTotals.get(item.itemId) ?? 0) + qty);
+      }
+
+      for (const [itemId, qty] of requiredTotals.entries()) {
+        if (!hasItemInSlots(workingInv, itemId, qty)) {
+          return {
+            ok: false,
+            code: 'INSUFFICIENT_ITEMS',
+            reason: 'အိတ်ထဲတွင် လက်ဆောင်ပေးပို့ရန် ပစ္စည်းအရေအတွက် မလုံလောက်ပါ',
+            inventorySlots: cloneSlots(prevInv),
+          };
+        }
+      }
+
+      for (const [itemId, qty] of requiredTotals.entries()) {
+        if (!removeItemFromSlots(workingInv, itemId, qty)) {
+          return {
+            ok: false,
+            code: 'INSUFFICIENT_ITEMS',
+            reason: 'အိတ်ထဲတွင် လက်ဆောင်ပေးပို့ရန် ပစ္စည်းအရေအတွက် မလုံလောက်ပါ',
+            inventorySlots: cloneSlots(prevInv),
+          };
+        }
+      }
+
+      this.playerInventories.set(uid, workingInv);
+
+      if (persist) {
+        try {
+          await persist(this.getEconomyPersistPayload());
+        } catch {
+          this.playerInventories.set(uid, prevInv);
+          return {
+            ok: false,
+            code: 'PERSIST_FAILED',
+            reason: 'ပစ္စည်းစာရင်း သိမ်းဆည်းရာတွင် အမှားဖြစ်ပေါ်ခဲ့ပါသည်',
+            inventorySlots: cloneSlots(prevInv),
+          };
+        }
+      }
+
+      try {
+        await commitParcel();
+      } catch {
+        this.playerInventories.set(uid, prevInv);
+        if (persist) {
+          await persist(this.getEconomyPersistPayload()).catch(() => undefined);
+        }
+        return {
+          ok: false,
+          code: 'PERSIST_FAILED',
+          reason: 'လက်ဆောင်ပါဆယ် ပေးပို့သိမ်းဆည်းရာတွင် အမှားဖြစ်ပေါ်ခဲ့ပါသည်',
+          inventorySlots: cloneSlots(prevInv),
+        };
+      }
+
+      return {
+        ok: true,
+        inventorySlots: cloneSlots(workingInv),
+      };
+    } finally {
+      this.inFlightEconomyPlayers.delete(uid);
+    }
+  }
+
+  /**
+   * Atomically pre-checks 48-slot bag space for ALL items in a mailbox parcel,
+   * returns exact slotsNeeded on overflow without mutating state, or grants items + commits parcel claim.
+   */
+  public async applyGiftClaimAtomic(params: {
+    uid: string;
+    items: ReadonlyArray<{ itemId: ItemId; quantity: number }>;
+    commitParcelClaim: () => Promise<void>;
+    rollbackParcelClaim?: () => Promise<void>;
+    persist?: (economy: EconomyPersistPayload) => Promise<void>;
+  }): Promise<{
+    ok: boolean;
+    code?: string;
+    reason?: string;
+    slotsNeeded?: number;
+    inventorySlots: InventorySlot[];
+  }> {
+    const { uid, items, commitParcelClaim, rollbackParcelClaim, persist } = params;
+
+    if (!this.verifiedInventoryUids.has(uid) || !this.playerInventories.has(uid)) {
+      return {
+        ok: false,
+        code: 'LEDGER_UNVERIFIED',
+        reason: 'Inventory စာရင်း အတည်ပြုနေဆဲ ဖြစ်ပါသည်',
+        inventorySlots: this.getPlayerInventory(uid),
+      };
+    }
+
+    if (this.inFlightEconomyPlayers.has(uid)) {
+      return {
+        ok: false,
+        code: 'TRADE_IN_PROGRESS',
+        reason: 'စာရင်းလုပ်ဆောင်နေဆဲ ဖြစ်ပါသည် (ခဏစောင့်ပါ)',
+        inventorySlots: this.getPlayerInventory(uid),
+      };
+    }
+
+    this.inFlightEconomyPlayers.add(uid);
+    const prevInv = cloneSlots(this.playerInventories.get(uid)!);
+    const workingInv = cloneSlots(prevInv);
+
+    try {
+      const slotsNeeded = FarmPlotServerLedger.calculateParcelSlotsNeeded(
+        workingInv,
+        items,
+        MAX_INVENTORY_SLOTS
+      );
+      if (slotsNeeded > 0) {
+        return {
+          ok: false,
+          code: 'INVENTORY_FULL',
+          slotsNeeded,
+          reason: `🎒 အိတ်ထဲတွင် နေရာလွတ် ${slotsNeeded} ကွက် ထပ်မံလိုအပ်ပါသည် — ပစ္စည်းအချို့ ရှင်းလင်းပြီးမှ ထုတ်ယူပါ`,
+          inventorySlots: cloneSlots(prevInv),
+        };
+      }
+
+      for (const entry of items) {
+        if (!addItemToSlots(workingInv, entry.itemId, entry.quantity, MAX_INVENTORY_SLOTS)) {
+          return {
+            ok: false,
+            code: 'INVENTORY_FULL',
+            slotsNeeded: Math.max(1, slotsNeeded),
+            reason: '🎒 အိတ်ထဲတွင် နေရာလွတ်မရှိပါ',
+            inventorySlots: cloneSlots(prevInv),
+          };
+        }
+      }
+
+      this.playerInventories.set(uid, workingInv);
+
+      try {
+        await commitParcelClaim();
+      } catch {
+        this.playerInventories.set(uid, prevInv);
+        return {
+          ok: false,
+          code: 'PERSIST_FAILED',
+          reason: 'ပါဆယ်ထုတ်ယူမှု သိမ်းဆည်းရာတွင် အမှားဖြစ်ပေါ်ခဲ့ပါသည်',
+          inventorySlots: cloneSlots(prevInv),
+        };
+      }
+
+      if (persist) {
+        try {
+          await persist(this.getEconomyPersistPayload());
+        } catch {
+          this.playerInventories.set(uid, prevInv);
+          if (rollbackParcelClaim) {
+            await rollbackParcelClaim().catch(() => undefined);
+          }
+          return {
+            ok: false,
+            code: 'PERSIST_FAILED',
+            reason: 'အိတ်ပစ္စည်း သိမ်းဆည်းရာတွင် အမှားဖြစ်ပေါ်ခဲ့ပါသည်',
+            inventorySlots: cloneSlots(prevInv),
+          };
+        }
+      }
+
+      return {
+        ok: true,
+        inventorySlots: cloneSlots(workingInv),
+      };
+    } finally {
+      this.inFlightEconomyPlayers.delete(uid);
+    }
+  }
+
+  /**
    * Atomically refills the player's carried water bucket from the Stone Well up to their plot-scaled capacity.
    */
   public async fetchWaterFromWellAtomic(params: {

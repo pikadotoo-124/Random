@@ -168,69 +168,97 @@ export const ChatBox: React.FC<ChatBoxProps> = ({
                 </p>
               </div>
             ) : (
-              onlineListState.players.map((peer) => (
-                <div
-                  key={peer.id}
-                  className="flex items-center gap-2.5 p-2 rounded-xl bg-[#14120f]/85 border border-[#2f2820]"
-                >
-                  <div className="relative w-9 h-9 rounded-lg bg-[#27221b] border border-[#4a3f32] flex items-center justify-center shrink-0 overflow-hidden">
-                    <CharacterOutfitPreviewCanvas
-                      gender={peer.gender}
-                      equipped={peer.equippedClothing || {}}
-                      className="w-9 h-12 object-cover object-top scale-125 pointer-events-none"
-                    />
-                    <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-400 border border-[#14120f]" />
-                  </div>
+              onlineListState.players.map((peer) => {
+                const callsDisabled = peer.acceptsVoiceCalls === false;
+                const peerBusy = Boolean(peer.isInVoiceCall);
+                const canCallPeer = canInitiateVoiceCall && !callsDisabled && !peerBusy;
 
-                  <div className="min-w-0 flex-1">
-                    <div className="text-xs font-bold text-white truncate">{peer.name}</div>
-                    <div className="text-[10px] text-emerald-300 font-medium">Online</div>
-                  </div>
+                return (
+                  <div
+                    key={peer.id}
+                    className="flex items-center gap-2.5 p-2 rounded-xl bg-[#14120f]/85 border border-[#2f2820]"
+                  >
+                    <div className="relative w-9 h-9 rounded-lg bg-[#27221b] border border-[#4a3f32] flex items-center justify-center shrink-0 overflow-hidden">
+                      <CharacterOutfitPreviewCanvas
+                        gender={peer.gender}
+                        equipped={peer.equippedClothing || {}}
+                        className="w-9 h-12 object-cover object-top scale-125 pointer-events-none"
+                      />
+                      <span
+                        className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full border border-[#14120f] ${
+                          peerBusy ? 'bg-amber-400' : 'bg-emerald-400'
+                        }`}
+                      />
+                    </div>
 
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    {onOpenPlayerProfile && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onOpenPlayerProfile({
-                            targetId: peer.id,
-                            name: peer.name,
-                            gender: peer.gender,
-                            equippedClothing: peer.equippedClothing,
-                            equippedTitle: peer.equippedTitle ?? null,
-                          })
-                        }
-                        aria-label={`${peer.name} ပရိုဖိုင်`}
-                        title="Public Profile ကြည့်မည်"
-                        className="min-h-[34px] px-2.5 py-1 rounded-lg bg-[#27221b] border border-[#453c30] hover:border-amber-400/50 text-[11px] font-semibold text-stone-200 hover:text-white inline-flex items-center gap-1 cursor-pointer transition whitespace-nowrap"
-                      >
-                        <User size={12} />
-                        <span>Profile</span>
-                      </button>
-                    )}
-
-                    {onStartVoiceCall && (
-                      <button
-                        type="button"
-                        disabled={!canInitiateVoiceCall}
-                        onClick={() => onStartVoiceCall(peer)}
-                        aria-label={`${peer.name} Voice Call`}
-                        title={
-                          canInitiateVoiceCall
-                            ? 'Voice Call ခေါ်ဆိုမည်'
-                            : 'လက်ရှိ Voice Call တစ်ခု ပြောဆိုနေပါသည်'
-                        }
-                        className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap ${
-                          canInitiateVoiceCall ? UI_THEME.primaryGreenBtn : UI_THEME.disabledBtn
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-bold text-white truncate">{peer.name}</div>
+                      <div
+                        className={`text-[10px] font-medium ${
+                          peerBusy
+                            ? 'text-amber-300'
+                            : callsDisabled
+                            ? 'text-stone-400'
+                            : 'text-emerald-300'
                         }`}
                       >
-                        <Phone size={12} />
-                        <span>Voice Call</span>
-                      </button>
-                    )}
+                        {peerBusy
+                          ? 'Busy (In Call)'
+                          : callsDisabled
+                          ? 'Online · Calls Disabled'
+                          : 'Online'}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {onOpenPlayerProfile && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenPlayerProfile({
+                              targetId: peer.id,
+                              name: peer.name,
+                              gender: peer.gender,
+                              equippedClothing: peer.equippedClothing,
+                              equippedTitle: peer.equippedTitle ?? null,
+                            })
+                          }
+                          aria-label={`${peer.name} ပရိုဖိုင်`}
+                          title="Public Profile ကြည့်မည်"
+                          className="min-h-[34px] px-2.5 py-1 rounded-lg bg-[#27221b] border border-[#453c30] hover:border-amber-400/50 text-[11px] font-semibold text-stone-200 hover:text-white inline-flex items-center gap-1 cursor-pointer transition whitespace-nowrap"
+                        >
+                          <User size={12} />
+                          <span>Profile</span>
+                        </button>
+                      )}
+
+                      {onStartVoiceCall && (
+                        <button
+                          type="button"
+                          disabled={!canCallPeer}
+                          onClick={() => onStartVoiceCall(peer)}
+                          aria-label={`${peer.name} ${callsDisabled ? 'Calls Disabled' : 'Voice Call'}`}
+                          title={
+                            callsDisabled
+                              ? 'ဤကစားသမားသည် Voice Call လက်ခံမှု ပိတ်ထားပါသည်'
+                              : peerBusy
+                              ? 'ဤကစားသမားသည် အခြား Call တစ်ခုတွင် ရှိနေပါသည်'
+                              : canInitiateVoiceCall
+                              ? 'Voice Call ခေါ်ဆိုမည်'
+                              : 'လက်ရှိ Voice Call တစ်ခု ပြောဆိုနေပါသည်'
+                          }
+                          className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap ${
+                            canCallPeer ? UI_THEME.primaryGreenBtn : UI_THEME.disabledBtn
+                          }`}
+                        >
+                          <Phone size={12} />
+                          <span>{callsDisabled ? 'Calls Disabled' : 'Voice Call'}</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
-                </div>
-              ))
+                );
+              })
             )}
           </div>
         ) : (

@@ -36,6 +36,9 @@ export interface LandmarkPropSpec {
   shadowScale: [number, number];
   hasLanternGlow?: boolean;
   glowOffsetY?: number;
+  glowScale?: number;
+  hasWaterReflection?: boolean;
+  reflectionOffsetY?: number;
 }
 
 /**
@@ -107,32 +110,49 @@ export const STEP7_LANDMARK_PROPS: LandmarkPropSpec[] = [
 ];
 
 /**
- * Step 14: Curated Cozy Fishing Pier & Scenic Bridge Overlook Props.
- * Every prop sits on a wing/corner tile or sandy shore entrance, keeping walkways and lakeside fishing tiles unobstructed.
+ * Step 14 & Step 71: Curated Cozy Fishing Pier, Waterfront Gazebo Pavilion & Scenic Bridge/Shoreline Props.
+ * Static world environment ONLY (never stored in player save data).
+ * Every prop sits on a wing/corner tile or shoreline flank, keeping main walkways, double benches & fishing tiles unobstructed.
  */
 export const STEP14_SCENIC_PROPS: LandmarkPropSpec[] = [
-  // 1. Mirror Lake East Grand Pier (2x3 head at 29..30, 60..62) — double-seater bench handled by LAKESIDE_DOUBLE_BENCHES
-  { tx: 30, ty: 60, tex: 'obj_pier_pergola', originY: 0.88, solid: true, protectedProp: true, shadowScale: [1.2, 0.78], hasLanternGlow: true, glowOffsetY: -34 },
-  { tx: 35, ty: 60, tex: 'obj_pier_planter', originY: 0.86, solid: true, protectedProp: true, shadowScale: [0.85, 0.56] },
+  // 1. Mirror Lake East Grand Waterfront Plaza (4x5 deck + fishing balcony; benches at 30,62 & 29,59)
+  { tx: 28, ty: 60, tex: 'obj_waterfront_gazebo', originY: 0.85, solid: true, protectedProp: true, shadowScale: [1.55, 0.95], hasLanternGlow: true, glowOffsetY: -28, glowScale: 1.38, hasWaterReflection: true, reflectionOffsetY: 36 },
+  { tx: 32, ty: 60, tex: 'obj_pier_flower_planter', originY: 0.86, solid: true, protectedProp: true, shadowScale: [0.85, 0.56] },
+  { tx: 30, ty: 59, tex: 'obj_lakeside_post_lantern', originY: 0.9, solid: true, protectedProp: true, shadowScale: [0.75, 0.5], hasLanternGlow: true, glowOffsetY: -28, glowScale: 1.05, hasWaterReflection: true, reflectionOffsetY: 32 },
+  { tx: 27, ty: 63, tex: 'obj_lakeside_post_lantern', originY: 0.9, solid: true, protectedProp: true, shadowScale: [0.75, 0.5], hasLanternGlow: true, glowOffsetY: -28, glowScale: 1.05, hasWaterReflection: true, reflectionOffsetY: 32 },
+  { tx: 30, ty: 63, tex: 'obj_pier_flower_planter', originY: 0.86, solid: true, protectedProp: true, shadowScale: [0.85, 0.56] },
+  { tx: 35, ty: 60, tex: 'obj_pier_flower_planter', originY: 0.86, solid: true, protectedProp: true, shadowScale: [0.85, 0.56] },
+  { tx: 35, ty: 62, tex: 'obj_waterfront_signpost', originY: 0.9, solid: true, protectedProp: true, shadowScale: [0.78, 0.5] },
+  { tx: 33, ty: 59, tex: 'obj_lakeside_stones_reeds', originY: 0.8, solid: false, protectedProp: true, shadowScale: [0.9, 0.52] },
+  { tx: 34, ty: 63, tex: 'obj_lakeside_stones_reeds', originY: 0.8, solid: false, protectedProp: true, shadowScale: [0.9, 0.52] },
 
-  // 2. Mirror Lake North Cove Pier (2x3 head at 14..15, 55..57) — double-seater bench handled by LAKESIDE_DOUBLE_BENCHES
-  { tx: 15, ty: 55, tex: 'obj_lantern', originY: 0.9, solid: true, protectedProp: true, shadowScale: [0.75, 0.5], hasLanternGlow: true, glowOffsetY: -24 },
-  { tx: 9, ty: 55, tex: 'obj_pier_planter', originY: 0.86, solid: true, protectedProp: true, shadowScale: [0.85, 0.56] },
+  // 2. Mirror Lake North Cove Pier (2x3 head at 14..15, 55..57)
+  { tx: 15, ty: 55, tex: 'obj_lakeside_post_lantern', originY: 0.9, solid: true, protectedProp: true, shadowScale: [0.75, 0.5], hasLanternGlow: true, glowOffsetY: -28, glowScale: 1.02, hasWaterReflection: true, reflectionOffsetY: 32 },
+  { tx: 9, ty: 55, tex: 'obj_pier_flower_planter', originY: 0.86, solid: true, protectedProp: true, shadowScale: [0.85, 0.56] },
 
-  // 3. Emerald Glade Pavilion Pier (3x2 head at 81..83, 23..24) — double-seater bench handled by LAKESIDE_DOUBLE_BENCHES
-  { tx: 83, ty: 23, tex: 'obj_pier_pergola', originY: 0.88, solid: true, protectedProp: true, shadowScale: [1.2, 0.78], hasLanternGlow: true, glowOffsetY: -34 },
-  { tx: 81, ty: 28, tex: 'obj_pier_planter', originY: 0.86, solid: true, protectedProp: true, shadowScale: [0.85, 0.56] },
+  // 3. Emerald Glade Pavilion Pier (5x3 head at 80..84, 22..24; bench at 83,24)
+  { tx: 81, ty: 22, tex: 'obj_waterfront_gazebo', originY: 0.85, solid: true, protectedProp: true, shadowScale: [1.55, 0.95], hasLanternGlow: true, glowOffsetY: -28, glowScale: 1.32, hasWaterReflection: true, reflectionOffsetY: 36 },
+  { tx: 84, ty: 22, tex: 'obj_lakeside_post_lantern', originY: 0.9, solid: true, protectedProp: true, shadowScale: [0.75, 0.5], hasLanternGlow: true, glowOffsetY: -28, glowScale: 1.04, hasWaterReflection: true, reflectionOffsetY: 32 },
+  { tx: 80, ty: 24, tex: 'obj_pier_flower_planter', originY: 0.86, solid: true, protectedProp: true, shadowScale: [0.85, 0.56] },
+  { tx: 84, ty: 24, tex: 'obj_pier_flower_planter', originY: 0.86, solid: true, protectedProp: true, shadowScale: [0.85, 0.56] },
+  { tx: 81, ty: 28, tex: 'obj_pier_flower_planter', originY: 0.86, solid: true, protectedProp: true, shadowScale: [0.85, 0.56] },
+  { tx: 83, ty: 28, tex: 'obj_waterfront_signpost', originY: 0.9, solid: true, protectedProp: true, shadowScale: [0.78, 0.5] },
 
-  // 4. Highland Spring Alpine Pier (3x2 head at 14..16, 15..16) — double-seater bench handled by LAKESIDE_DOUBLE_BENCHES
-  { tx: 16, ty: 15, tex: 'obj_lantern', originY: 0.9, solid: true, protectedProp: true, shadowScale: [0.75, 0.5], hasLanternGlow: true, glowOffsetY: -24 },
-  { tx: 14, ty: 19, tex: 'obj_pier_planter', originY: 0.86, solid: true, protectedProp: true, shadowScale: [0.85, 0.56] },
+  // 4. Highland Spring Alpine Pier (3x2 head at 14..16, 15..16)
+  { tx: 16, ty: 15, tex: 'obj_lakeside_post_lantern', originY: 0.9, solid: true, protectedProp: true, shadowScale: [0.75, 0.5], hasLanternGlow: true, glowOffsetY: -28, glowScale: 1.02, hasWaterReflection: true, reflectionOffsetY: 32 },
+  { tx: 14, ty: 19, tex: 'obj_pier_flower_planter', originY: 0.86, solid: true, protectedProp: true, shadowScale: [0.85, 0.56] },
 
-  // 5. Silverbrook Grand Bridge Overlook Deck (88..91, 69) — double-seater bench handled by LAKESIDE_DOUBLE_BENCHES
-  { tx: 91, ty: 69, tex: 'obj_lantern', originY: 0.9, solid: true, protectedProp: true, shadowScale: [0.75, 0.5], hasLanternGlow: true, glowOffsetY: -24 },
+  // 5. Silverbrook Grand Bridge Overlook Deck (88..91, 69)
+  { tx: 91, ty: 69, tex: 'obj_lakeside_post_lantern', originY: 0.9, solid: true, protectedProp: true, shadowScale: [0.75, 0.5], hasLanternGlow: true, glowOffsetY: -28, glowScale: 1.04, hasWaterReflection: true, reflectionOffsetY: 32 },
 
-  // 6. Mirror Lake West Sunset Pier (-15..-11, 62..64) — double-seater bench handled by LAKESIDE_DOUBLE_BENCHES
-  { tx: -12, ty: 62, tex: 'obj_pier_pergola', originY: 0.88, solid: true, protectedProp: true, shadowScale: [1.2, 0.78], hasLanternGlow: true, glowOffsetY: -34 },
-  { tx: -17, ty: 62, tex: 'obj_pier_planter', originY: 0.86, solid: true, protectedProp: true, shadowScale: [0.85, 0.56] },
+  // 6. Mirror Lake West Sunset Cove Waterfront Plaza (4x5 head at -12..-9, 61..65; bench at -12,64)
+  { tx: -10, ty: 62, tex: 'obj_waterfront_gazebo', originY: 0.85, solid: true, protectedProp: true, shadowScale: [1.55, 0.95], hasLanternGlow: true, glowOffsetY: -28, glowScale: 1.32, hasWaterReflection: true, reflectionOffsetY: 36 },
+  { tx: -12, ty: 61, tex: 'obj_pier_flower_planter', originY: 0.86, solid: true, protectedProp: true, shadowScale: [0.85, 0.56] },
+  { tx: -9, ty: 61, tex: 'obj_lakeside_post_lantern', originY: 0.9, solid: true, protectedProp: true, shadowScale: [0.75, 0.5], hasLanternGlow: true, glowOffsetY: -28, glowScale: 1.04, hasWaterReflection: true, reflectionOffsetY: 32 },
+  { tx: -9, ty: 65, tex: 'obj_lakeside_post_lantern', originY: 0.9, solid: true, protectedProp: true, shadowScale: [0.75, 0.5], hasLanternGlow: true, glowOffsetY: -28, glowScale: 1.04, hasWaterReflection: true, reflectionOffsetY: 32 },
+  { tx: -12, ty: 65, tex: 'obj_pier_flower_planter', originY: 0.86, solid: true, protectedProp: true, shadowScale: [0.85, 0.56] },
+  { tx: -17, ty: 62, tex: 'obj_pier_flower_planter', originY: 0.86, solid: true, protectedProp: true, shadowScale: [0.85, 0.56] },
+  { tx: -17, ty: 64, tex: 'obj_waterfront_signpost', originY: 0.9, solid: true, protectedProp: true, shadowScale: [0.78, 0.5] },
 ];
 
 export class WorldComposition {
@@ -178,24 +198,44 @@ export class WorldComposition {
     return { openMask, frontRailMask, isAbutmentEnd };
   }
   /**
-   * Computes timber bridge approach overlays where earthen roads meet wooden bridges.
+   * Computes timber & stone bridge approach overlays where roads, trails, and longitudinal riverbanks meet wooden bridges.
    */
   public static getBridgeApproachOverlays(mapSystem: MapSystem): BridgeApproachOverlay[] {
     const overlays: BridgeApproachOverlay[] = [];
+    const dirs: ReadonlyArray<{
+      dx: number;
+      dy: number;
+      key: BridgeApproachOverlay['key'];
+    }> = [
+      { dx: -1, dy: 0, key: 'fx_bridge_approach_nw' },
+      { dx: 0, dy: -1, key: 'fx_bridge_approach_ne' },
+      { dx: 1, dy: 0, key: 'fx_bridge_approach_se' },
+      { dx: 0, dy: 1, key: 'fx_bridge_approach_sw' },
+    ];
+
     for (let ty = mapSystem.minY; ty <= mapSystem.maxY; ty++) {
       for (let tx = mapSystem.minX; tx <= mapSystem.maxX; tx++) {
-        if (mapSystem.getTile(tx, ty) !== 'dirt') continue;
-        if (mapSystem.isTileInBounds(tx - 1, ty) && mapSystem.getTile(tx - 1, ty) === 'bridge') {
-          overlays.push({ tx, ty, key: 'fx_bridge_approach_nw' });
-        }
-        if (mapSystem.isTileInBounds(tx, ty - 1) && mapSystem.getTile(tx, ty - 1) === 'bridge') {
-          overlays.push({ tx, ty, key: 'fx_bridge_approach_ne' });
-        }
-        if (mapSystem.isTileInBounds(tx + 1, ty) && mapSystem.getTile(tx + 1, ty) === 'bridge') {
-          overlays.push({ tx, ty, key: 'fx_bridge_approach_se' });
-        }
-        if (mapSystem.isTileInBounds(tx, ty + 1) && mapSystem.getTile(tx, ty + 1) === 'bridge') {
-          overlays.push({ tx, ty, key: 'fx_bridge_approach_sw' });
+        const tile = mapSystem.getTile(tx, ty);
+        const isRoadOrTrail = tile === 'dirt' || tile === 'cobble';
+        const isNaturalBank = tile === 'sand' || tile === 'grass';
+        if (!isRoadOrTrail && !isNaturalBank) continue;
+
+        for (const { dx, dy, key } of dirs) {
+          const nx = tx + dx;
+          const ny = ty + dy;
+          if (!mapSystem.isTileInBounds(nx, ny) || mapSystem.getTile(nx, ny) !== 'bridge') continue;
+          if (isRoadOrTrail) {
+            overlays.push({ tx, ty, key });
+          } else {
+            // For sand/grass banks, only apply approach apron at longitudinal bridge end abutments (not pier flanks)
+            const isPier = mapSystem.pierTileKeys.has(`${nx}_${ny}`);
+            const continuesAlongAxis =
+              mapSystem.isTileInBounds(nx + dx, ny + dy) &&
+              mapSystem.getTile(nx + dx, ny + dy) === 'bridge';
+            if (!isPier && continuesAlongAxis) {
+              overlays.push({ tx, ty, key });
+            }
+          }
         }
       }
     }

@@ -57,6 +57,7 @@ import {
   transitionBucketOnWateringMode,
   transitionBucketOnWellFetch,
 } from '../farming/waterBucketState';
+import type { PlayerScreenAnchor } from '../farming/waterPromptPosition';
 import { getModularBuildingSpec } from '../data/BuildingCatalog';
 import { findAttachableCornerPost } from '../systems/LandOwnershipSystem';
 import {
@@ -294,8 +295,11 @@ export class WorldScene extends Phaser.Scene {
   private wateringOverlayGfx: Phaser.GameObjects.Graphics | null = null;
   private buildingSignLabels: Map<string, Phaser.GameObjects.Text> = new Map();
   private buildingLampOverlays: Map<string, Phaser.GameObjects.Image> = new Map();
+  private buildingMailBadges: Map<string, Phaser.GameObjects.Image> = new Map();
   private lastNearbyWaterPromptKey = '';
+  private lastWaterPromptAnchorKey = '';
   public onNearbyWaterPromptChange?: (prompt: NearbyPlotWaterPrompt | null) => void;
+  public onPlayerWaterPromptAnchorChange?: (anchor: PlayerScreenAnchor | null) => void;
   public onSelectiveWateringStateChange?: (state: {
     active: boolean;
     maxCapacity: number;
@@ -937,6 +941,7 @@ export class WorldScene extends Phaser.Scene {
   }) => void;
   public onPlacementNotice?: (message: string, tone?: 'info' | 'warning' | 'error') => void;
   public onSelectPlacedBuilding?: (building: PlacedBuilding) => void;
+  public onOpenMailbox?: (building: PlacedBuilding) => void;
   public onToggleGate?: (buildingId: string) => void;
   public onSelectFarmPlot?: (plot: FarmPlotDefinition) => void;
   public onSelectRemotePlayer?: (player: RemotePlayer) => void;
@@ -1069,6 +1074,7 @@ export class WorldScene extends Phaser.Scene {
     this.farmPlotSignSprites.clear();
     this.buildingSignLabels.clear();
     this.buildingLampOverlays.clear();
+    this.buildingMailBadges.clear();
     this.farmPlotOverlayGfx = null;
     this.wateringOverlayGfx = null;
     this.selectiveWateringActive = false;
@@ -1537,23 +1543,46 @@ export class WorldScene extends Phaser.Scene {
             }
           }
 
-          // Subtle warm abutment lantern glow at main bridge entrances for dusk/night ambiance
-          if (style === 'main' && isAbutmentEnd && (tx + ty) % 2 === 0) {
+          // Warm abutment lantern glow & subtle water shimmer at main and rustic bridge entrances for dusk/night ambiance
+          const shouldLightAbutment =
+            isAbutmentEnd &&
+            ((style === 'main' && (tx + ty) % 2 === 0) ||
+              (style === 'rustic' && Math.abs(tx * 3 + ty * 5) % 3 === 0));
+          if (shouldLightAbutment) {
+            const glowScale = style === 'main' ? 0.84 : 0.68;
             const abutmentGlow = this.add
-              .image(x, y - 4, 'fx_glow_warm')
+              .image(x, y - 5, 'fx_glow_warm')
               .setOrigin(0.5)
               .setDepth(24512)
               .setBlendMode(Phaser.BlendModes.ADD)
-              .setScale(0.76)
+              .setScale(glowScale)
               .setAlpha(0);
             this.townLights.push({
               sprite: abutmentGlow,
-              baseAlpha: 0.48,
-              baseScale: 0.76,
+              baseAlpha: style === 'main' ? 0.54 : 0.42,
+              baseScale: glowScale,
               flicker: true,
               alwaysWarmMin: 0,
               phase: tx * 0.61 + ty * 0.89,
             });
+
+            if (style === 'main' && this.textures.exists('fx_water_warm_reflection')) {
+              const bridgeRefl = this.add
+                .image(x - 2, y + 32, 'fx_water_warm_reflection')
+                .setOrigin(0.5)
+                .setDepth(-4.5)
+                .setBlendMode(Phaser.BlendModes.ADD)
+                .setScale(0.72)
+                .setAlpha(0);
+              this.townLights.push({
+                sprite: bridgeRefl,
+                baseAlpha: 0.30,
+                baseScale: 0.72,
+                flicker: true,
+                alwaysWarmMin: 0,
+                phase: tx * 0.43 + ty * 0.77,
+              });
+            }
           }
         }
 
@@ -2196,6 +2225,8 @@ export class WorldScene extends Phaser.Scene {
         return { tex: `obj_${type}`, originY: 0.9 };
       case 'house_sign':
         return { tex: 'obj_house_sign', originY: 46 / 52 };
+      case 'wooden_mailbox':
+        return { tex: 'obj_wooden_mailbox', originY: 48 / 56 };
       case 'decor_bench':
         return { tex: 'obj_bench', originY: 0.83 };
       case 'decor_stone_bench':
@@ -2776,20 +2807,40 @@ export class WorldScene extends Phaser.Scene {
       }
 
       if (spec.hasLanternGlow) {
+        const gScale = spec.glowScale ?? 1.02;
         const lanternGlow = this.add
           .image(p.x, p.y + 16 + (spec.glowOffsetY ?? -24), 'fx_glow_warm')
           .setOrigin(0.5)
           .setDepth(24512)
           .setBlendMode(Phaser.BlendModes.ADD)
-          .setScale(1.02)
+          .setScale(gScale)
           .setAlpha(0);
         this.townLights.push({
           sprite: lanternGlow,
-          baseAlpha: 0.72,
-          baseScale: 1.02,
+          baseAlpha: spec.glowScale && spec.glowScale > 1.2 ? 0.82 : 0.72,
+          baseScale: gScale,
           flicker: true,
           alwaysWarmMin: 0,
           phase: spec.tx * 0.7 + spec.ty * 1.1,
+        });
+      }
+
+      if (spec.hasWaterReflection && this.textures.exists('fx_water_warm_reflection')) {
+        const reflScale = spec.glowScale && spec.glowScale > 1.2 ? 0.92 : 0.74;
+        const waterReflection = this.add
+          .image(p.x - 4, p.y + (spec.reflectionOffsetY ?? 34), 'fx_water_warm_reflection')
+          .setOrigin(0.5)
+          .setDepth(-4.5)
+          .setBlendMode(Phaser.BlendModes.ADD)
+          .setScale(reflScale)
+          .setAlpha(0);
+        this.townLights.push({
+          sprite: waterReflection,
+          baseAlpha: spec.glowScale && spec.glowScale > 1.2 ? 0.36 : 0.30,
+          baseScale: reflScale,
+          flicker: true,
+          alwaysWarmMin: 0,
+          phase: spec.tx * 0.53 + spec.ty * 0.97,
         });
       }
     }
@@ -3197,6 +3248,12 @@ export class WorldScene extends Phaser.Scene {
       lampOverlay.destroy();
       this.buildingLampOverlays.delete(id);
     }
+    const mailBadge = this.buildingMailBadges.get(id);
+    if (mailBadge) {
+      this.tweens?.killTweensOf(mailBadge);
+      mailBadge.destroy();
+      this.buildingMailBadges.delete(id);
+    }
     this.destroyPlacedBuildingLights(id);
   }
 
@@ -3208,6 +3265,74 @@ export class WorldScene extends Phaser.Scene {
       if (label) {
         const ownerDisplay = (b.placedBy || 'ပိုင်ရှင်').trim() || 'ပိုင်ရှင်';
         label.setText(`🏡 ${ownerDisplay}`);
+      }
+    }
+  }
+
+  public refreshMailboxBadges(): void {
+    if (!this.add || !this.textures?.exists('obj_mailbox_mail_badge')) return;
+    const localUid = this.networkSystem?.localPlayerId || undefined;
+    const unclaimed = Math.max(0, Math.round(this.networkSystem?.unclaimedMailboxCount ?? 0));
+    const activeMailboxIds = new Set<string>();
+
+    for (const b of this.buildingSystem.buildings) {
+      if (b.type !== 'wooden_mailbox') continue;
+      const isMine = this.buildingSystem.isPersonalBuilding(
+        b,
+        localUid,
+        this.playerProfile?.name
+      );
+      if (!isMine || unclaimed <= 0) continue;
+
+      activeMailboxIds.add(b.id);
+      const fp = BuildingSystem.getFootprint(b.type);
+      const w = b.width || fp.width;
+      const h = b.height || fp.height;
+      const { x, y, depth } = this.getFootprintWorldPos(b.tileX, b.tileY, w, h);
+      const baseX = Math.round(x);
+      const baseY = Math.round(y - 52);
+      const badgeDepth = Math.max(depth + 20, 25040);
+
+      const existingBadge = this.buildingMailBadges.get(b.id);
+      if (existingBadge) {
+        const prevBaseY = Number(existingBadge.getData('baseY') ?? baseY);
+        const moved = Math.abs(existingBadge.x - baseX) > 1 || Math.abs(prevBaseY - baseY) > 1;
+        existingBadge.setDepth(badgeDepth);
+        if (moved) {
+          this.tweens?.killTweensOf(existingBadge);
+          existingBadge.setPosition(baseX, baseY);
+          existingBadge.setData('baseY', baseY);
+          this.tweens?.add({
+            targets: existingBadge,
+            y: baseY - 5,
+            duration: 900,
+            yoyo: true,
+            repeat: -1,
+            ease: 'Sine.easeInOut',
+          });
+        }
+      } else {
+        const badge = this.add.image(baseX, baseY, 'obj_mailbox_mail_badge');
+        badge.setOrigin(0.5, 1);
+        badge.setDepth(badgeDepth);
+        badge.setData('baseY', baseY);
+        this.buildingMailBadges.set(b.id, badge);
+        this.tweens?.add({
+          targets: badge,
+          y: baseY - 5,
+          duration: 900,
+          yoyo: true,
+          repeat: -1,
+          ease: 'Sine.easeInOut',
+        });
+      }
+    }
+
+    for (const [id, badge] of this.buildingMailBadges.entries()) {
+      if (!activeMailboxIds.has(id)) {
+        this.tweens?.killTweensOf(badge);
+        badge.destroy();
+        this.buildingMailBadges.delete(id);
       }
     }
   }
@@ -3343,6 +3468,8 @@ export class WorldScene extends Phaser.Scene {
         });
       }
     }
+
+    this.refreshMailboxBadges();
   }
 
   /**
@@ -4683,6 +4810,11 @@ export class WorldScene extends Phaser.Scene {
               this.playerTileY - (clickedBuilding.tileY + clickedBuilding.height / 2)
             );
             if (dist <= 3.5) {
+              if (clickedBuilding.type === 'wooden_mailbox') {
+                SoundSynth.playSuccess();
+                this.onOpenMailbox?.(clickedBuilding);
+                return;
+              }
               const isOwner = this.buildingSystem.isPersonalBuilding(
                 clickedBuilding,
                 this.networkSystem.localPlayerId || undefined,
@@ -6455,8 +6587,13 @@ export class WorldScene extends Phaser.Scene {
       return;
     }
 
-    // 3B. Placed Building check (Storage, Cottage, Fence, Lantern, Campfire)
+    // 3B. Placed Building check (Mailbox, Storage, Cottage, Fence, Lantern, Campfire)
     if (this.nearbyPlacedBuilding) {
+      if (this.nearbyPlacedBuilding.type === 'wooden_mailbox') {
+        SoundSynth.playSuccess();
+        this.onOpenMailbox?.(this.nearbyPlacedBuilding);
+        return;
+      }
       if (this.nearbyPlacedBuilding.type === 'storage_box') {
         SoundSynth.playSuccess();
         if (this.onOpenUIModal) this.onOpenUIModal('storage', this.nearbyPlacedBuilding);
@@ -7992,6 +8129,7 @@ export class WorldScene extends Phaser.Scene {
     // 4. Update Interaction Proximity Detection & Merchant Compass Guide
     this.checkNearbyInteractions();
     this.updateMerchantGuide();
+    this.emitPlayerWaterPromptAnchorIfNeeded(pScreenX, pScreenY);
 
     // 5. Notify React of player position ONLY on tile/zone change (eliminates 60fps React re-render storm!)
     const intX = Math.round(this.playerTileX);
@@ -8171,12 +8309,13 @@ export class WorldScene extends Phaser.Scene {
       };
     }
 
-    // D. Nearby Personal Placed Buildings & Nearby Interactive Fence Gates
+    // D. Nearby Personal Placed Buildings, Interactive Mailboxes & Fence Gates
     this.isNearCampfire = false;
     this.nearbyStorageChest = null;
     this.nearbyPlacedBuilding = null;
     this.nearbyGateBuilding = null;
     let closestGateDist = Number.POSITIVE_INFINITY;
+    let closestPlacedDist = Number.POSITIVE_INFINITY;
     for (const b of this.buildingSystem.buildings) {
       const centerX = b.tileX + b.width / 2;
       const centerY = b.tileY + b.height / 2;
@@ -8197,10 +8336,13 @@ export class WorldScene extends Phaser.Scene {
         }
         const bSpec = getModularBuildingSpec(b.type);
         const allowAutoWalkPrompt = !(bSpec.isNonSolid && bSpec.isInteractive === false);
-        if (isMine && allowAutoWalkPrompt) {
+        if ((isMine || b.type === 'wooden_mailbox') && allowAutoWalkPrompt && dist < closestPlacedDist) {
+          closestPlacedDist = dist;
           this.nearbyPlacedBuilding = b;
-          if (b.type === 'storage_box') {
+          if (isMine && b.type === 'storage_box') {
             this.nearbyStorageChest = b;
+          } else {
+            this.nearbyStorageChest = null;
           }
         }
       }
@@ -8410,19 +8552,42 @@ export class WorldScene extends Phaser.Scene {
       });
     } else if (this.nearbyPlacedBuilding) {
       const b = this.nearbyPlacedBuilding;
-      const bSpec = getModularBuildingSpec(b.type);
-      const attachedLampLabel =
-        b.type === 'fence_corner_post' && isLampBuildingType(b.attachedLampType)
-          ? ` (+ ${getModularBuildingSpec(b.attachedLampType).shortName})`
-          : '';
-      const bName = `${bSpec.title}${attachedLampLabel}`;
-      this.emitInteractionPrompt({
-        type: b.type === 'storage_box' ? 'storage' : 'building_manage',
-        title: bName,
-        subtitle: b.type === 'storage_box' ? 'သေတ္တာဖွင့်ရန်' : 'စီမံရန် / ရွှေ့ရန်',
-        actionKey: 'E',
-        targetId: `bld_${b.id}`,
-      });
+      if (b.type === 'wooden_mailbox') {
+        const isMine = this.buildingSystem.isPersonalBuilding(
+          b,
+          this.networkSystem.localPlayerId || undefined,
+          this.playerProfile.name
+        );
+        const ownerDisplay = (b.placedBy || 'ကစားသမား').trim() || 'ကစားသမား';
+        const mailCount = isMine ? this.networkSystem.unclaimedMailboxCount : 0;
+        this.emitInteractionPrompt({
+          type: 'mailbox',
+          title: isMine
+            ? mailCount > 0
+              ? `📬 စာတိုက်ပုံး (စာအသစ် ${mailCount} စောင်)`
+              : '📬 မိမိစာတိုက်ပုံး (Inbox)'
+            : `🎁 ${ownerDisplay} ထံ လက်ဆောင်ပေးပို့ရန်`,
+          subtitle: isMine
+            ? 'စာနှင့်လက်ဆောင်များ ဖွင့်ကြည့်ရန် [E] နှိပ်ပါ'
+            : 'စာတိုက်ပုံးဖွင့်၍ လက်ဆောင်ပေးပို့ရန် [E] နှိပ်ပါ',
+          actionKey: 'E',
+          targetId: `mailbox_${b.id}_${isMine ? mailCount : 'gift'}`,
+        });
+      } else {
+        const bSpec = getModularBuildingSpec(b.type);
+        const attachedLampLabel =
+          b.type === 'fence_corner_post' && isLampBuildingType(b.attachedLampType)
+            ? ` (+ ${getModularBuildingSpec(b.attachedLampType).shortName})`
+            : '';
+        const bName = `${bSpec.title}${attachedLampLabel}`;
+        this.emitInteractionPrompt({
+          type: b.type === 'storage_box' ? 'storage' : 'building_manage',
+          title: bName,
+          subtitle: b.type === 'storage_box' ? 'သေတ္တာဖွင့်ရန်' : 'စီမံရန် / ရွှေ့ရန်',
+          actionKey: 'E',
+          targetId: `bld_${b.id}`,
+        });
+      }
     } else if (
       this.nearbyDoubleBench &&
       (!nearbyNode ||
@@ -9201,6 +9366,46 @@ export class WorldScene extends Phaser.Scene {
     if (nextKey !== this.lastNearbyWaterPromptKey) {
       this.lastNearbyWaterPromptKey = nextKey;
       this.onNearbyWaterPromptChange?.(prompt);
+    }
+  }
+
+  private emitPlayerWaterPromptAnchorIfNeeded(pScreenX: number, pScreenY: number): void {
+    if (!this.onPlayerWaterPromptAnchorChange) return;
+    const shouldProject =
+      this.lastNearbyWaterPromptKey !== '' &&
+      this.lastNearbyWaterPromptKey !== 'none' &&
+      !this.selectiveWateringActive &&
+      !this.isUiOverlayOpen &&
+      !this.buildModeType &&
+      !this.activeSeedItemId &&
+      !this.fishingState;
+
+    if (!shouldProject) {
+      if (this.lastWaterPromptAnchorKey !== 'none') {
+        this.lastWaterPromptAnchorKey = 'none';
+        this.onPlayerWaterPromptAnchorChange(null);
+      }
+      return;
+    }
+
+    const cam = this.cameras?.main;
+    if (!cam) return;
+    const z = cam.zoom && cam.zoom > 0 ? cam.zoom : 1;
+    const vw = this.scale?.width || (typeof window !== 'undefined' ? window.innerWidth : 1280);
+    const vh = this.scale?.height || (typeof window !== 'undefined' ? window.innerHeight : 720);
+    const screenX = Math.round((pScreenX - cam.worldView.x) * z);
+    const screenY = Math.round((pScreenY - cam.worldView.y) * z);
+    const qx = Math.round(screenX / 4);
+    const qy = Math.round(screenY / 4);
+    const nextAnchorKey = `${qx}|${qy}|${Math.round(vw)}|${Math.round(vh)}`;
+    if (nextAnchorKey !== this.lastWaterPromptAnchorKey) {
+      this.lastWaterPromptAnchorKey = nextAnchorKey;
+      this.onPlayerWaterPromptAnchorChange({
+        x: screenX,
+        y: screenY,
+        viewportWidth: vw,
+        viewportHeight: vh,
+      });
     }
   }
 

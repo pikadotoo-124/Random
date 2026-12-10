@@ -10,7 +10,12 @@ import {
   EMPTY_PROFILE_POST_SECTION_STATE,
 } from '../../src/game/systems/CollectionSystem';
 import { resolveVerifiedTitleState } from '../../src/game/systems/TitleSystem';
-import { PlacedBuilding, PublicPlayerProfile } from '../../src/game/types';
+import {
+  normalizeVoicePrivacySettings,
+  PlacedBuilding,
+  PublicPlayerProfile,
+  VoicePrivacySettings,
+} from '../../src/game/types';
 import { KnownPlayerRecord } from '../admin/adminService';
 import {
   DOPlayerSaveRecord,
@@ -39,6 +44,7 @@ export async function buildServerVerifiedPublicProfile(params: {
   knownPlayers?: ReadonlyMap<string, KnownPlayerRecord>;
   storage?: DOStorageAdapter;
   isTargetInVoiceCall?: boolean;
+  targetVoicePrivacy?: VoicePrivacySettings;
 }): Promise<PublicProfileLookupResult> {
   const targetUid = typeof params.targetUid === 'string' ? params.targetUid.trim() : '';
   if (!targetUid || !VALID_TARGET_UID_REGEX.test(targetUid)) {
@@ -107,13 +113,24 @@ export async function buildServerVerifiedPublicProfile(params: {
     ownedOtherAssetIds: doRecord?.player?.ownedOtherAssetIds,
   });
 
+  const effectivePrivacy = normalizeVoicePrivacySettings(
+    params.targetVoicePrivacy ?? doRecord?.player?.voicePrivacy
+  );
+  const acceptsVoiceCalls =
+    onlinePlayer?.acceptsVoiceCalls !== undefined
+      ? Boolean(onlinePlayer.acceptsVoiceCalls)
+      : effectivePrivacy.allowIncomingCalls;
+
   // Construct strictly stripped public DTO (whitelist only)
   const profile: PublicPlayerProfile = {
     targetId: targetUid,
     displayName,
     gender,
     isOnline: Boolean(onlinePlayer),
-    isInVoiceCall: Boolean(onlinePlayer && params.isTargetInVoiceCall),
+    isInVoiceCall: Boolean(
+      onlinePlayer && params.isTargetInVoiceCall && !effectivePrivacy.hideActiveCallStatus
+    ),
+    acceptsVoiceCalls,
     equippedClothing,
     equippedTitle: titleState.equippedTitle,
     collections,

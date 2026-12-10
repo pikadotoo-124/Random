@@ -24,6 +24,8 @@ import {
   ChevronDown,
   ChevronUp,
   Lock,
+  Phone,
+  EyeOff,
 } from 'lucide-react';
 import { SoundSynth } from '../game/utils/SoundSynth';
 import { SaveSystem } from '../game/systems/SaveSystem';
@@ -38,7 +40,11 @@ import {
   restoreSharedWorldBackup,
   triggerOneTimeOfficialReset,
 } from '../firebase/officialLaunchService';
-import { PlayerProfile } from '../game/types';
+import {
+  normalizeVoicePrivacySettings,
+  PlayerProfile,
+  VoicePrivacySettings,
+} from '../game/types';
 import { UI_THEME } from './uiTheme';
 
 interface SettingsModalProps {
@@ -48,19 +54,25 @@ interface SettingsModalProps {
   onReset: () => void;
   weatherEffectsEnabled?: boolean;
   onToggleWeatherEffects?: (enabled: boolean) => void;
+  onUpdateVoicePrivacy?: (next: VoicePrivacySettings) => void;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
-  playerProfile: _playerProfile,
+  playerProfile,
   onClose,
   onSave,
   onReset,
   weatherEffectsEnabled = true,
   onToggleWeatherEffects,
+  onUpdateVoicePrivacy,
 }) => {
   const { user, gameState, signOutUser, cloudSyncStatus, retryCloudSave, isVerifiedOwner } = useAuth();
   const [sound, setSound] = useState(SoundSynth.enabled);
   const [ambientSound, setAmbientSound] = useState(SoundSynth.ambientEnabled);
+  const [voicePrivacy, setVoicePrivacy] = useState<VoicePrivacySettings>(() =>
+    normalizeVoicePrivacySettings(playerProfile.voicePrivacy)
+  );
+  const [privacySavedBadge, setPrivacySavedBadge] = useState(false);
   const [saveStatus, setSaveStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [isConfirmingReset, setIsConfirmingReset] = useState(false);
 
@@ -91,6 +103,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     if (next) {
       SoundSynth.playAmbientBirdChirp();
     }
+  };
+
+  const handleToggleVoicePrivacy = (patch: Partial<VoicePrivacySettings>) => {
+    const next = normalizeVoicePrivacySettings({
+      ...voicePrivacy,
+      ...patch,
+    });
+    setVoicePrivacy(next);
+    SoundSynth.playRustle();
+    onUpdateVoicePrivacy?.(next);
+    setPrivacySavedBadge(true);
+    setTimeout(() => setPrivacySavedBadge(false), 1800);
   };
 
   const handleSaveClick = async () => {
@@ -394,6 +418,99 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </button>
             </div>
           )}
+
+          {/* Voice Call Privacy Section */}
+          <div className={`p-3.5 ${UI_THEME.subCard} space-y-3`}>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-bold text-stone-200">
+                <Phone size={15} className="text-emerald-400 shrink-0" />
+                <span>Voice Call Privacy (အသံခေါ်ဆိုမှု ကိုယ်ရေးလုံခြုံမှု)</span>
+              </div>
+              {privacySavedBadge && (
+                <span className="text-[10px] font-bold text-emerald-300 bg-emerald-950/60 border border-emerald-500/40 px-2 py-0.5 rounded-md">
+                  သိမ်းဆည်းပြီး
+                </span>
+              )}
+            </div>
+
+            {/* Setting 1: Allow Incoming Voice Calls */}
+            <div className="flex items-center justify-between gap-3 p-2.5 rounded-xl bg-[#1c1813] border border-[#342d24]">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <Phone
+                  size={17}
+                  className={`mt-0.5 shrink-0 ${
+                    voicePrivacy.allowIncomingCalls ? 'text-emerald-400' : 'text-rose-400'
+                  }`}
+                />
+                <div className="min-w-0">
+                  <div className="text-xs sm:text-sm font-bold text-white leading-snug">
+                    Allow Incoming Voice Calls
+                  </div>
+                  <div className="text-[11px] text-[#a99f8e] leading-snug">
+                    ပိတ်ထားပါက အခြားသူများ Call ခေါ်၍မရပါ။ လက်ရှိပြောနေသော Call ကိုမူ မပြတ်တောက်စေပါ။
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={voicePrivacy.allowIncomingCalls}
+                aria-label="Allow Incoming Voice Calls"
+                onClick={() =>
+                  handleToggleVoicePrivacy({
+                    allowIncomingCalls: !voicePrivacy.allowIncomingCalls,
+                  })
+                }
+                className={`px-3.5 py-2 min-h-[38px] rounded-xl text-xs font-bold transition cursor-pointer shrink-0 whitespace-nowrap ${
+                  voicePrivacy.allowIncomingCalls
+                    ? 'bg-emerald-500 hover:bg-emerald-400 text-stone-950'
+                    : 'bg-[#28221b] border border-[#42382c] text-rose-300 hover:bg-[#332b22]'
+                }`}
+              >
+                {voicePrivacy.allowIncomingCalls ? 'ဖွင့်ထားသည်' : 'ပိတ်ထားသည်'}
+              </button>
+            </div>
+
+            {/* Setting 2: Hide My Active Call Status */}
+            <div className="flex items-center justify-between gap-3 p-2.5 rounded-xl bg-[#1c1813] border border-[#342d24]">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <EyeOff
+                  size={17}
+                  className={`mt-0.5 shrink-0 ${
+                    voicePrivacy.hideActiveCallStatus ? 'text-amber-400' : 'text-[#786e5f]'
+                  }`}
+                />
+                <div className="min-w-0">
+                  <div className="text-xs sm:text-sm font-bold text-white leading-snug">
+                    Hide My Active Call Status
+                  </div>
+                  <div className="text-[11px] text-[#a99f8e] leading-snug">
+                    ဖွင့်ထားပါက Call ပြောနေချိန်တွင် အခြားသူများထံ Busy (In Call) အဖြစ် မပြသဘဲ Online ဟုသာ ပြပါမည်။
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={voicePrivacy.hideActiveCallStatus}
+                aria-label="Hide My Active Call Status"
+                onClick={() =>
+                  handleToggleVoicePrivacy({
+                    hideActiveCallStatus: !voicePrivacy.hideActiveCallStatus,
+                  })
+                }
+                className={`px-3.5 py-2 min-h-[38px] rounded-xl text-xs font-bold transition cursor-pointer shrink-0 whitespace-nowrap ${
+                  voicePrivacy.hideActiveCallStatus
+                    ? 'bg-amber-500 hover:bg-amber-400 text-stone-950'
+                    : 'bg-[#28221b] border border-[#42382c] text-[#a99f8e] hover:bg-[#332b22]'
+                }`}
+              >
+                {voicePrivacy.hideActiveCallStatus ? 'ဖုံးကွယ်ထားသည်' : 'ပုံမှန်ပြသမည်'}
+              </button>
+            </div>
+          </div>
 
           {/* Controls Reference */}
           <div className={`p-4 ${UI_THEME.subCard} space-y-3`}>

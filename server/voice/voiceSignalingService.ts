@@ -4,6 +4,7 @@
  */
 
 import { PlayerPresenceState, ServerMessage } from '../../src/game/multiplayer/types';
+import { normalizeVoicePrivacySettings, VoicePrivacySettings } from '../../src/game/types';
 import { AdminRateLimiter } from '../admin/adminService';
 
 export const VOICE_INVITE_TIMEOUT_MS = 25_000;
@@ -145,6 +146,7 @@ export class VoiceSignalingService {
     payload: unknown;
     onlinePlayers: ReadonlyMap<string, PlayerPresenceState>;
     isPlayerConnected: (uid: string) => boolean;
+    getVoicePrivacy?: (uid: string) => VoicePrivacySettings | undefined;
     nowMs?: number;
   }): VoiceTargetedDelivery[] {
     const now = params.nowMs ?? Date.now();
@@ -202,6 +204,22 @@ export class VoiceSignalingService {
       return [
         ...expiredDeliveries,
         ...voiceError(uid, 'CALLER_BUSY', 'သင်သည် လက်ရှိ Call တစ်ခုတွင် ပါဝင်နေပြီးဖြစ်ပါသည်။'),
+      ];
+    }
+
+    const receiverPrivacy = normalizeVoicePrivacySettings(
+      params.getVoicePrivacy?.(targetUid) ?? {
+        allowIncomingCalls: receiver.acceptsVoiceCalls !== false,
+      }
+    );
+    if (!receiverPrivacy.allowIncomingCalls) {
+      return [
+        ...expiredDeliveries,
+        ...voiceError(
+          uid,
+          'CALLS_DISABLED',
+          `${receiver.playerName} သည် Voice Call လက်ခံမှု ပိတ်ထားပါသည် (Calls Disabled)`
+        ),
       ];
     }
 

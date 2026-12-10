@@ -6,6 +6,7 @@
 import * as Phaser from 'phaser';
 import { MAP_CONFIG, isStarterTool } from './constants';
 import type { CropSeedItemId } from './farming/cropCatalog';
+import type { PlayerScreenAnchor } from './farming/waterPromptPosition';
 import { WorldScene } from './scenes/WorldScene';
 import { BuildingSystem } from './systems/BuildingSystem';
 import {
@@ -30,10 +31,13 @@ import {
   FarmPlotWaterStateRecord,
   InventorySlot,
   ItemId,
+  MailboxParcel,
   PlacedBuilding,
   PlayerProfile,
   PlayerStats,
   PlayerWorldChanges,
+  VoicePrivacySettings,
+  normalizeVoicePrivacySettings,
 } from './types';
 
 export interface SelectiveWateringHudState {
@@ -70,6 +74,11 @@ export class GameManager {
   public onWaterStateChanged?: (water: { units: number; maxUnits: number }) => void;
   public onSelectiveWateringStateChanged?: (state: SelectiveWateringHudState) => void;
   public onNearbyWaterPromptChanged?: (prompt: NearbyPlotWaterPrompt | null) => void;
+  public onPlayerWaterPromptAnchorChanged?: (anchor: PlayerScreenAnchor | null) => void;
+  public onVoicePrivacyChanged?: (privacy: VoicePrivacySettings) => void;
+  public onMailboxCountChanged?: (count: number) => void;
+  public onMailboxNotification?: (payload: { unclaimedCount: number; latestParcel?: MailboxParcel }) => void;
+  public onOpenMailbox?: (building: PlacedBuilding) => void;
 
   private pendingJoystickVector = { x: 0, y: 0 };
   private pendingUiOverlayOpen = false;
@@ -117,6 +126,7 @@ export class GameManager {
         facingDirection,
         ownedClothing,
         equippedClothing,
+        voicePrivacy: normalizeVoicePrivacySettings(saved.player.voicePrivacy ?? profile?.voicePrivacy),
       };
       this.inventorySystem.deserialize(saved.inventory);
       this.buildingSystem.deserialize(saved.buildings, this.mapSystem, userId);
@@ -160,6 +170,7 @@ export class GameManager {
         facingDirection,
         ownedClothing,
         equippedClothing,
+        voicePrivacy: normalizeVoicePrivacySettings(baseProf.voicePrivacy),
       };
       this.inventorySystem.initStarterItems();
       this.playerStats = SaveSystem.getDefaultStats();
@@ -244,6 +255,13 @@ export class GameManager {
         units: this.networkSystem.playerWaterUnits,
         maxUnits: this.networkSystem.playerMaxWaterUnits,
       });
+      if (syncState.voicePrivacy) {
+        const cleanPrivacy = normalizeVoicePrivacySettings(syncState.voicePrivacy);
+        this.playerProfile.voicePrivacy = cleanPrivacy;
+        this.onVoicePrivacyChanged?.(cleanPrivacy);
+      }
+      this.onMailboxCountChanged?.(this.networkSystem.unclaimedMailboxCount);
+      this.worldScene?.refreshMailboxBadges();
     });
 
     this.networkSystem.on('world_clock', (evt) => {
@@ -412,6 +430,49 @@ export class GameManager {
         this.worldScene?.refreshHouseSignLabels();
       }
     });
+
+    this.networkSystem.on('voice_privacy_updated', (evt) => {
+      const clean = normalizeVoicePrivacySettings(evt.payload?.voicePrivacy);
+      this.playerProfile.voicePrivacy = clean;
+      this.onVoicePrivacyChanged?.(clean);
+      void this.saveCurrentState(false);
+    });
+
+    this.networkSystem.on('mailbox_inbox', () => {
+      this.onMailboxCountChanged?.(this.networkSystem.unclaimedMailboxCount);
+      this.worldScene?.refreshMailboxBadges();
+    });
+
+    this.networkSystem.on('mailbox_send_result', (evt) => {
+      const payload = evt.payload as { ok?: boolean; inventorySlots?: InventorySlot[] };
+      if (Array.isArray(payload?.inventorySlots)) {
+        this.applyAuthoritativeSnapshot({ inventorySlots: payload.inventorySlots });
+        if (payload.ok) {
+          void this.saveCurrentState(false);
+        }
+      }
+    });
+
+    this.networkSystem.on('mailbox_claim_result', (evt) => {
+      const payload = evt.payload as { ok?: boolean; inventorySlots?: InventorySlot[] };
+      this.onMailboxCountChanged?.(this.networkSystem.unclaimedMailboxCount);
+      this.worldScene?.refreshMailboxBadges();
+      if (Array.isArray(payload?.inventorySlots)) {
+        this.applyAuthoritativeSnapshot({ inventorySlots: payload.inventorySlots });
+        if (payload.ok) {
+          this.recordStat('totalGathered', 1);
+          void this.saveCurrentState(false);
+        }
+      }
+    });
+
+    this.networkSystem.on('mailbox_notification', (evt) => {
+      this.onMailboxCountChanged?.(this.networkSystem.unclaimedMailboxCount);
+      this.worldScene?.refreshMailboxBadges();
+      if (evt.payload) {
+        this.onMailboxNotification?.(evt.payload);
+      }
+    });
   }
 
   public isOnlineEconomyVerified(): boolean {
@@ -445,6 +506,12 @@ export class GameManager {
     };
     this.worldScene.onNearbyWaterPromptChange = (prompt: NearbyPlotWaterPrompt | null) => {
       this.onNearbyWaterPromptChanged?.(prompt);
+    };
+    this.worldScene.onPlayerWaterPromptAnchorChange = (anchor: PlayerScreenAnchor | null) => {
+      this.onPlayerWaterPromptAnchorChanged?.(anchor);
+    };
+    this.worldScene.onOpenMailbox = (building: PlacedBuilding) => {
+      this.onOpenMailbox?.(building);
     };
     this.worldScene.onSceneReady = () => {
       this.isSceneReady = true;
@@ -705,6 +772,36 @@ export class GameManager {
 
   public isWeatherEffectsEnabled(): boolean {
     return this.atmosphereSystem.isWeatherEffectsEnabled();
+  }
+
+  public getVoicePrivacy(): VoicePrivacySettings {
+    return normalizeVoicePrivacySettings(this.playerProfile.voicePrivacy);
+  }
+
+  public updateVoicePrivacy(next: VoicePrivacySettings): VoicePrivacySettings {
+    const clean = normalizeVoicePrivacySettings(next);
+    this.playerProfile.voicePrivacy = clean;
+    this.onVoicePrivacyChanged?.(clean);
+    this.networkSystem.updateVoicePrivacy(clean);
+    void this.saveCurrentState(true);
+    return clean;
+  }
+
+  public requestMailboxInbox() {
+    return this.networkSystem.requestMailboxInbox();
+  }
+
+  public sendMailboxGift(params: {
+    recipientUid: string;
+    recipientName?: string;
+    items: Array<{ itemId: ItemId | string; quantity: number }>;
+    note?: string;
+  }) {
+    return this.networkSystem.sendMailboxGift(params);
+  }
+
+  public claimMailboxParcel(parcelId: string) {
+    return this.networkSystem.claimMailboxParcel(parcelId);
   }
 
   public async buyClothing(itemId: string): Promise<ClothingPurchaseResult> {

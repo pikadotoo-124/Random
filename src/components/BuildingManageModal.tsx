@@ -4,7 +4,7 @@
  */
 
 import React, { useState } from 'react';
-import { Trash2, Move, Package, X, AlertTriangle, MapPin, DoorOpen } from 'lucide-react';
+import { Trash2, Move, Package, X, AlertTriangle, MapPin, DoorOpen, Mail } from 'lucide-react';
 import { getModularBuildingSpec } from '../game/data/BuildingCatalog';
 import {
   isFenceBuildingType,
@@ -20,6 +20,8 @@ interface BuildingManageModalProps {
   onMove: (building: PlacedBuilding) => void;
   onDemolish: (building: PlacedBuilding) => void;
   onOpenStorage?: (building: PlacedBuilding) => void;
+  onOpenMailbox?: (building: PlacedBuilding) => void;
+  unclaimedMailboxCount?: number;
   onToggleGate?: (building: PlacedBuilding) => void;
   onClose: () => void;
 }
@@ -29,6 +31,8 @@ export const BuildingManageModal: React.FC<BuildingManageModalProps> = ({
   onMove,
   onDemolish,
   onOpenStorage,
+  onOpenMailbox,
+  unclaimedMailboxCount = 0,
   onToggleGate,
   onClose,
 }) => {
@@ -152,6 +156,23 @@ export const BuildingManageModal: React.FC<BuildingManageModalProps> = ({
                   >
                     <Package size={16} />
                     <span>သိုလှောင်သေတ္တာဖွင့်မည်</span>
+                  </button>
+                )}
+
+                {building.type === 'wooden_mailbox' && onOpenMailbox && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onOpenMailbox(building);
+                      onClose();
+                    }}
+                    className="w-full py-3 px-4 rounded-xl bg-amber-500/18 border border-amber-500/45 hover:bg-amber-500/28 text-amber-200 font-bold text-xs flex items-center justify-center gap-2 transition cursor-pointer active:scale-[0.98]"
+                  >
+                    <Mail size={16} />
+                    <span>
+                      📬 စာတိုက်ပုံး (Inbox) ဖွင့်မည်
+                      {unclaimedMailboxCount > 0 ? ` (${unclaimedMailboxCount})` : ''}
+                    </span>
                   </button>
                 )}
 

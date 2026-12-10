@@ -20,13 +20,16 @@ import {
   FarmPlotWaterStateMap,
   InventorySlot,
   ItemId,
+  MailboxParcel,
   NightMushroomNodeSnapshot,
   PlacedBuilding,
   PlantedCropTileState,
   PublicPlayerProfile,
   TitleDefinition,
+  VoicePrivacySettings,
   WildlifeStateSnapshot,
   WorldClockSnapshot,
+  normalizeVoicePrivacySettings,
 } from '../types';
 import { ClothingSystem } from './ClothingSystem';
 
@@ -48,6 +51,8 @@ export interface RemotePlayer {
   equippedTitle?: TitleDefinition | null;
   seatedBenchId?: string;
   seatedSeatIndex?: 0 | 1;
+  acceptsVoiceCalls?: boolean;
+  isInVoiceCall?: boolean;
   color: string;
 }
 
@@ -103,7 +108,13 @@ export type NetworkEventType =
   | 'voice_signal'
   | 'voice_call_state'
   | 'voice_call_ended'
-  | 'voice_error';
+  | 'voice_error'
+  | 'voice_privacy_updated'
+  | 'player_voice_status'
+  | 'mailbox_inbox'
+  | 'mailbox_send_result'
+  | 'mailbox_claim_result'
+  | 'mailbox_notification';
 
 export interface NetworkEvent {
   type: NetworkEventType;
@@ -132,6 +143,8 @@ export class NetworkSystem {
   public errorMessage: string | null = null;
   public lastRoomState: WorldSyncState | null = null;
   public activeAnnouncement: ActiveAnnouncement | null = null;
+  public unclaimedMailboxCount = 0;
+  public voicePrivacy: VoicePrivacySettings = normalizeVoicePrivacySettings(undefined);
 
   private listeners = new Map<NetworkEventType, ((event: NetworkEvent) => void)[]>();
   private reconnectAttempts = 0;
@@ -188,6 +201,7 @@ export class NetworkSystem {
       facingDirection?: 'down' | 'left' | 'right' | 'up';
       equippedClothing?: EquippedClothingState;
       coins?: number;
+      voicePrivacy?: VoicePrivacySettings;
     },
     tokenRefresher?: () => Promise<string>
   ): void {
@@ -333,6 +347,10 @@ export class NetworkSystem {
         this.worldClock = state.worldClock ?? null;
         this.wildlifeStates = Array.isArray(state.wildlife) ? [...state.wildlife] : [];
         this.nightMushrooms = Array.isArray(state.nightMushrooms) ? [...state.nightMushrooms] : [];
+        this.unclaimedMailboxCount = Math.max(0, Math.round(state.unclaimedMailboxCount ?? 0));
+        if (state.voicePrivacy) {
+          this.voicePrivacy = normalizeVoicePrivacySettings(state.voicePrivacy);
+        }
 
         // Hydrate remote players
         this.remotePlayers.clear();
@@ -367,6 +385,8 @@ export class NetworkSystem {
               equippedTitle: p.equippedTitle ?? null,
               seatedBenchId: p.seatedBenchId,
               seatedSeatIndex: p.seatedSeatIndex,
+              acceptsVoiceCalls: p.acceptsVoiceCalls ?? true,
+              isInVoiceCall: Boolean(p.isInVoiceCall),
               color: p.color,
             });
           }
@@ -416,6 +436,8 @@ export class NetworkSystem {
               player.gender
             ),
             equippedTitle: player.equippedTitle ?? null,
+            acceptsVoiceCalls: player.acceptsVoiceCalls ?? true,
+            isInVoiceCall: Boolean(player.isInVoiceCall),
             color: player.color,
           });
         }
@@ -789,6 +811,59 @@ export class NetworkSystem {
 
       case 's:voice_error': {
         this.emit('voice_error', msg.payload);
+        break;
+      }
+
+      case 's:voice_privacy_updated': {
+        this.voicePrivacy = normalizeVoicePrivacySettings(msg.payload?.voicePrivacy);
+        if (this.cachedAuthData?.profile) {
+          this.cachedAuthData.profile.voicePrivacy = this.voicePrivacy;
+        }
+        this.emit('voice_privacy_updated', {
+          ok: Boolean(msg.payload?.ok),
+          voicePrivacy: this.voicePrivacy,
+        });
+        break;
+      }
+
+      case 's:player_voice_status': {
+        const { playerId, acceptsVoiceCalls, isInVoiceCall } = msg.payload || {};
+        if (playerId && playerId !== this.localPlayerId) {
+          const peer = this.remotePlayers.get(playerId);
+          if (peer) {
+            peer.acceptsVoiceCalls = acceptsVoiceCalls !== false;
+            peer.isInVoiceCall = Boolean(isInVoiceCall);
+          }
+        }
+        this.emit('player_voice_status', msg.payload);
+        break;
+      }
+
+      case 's:mailbox_inbox': {
+        this.unclaimedMailboxCount = Math.max(0, Math.round(msg.payload?.unclaimedCount ?? 0));
+        this.emit('mailbox_inbox', msg.payload);
+        break;
+      }
+
+      case 's:mailbox_send_result': {
+        this.emit('mailbox_send_result', msg.payload);
+        break;
+      }
+
+      case 's:mailbox_claim_result': {
+        if (typeof msg.payload?.unclaimedCount === 'number' && Number.isFinite(msg.payload.unclaimedCount)) {
+          this.unclaimedMailboxCount = Math.max(0, Math.round(msg.payload.unclaimedCount));
+        }
+        this.emit('mailbox_claim_result', msg.payload);
+        break;
+      }
+
+      case 's:mailbox_notification': {
+        this.unclaimedMailboxCount = Math.max(
+          0,
+          Math.round(msg.payload?.unclaimedCount ?? this.unclaimedMailboxCount)
+        );
+        this.emit('mailbox_notification', msg.payload);
         break;
       }
 
@@ -1836,6 +1911,249 @@ export class NetworkSystem {
     return true;
   }
 
+  public updateVoicePrivacy(voicePrivacy: VoicePrivacySettings): boolean {
+    const clean = normalizeVoicePrivacySettings(voicePrivacy);
+    this.voicePrivacy = clean;
+    if (this.cachedAuthData?.profile) {
+      this.cachedAuthData.profile.voicePrivacy = clean;
+    }
+    if (!this.socket || this.socket.readyState !== WebSocket.OPEN) {
+      return false;
+    }
+    this.send({
+      type: 'c:update_voice_privacy',
+      payload: { voicePrivacy: clean },
+    });
+    return true;
+  }
+
+  public requestMailboxInbox(timeoutMs = 6000): Promise<{
+    ok: boolean;
+    unclaimedCount: number;
+    maxCapacity: number;
+    parcels: MailboxParcel[];
+    reason?: string;
+  }> {
+    if (!this.socket || this.socket.readyState !== WebSocket.OPEN || this.status !== 'connected') {
+      return Promise.resolve({
+        ok: false,
+        unclaimedCount: this.unclaimedMailboxCount,
+        maxCapacity: 20,
+        parcels: [],
+        reason: 'အွန်လိုင်းဆာဗာနှင့် ချိတ်ဆက်ထားမှသာ စာတိုက်ပုံးဖွင့်ကြည့်နိုင်ပါသည်',
+      });
+    }
+
+    return new Promise((resolve) => {
+      let settled = false;
+      let unsubResult: (() => void) | null = null;
+      let unsubStatus: (() => void) | null = null;
+
+      const finish = (res: any) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        unsubResult?.();
+        unsubStatus?.();
+        resolve(res);
+      };
+
+      const timer = setTimeout(() => {
+        finish({
+          ok: false,
+          unclaimedCount: this.unclaimedMailboxCount,
+          maxCapacity: 20,
+          parcels: [],
+          reason: 'စာတိုက်ပုံးအချက်အလက် ဖတ်ယူချိန် ကြာမြင့်နေပါသည်',
+        });
+      }, timeoutMs);
+
+      unsubResult = this.on('mailbox_inbox', (evt) => {
+        finish(evt.payload);
+      });
+
+      unsubStatus = this.on('status_changed', (evt) => {
+        const st = evt.payload?.status || evt.payload;
+        if (st !== 'connected') {
+          finish({
+            ok: false,
+            unclaimedCount: this.unclaimedMailboxCount,
+            maxCapacity: 20,
+            parcels: [],
+            reason: 'ချိတ်ဆက်မှု ပြတ်တောက်သွားပါသည်',
+          });
+        }
+      });
+
+      this.send({ type: 'c:mailbox_get_inbox', payload: {} });
+    });
+  }
+
+  public sendMailboxGift(params: {
+    recipientUid: string;
+    recipientName?: string;
+    items: Array<{ itemId: ItemId | string; quantity: number }>;
+    note?: string;
+  }): Promise<{
+    ok: boolean;
+    txId?: string;
+    recipientUid: string;
+    recipientUnclaimedCount?: number;
+    parcel?: MailboxParcel;
+    inventorySlots?: InventorySlot[];
+    code?: string;
+    reason?: string;
+  }> {
+    if (!this.socket || this.socket.readyState !== WebSocket.OPEN || this.status !== 'connected') {
+      return Promise.resolve({
+        ok: false,
+        recipientUid: params.recipientUid,
+        code: 'OFFLINE',
+        reason: 'အွန်လိုင်းဆာဗာနှင့် ချိတ်ဆက်ထားမှသာ လက်ဆောင်ပေးပို့နိုင်ပါသည်',
+      });
+    }
+
+    this.txSeq += 1;
+    const txId = `gift_${Date.now()}_${this.txSeq}`;
+
+    return new Promise((resolve) => {
+      let settled = false;
+      let unsubResult: (() => void) | null = null;
+      let unsubStatus: (() => void) | null = null;
+
+      const finish = (res: any) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        unsubResult?.();
+        unsubStatus?.();
+        resolve(res);
+      };
+
+      const timer = setTimeout(() => {
+        finish({
+          ok: false,
+          txId,
+          recipientUid: params.recipientUid,
+          code: 'TIMEOUT',
+          reason: 'ဆာဗာမှ တုံ့ပြန်မှု ကြာမြင့်နေပါသည် — ထပ်မံကြိုးစားပါ',
+        });
+      }, 8000);
+
+      unsubResult = this.on('mailbox_send_result', (evt) => {
+        const p = evt.payload;
+        if (!p) return;
+        if (p.txId && p.txId !== txId) return;
+        finish(p);
+      });
+
+      unsubStatus = this.on('status_changed', (evt) => {
+        const st = evt.payload?.status || evt.payload;
+        if (st !== 'connected') {
+          finish({
+            ok: false,
+            txId,
+            recipientUid: params.recipientUid,
+            code: 'OFFLINE',
+            reason: 'ချိတ်ဆက်မှု ပြတ်တောက်သွားပါသည်',
+          });
+        }
+      });
+
+      this.send({
+        type: 'c:mailbox_send_gift',
+        payload: {
+          txId,
+          recipientUid: params.recipientUid,
+          recipientName: params.recipientName,
+          items: params.items,
+          note: params.note,
+        },
+      });
+    });
+  }
+
+  public claimMailboxParcel(parcelId: string): Promise<{
+    ok: boolean;
+    txId?: string;
+    parcelId: string;
+    parcel?: MailboxParcel;
+    unclaimedCount: number;
+    parcels: MailboxParcel[];
+    slotsNeeded?: number;
+    inventorySlots?: InventorySlot[];
+    code?: string;
+    reason?: string;
+  }> {
+    if (!this.socket || this.socket.readyState !== WebSocket.OPEN || this.status !== 'connected') {
+      return Promise.resolve({
+        ok: false,
+        parcelId,
+        unclaimedCount: this.unclaimedMailboxCount,
+        parcels: [],
+        code: 'OFFLINE',
+        reason: 'အွန်လိုင်းဆာဗာနှင့် ချိတ်ဆက်ထားမှသာ ပါဆယ်ထုတ်ယူနိုင်ပါသည်',
+      });
+    }
+
+    this.txSeq += 1;
+    const txId = `claim_${Date.now()}_${this.txSeq}`;
+
+    return new Promise((resolve) => {
+      let settled = false;
+      let unsubResult: (() => void) | null = null;
+      let unsubStatus: (() => void) | null = null;
+
+      const finish = (res: any) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        unsubResult?.();
+        unsubStatus?.();
+        resolve(res);
+      };
+
+      const timer = setTimeout(() => {
+        finish({
+          ok: false,
+          txId,
+          parcelId,
+          unclaimedCount: this.unclaimedMailboxCount,
+          parcels: [],
+          code: 'TIMEOUT',
+          reason: 'ဆာဗာမှ တုံ့ပြန်မှု ကြာမြင့်နေပါသည် — ထပ်မံကြိုးစားပါ',
+        });
+      }, 8000);
+
+      unsubResult = this.on('mailbox_claim_result', (evt) => {
+        const p = evt.payload;
+        if (!p) return;
+        if (p.txId && p.txId !== txId) return;
+        finish(p);
+      });
+
+      unsubStatus = this.on('status_changed', (evt) => {
+        const st = evt.payload?.status || evt.payload;
+        if (st !== 'connected') {
+          finish({
+            ok: false,
+            txId,
+            parcelId,
+            unclaimedCount: this.unclaimedMailboxCount,
+            parcels: [],
+            code: 'OFFLINE',
+            reason: 'ချိတ်ဆက်မှု ပြတ်တောက်သွားပါသည်',
+          });
+        }
+      });
+
+      this.send({
+        type: 'c:mailbox_claim_parcel',
+        payload: { txId, parcelId },
+      });
+    });
+  }
+
   public endVoiceCall(callId: string, reason?: string): boolean {
     if (!callId || !this.socket || this.socket.readyState !== WebSocket.OPEN) return false;
     this.send({
@@ -1888,6 +2206,7 @@ export class NetworkSystem {
     this.tokenRefresher = undefined;
     this.lastBroadcastOutfitSig = null;
     this.activeAnnouncement = null;
+    this.unclaimedMailboxCount = 0;
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;

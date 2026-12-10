@@ -19,6 +19,8 @@ import {
   InventorySlot,
   PlacedBuilding,
   PlayerStats,
+  VoicePrivacySettings,
+  normalizeVoicePrivacySettings,
 } from '../../src/game/types';
 import {
   createStarterInventorySlots,
@@ -32,6 +34,7 @@ import {
 } from './stagingIsolation';
 
 export const PLAYER_SAVE_KEY_PREFIX = 'player_save:';
+export const VOICE_PRIVACY_STORAGE_PREFIX = 'voice_privacy:';
 export const FOUNDATION_SAVE_VERSION = 2; // Aligned 1:1 with CURRENT_SAVE_VERSION = 2
 
 export type SaveCutoverMode = 'do_primary' | 'legacy_firestore';
@@ -94,6 +97,7 @@ export interface DOPlayerSaveRecord {
     equippedTitleId?: string | null;
     ownedVehicleIds?: string[];
     ownedOtherAssetIds?: string[];
+    voicePrivacy?: VoicePrivacySettings;
   };
   position: {
     tileX: number;
@@ -201,6 +205,7 @@ export interface DOPlayerSaveWriteInput {
   currentTool?: string | null;
   equippedClothing?: EquippedClothingState;
   playerStats?: Partial<PlayerStats>;
+  voicePrivacy?: Partial<VoicePrivacySettings>;
   playerWorldChanges?: {
     tutorialCompleted?: boolean;
     discoveredZones?: string[];
@@ -1142,6 +1147,15 @@ export class PlayerSaveFoundationService {
             ...(Array.isArray(existing?.player.ownedOtherAssetIds)
               ? { ownedOtherAssetIds: [...existing.player.ownedOtherAssetIds] }
               : {}),
+            voicePrivacy: normalizeVoicePrivacySettings(
+              params.input.voicePrivacy
+                ? {
+                    ...(existing?.player.voicePrivacy || {}),
+                    ...params.input.voicePrivacy,
+                  }
+                : existing?.player.voicePrivacy ??
+                    (await params.storage.get<VoicePrivacySettings>(`${VOICE_PRIVACY_STORAGE_PREFIX}${uid}`))
+            ),
           },
           position: {
             tileX: clampCoord(params.input.positionX, 'x', existing?.position.tileX ?? 30),
@@ -1209,6 +1223,62 @@ export class PlayerSaveFoundationService {
     } finally {
       if (this.saveTailByUid.get(uid) === task) {
         this.saveTailByUid.delete(uid);
+      }
+    }
+  }
+
+  public async getPlayerVoicePrivacy(
+    storage: DOStorageAdapter,
+    uid: string
+  ): Promise<VoicePrivacySettings> {
+    const cleanUid = typeof uid === 'string' ? uid.trim() : '';
+    if (!cleanUid) {
+      return normalizeVoicePrivacySettings(undefined);
+    }
+    const existing = await this.getPlayerSave(storage, cleanUid);
+    if (existing?.player.voicePrivacy) {
+      return normalizeVoicePrivacySettings(existing.player.voicePrivacy);
+    }
+    const standalone = await storage.get<VoicePrivacySettings>(
+      `${VOICE_PRIVACY_STORAGE_PREFIX}${cleanUid}`
+    );
+    return normalizeVoicePrivacySettings(standalone);
+  }
+
+  public async updatePlayerVoicePrivacy(
+    storage: DOStorageAdapter,
+    uid: string,
+    rawVoicePrivacy: unknown
+  ): Promise<VoicePrivacySettings> {
+    const cleanUid = typeof uid === 'string' ? uid.trim() : '';
+    const nextPrivacy = normalizeVoicePrivacySettings(rawVoicePrivacy);
+    if (!cleanUid) return nextPrivacy;
+
+    const prevTail = this.saveTailByUid.get(cleanUid) || Promise.resolve();
+    const task = prevTail
+      .catch(() => undefined)
+      .then(async (): Promise<VoicePrivacySettings> => {
+        await storage.put(`${VOICE_PRIVACY_STORAGE_PREFIX}${cleanUid}`, nextPrivacy);
+        const existing = await this.getPlayerSave(storage, cleanUid);
+        if (existing) {
+          const updatedRecord: DOPlayerSaveRecord = {
+            ...existing,
+            player: {
+              ...existing.player,
+              voicePrivacy: nextPrivacy,
+            },
+          };
+          await storage.put(getPlayerSaveStorageKey(cleanUid), updatedRecord);
+        }
+        return nextPrivacy;
+      });
+
+    this.saveTailByUid.set(cleanUid, task);
+    try {
+      return await task;
+    } finally {
+      if (this.saveTailByUid.get(cleanUid) === task) {
+        this.saveTailByUid.delete(cleanUid);
       }
     }
   }
@@ -1850,6 +1920,7 @@ export function buildHydratedClientBundleFromDO(params: {
         ownedOtherAssetIds: Array.isArray(record.player.ownedOtherAssetIds)
           ? [...record.player.ownedOtherAssetIds]
           : [],
+        voicePrivacy: normalizeVoicePrivacySettings(record.player.voicePrivacy),
       },
       position: {
         ...record.position,

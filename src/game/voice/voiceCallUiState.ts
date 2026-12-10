@@ -63,6 +63,9 @@ export function resolvePublicProfileVoiceCallState(params: {
     : Boolean(params.isTargetInLivePresence);
 
   const isTargetBusy = Boolean(isTargetOnline && params.publicProfile?.isInVoiceCall);
+  const isTargetCallsDisabled = Boolean(
+    isTargetOnline && params.publicProfile?.acceptsVoiceCalls === false
+  );
   const isSelfBusy = params.voiceCallPhase !== 'idle' && params.voiceCallPhase !== 'ended';
 
   let disabledReason: string | null = null;
@@ -70,6 +73,8 @@ export function resolvePublicProfileVoiceCallState(params: {
     disabledReason = 'အွန်လိုင်းဆာဗာနှင့် ချိတ်ဆက်ထားမှ ခေါ်ဆိုနိုင်ပါမည်';
   } else if (!isTargetOnline) {
     disabledReason = 'ဤကစားသမား Offline ဖြစ်နေသောကြောင့် Call ခေါ်၍မရပါ';
+  } else if (isTargetCallsDisabled) {
+    disabledReason = 'Calls Disabled — ဤကစားသမားသည် Voice Call လက်ခံမှု ပိတ်ထားပါသည်';
   } else if (isTargetBusy) {
     disabledReason = 'Busy — ဤကစားသမားသည် အခြား Voice Call တစ်ခုတွင် ရှိနေပါသည်';
   } else if (isSelfBusy) {
@@ -87,8 +92,10 @@ export function resolvePublicProfileVoiceCallState(params: {
     isTargetOnline,
     isTargetBusy,
     isSelfBusy,
-    canStartVoiceCall: Boolean(isTargetOnline && !isTargetBusy && !isSelfBusy),
-    buttonLabel: 'Voice Call',
+    canStartVoiceCall: Boolean(
+      isTargetOnline && !isTargetCallsDisabled && !isTargetBusy && !isSelfBusy
+    ),
+    buttonLabel: isTargetCallsDisabled ? 'Calls Disabled' : 'Voice Call',
     statusBadge,
     disabledReason,
   };

@@ -4,7 +4,7 @@
  */
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Ban, Droplets, Loader2, Megaphone, X } from 'lucide-react';
+import { Ban, Droplets, Loader2, Mail, Megaphone, X } from 'lucide-react';
 import { ChatBox } from './components/ChatBox';
 import { ActionPromptHUD } from './components/ActionPromptHUD';
 import { AdminPanelModal } from './components/AdminPanelModal';
@@ -17,6 +17,7 @@ import { FarmPlotPurchaseModal } from './components/FarmPlotPurchaseModal';
 import { FoodCraftingModal } from './components/FoodCraftingModal';
 import { InventoryModal } from './components/InventoryModal';
 import { LoginScreen } from './components/LoginScreen';
+import { MailboxModal } from './components/MailboxModal';
 import { MobileControls } from './components/MobileControls';
 import { PlayerProfileModal, PublicPlayerProfileModal } from './components/PlayerProfileModal';
 import { SettingsModal } from './components/SettingsModal';
@@ -28,6 +29,10 @@ import { WorldMapModal } from './components/WorldMapModal';
 import { UI_THEME } from './components/uiTheme';
 import type { BuildMenuCategoryId } from './game/data/BuildingCatalog';
 import { CropSeedItemId, getCropBySeedItemId } from './game/farming/cropCatalog';
+import {
+  computeContextualWaterPromptAnchor,
+  type PlayerScreenAnchor,
+} from './game/farming/waterPromptPosition';
 import { AuthProvider, useAuth } from './firebase/AuthContext';
 import { CloudSaveService } from './firebase/cloudSaveService';
 import { auth } from './firebase/config';
@@ -159,6 +164,10 @@ function GamePlay() {
 
   const [selectedStorageBuilding, setSelectedStorageBuilding] = useState<PlacedBuilding | null>(null);
   const [selectedManageBuilding, setSelectedManageBuilding] = useState<PlacedBuilding | null>(null);
+  const [selectedMailboxBuilding, setSelectedMailboxBuilding] = useState<PlacedBuilding | null>(null);
+  const [unclaimedMailboxCount, setUnclaimedMailboxCount] = useState<number>(0);
+  const [mailboxToast, setMailboxToast] = useState<{ title: string; subtitle?: string } | null>(null);
+  const mailboxToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [selectedFarmPlot, setSelectedFarmPlot] = useState<FarmPlotDefinition | null>(null);
   const [farmPlotOwners, setFarmPlotOwners] = useState<FarmPlotOwnersMap>({});
   const [farmPlotWaterState, setFarmPlotWaterState] = useState<FarmPlotWaterStateMap>({});
@@ -169,6 +178,8 @@ function GamePlay() {
     maxUnits: 0,
   });
   const [nearbyWaterPrompt, setNearbyWaterPrompt] = useState<NearbyPlotWaterPrompt | null>(null);
+  const [playerWaterAnchor, setPlayerWaterAnchor] = useState<PlayerScreenAnchor | null>(null);
+  const [dismissedWaterPromptKey, setDismissedWaterPromptKey] = useState<string | null>(null);
   const [selectiveWateringState, setSelectiveWateringState] =
     useState<SelectiveWateringHudState | null>(null);
   const [isWaterConfirmOpen, setIsWaterConfirmOpen] = useState<boolean>(false);
@@ -410,6 +421,12 @@ function GamePlay() {
     };
     gm.onNearbyWaterPromptChanged = (prompt) => {
       setNearbyWaterPrompt(prompt);
+      if (!prompt) {
+        setDismissedWaterPromptKey(null);
+      }
+    };
+    gm.onPlayerWaterPromptAnchorChanged = (anchor) => {
+      setPlayerWaterAnchor(anchor);
     };
     gm.onSelectiveWateringStateChanged = (nextSel) => {
       setSelectiveWateringState(nextSel.active ? nextSel : null);
@@ -418,8 +435,44 @@ function GamePlay() {
         setWaterBatchFeedback(null);
       }
     };
+    gm.onVoicePrivacyChanged = (nextPrivacy) => {
+      setPlayerProfile((prev) => ({
+        ...prev,
+        voicePrivacy: nextPrivacy,
+      }));
+    };
+    gm.onMailboxCountChanged = (count) => {
+      setUnclaimedMailboxCount(Math.max(0, Math.round(count)));
+    };
+    gm.onMailboxNotification = (payload) => {
+      setUnclaimedMailboxCount(Math.max(0, Math.round(payload?.unclaimedCount ?? 0)));
+      const sender = payload?.latestParcel?.senderName;
+      setMailboxToast({
+        title: sender
+          ? `📬 ${sender} ထံမှ လက်ဆောင်ပါဆယ် ရောက်ရှိပါသည်!`
+          : '📬 စာတိုက်ပုံးသို့ လက်ဆောင်အသစ် ရောက်ရှိပါသည်!',
+        subtitle:
+          payload?.unclaimedCount > 0
+            ? `မထုတ်ယူရသေးသော ပါဆယ် ${payload.unclaimedCount} ခု ရှိနေပါသည်`
+            : undefined,
+      });
+      if (mailboxToastTimerRef.current) {
+        clearTimeout(mailboxToastTimerRef.current);
+      }
+      mailboxToastTimerRef.current = setTimeout(() => {
+        setMailboxToast(null);
+      }, 5500);
+    };
+    gm.onOpenMailbox = (building) => {
+      setSelectedManageBuilding(null);
+      setSelectedMailboxBuilding(building);
+    };
     setWaterState(gm.getWaterState());
+    setUnclaimedMailboxCount(gm.networkSystem.unclaimedMailboxCount);
+    setMailboxToast(null);
     setNearbyWaterPrompt(null);
+    setPlayerWaterAnchor(null);
+    setDismissedWaterPromptKey(null);
     gm.initGame('phaser-canvas-container');
 
     // Subscribe to inventory updates (shop, crafting, chest transfer, building)
@@ -457,6 +510,7 @@ function GamePlay() {
             facingDirection: gm.initialPosition.facingDirection,
             equippedClothing: gm.playerProfile.equippedClothing,
             coins: gm.inventorySystem.coins,
+            voicePrivacy: gm.getVoicePrivacy(),
           },
           () => tokenGetter(true)
         );
@@ -566,6 +620,21 @@ function GamePlay() {
       }),
       gm.networkSystem.on('player_outfit', () => {
         setOnlinePlayers(gm.networkSystem.getOnlinePlayers());
+      }),
+      gm.networkSystem.on('player_voice_status', (evt) => {
+        setOnlinePlayers(gm.networkSystem.getOnlinePlayers());
+        const payload = evt.payload;
+        if (payload?.playerId) {
+          setPublicProfileData((prev) =>
+            prev && prev.targetId === payload.playerId
+              ? {
+                  ...prev,
+                  acceptsVoiceCalls: payload.acceptsVoiceCalls,
+                  isInVoiceCall: payload.isInVoiceCall,
+                }
+              : prev
+          );
+        }
       }),
       gm.networkSystem.on('chat_message', (evt) => {
         const msg = evt.payload as ChatMessage;
@@ -783,6 +852,7 @@ function GamePlay() {
       clearInterval(autoSaveTimer);
       if (zoneBannerTimerRef.current) clearTimeout(zoneBannerTimerRef.current);
       if (placementNoticeTimerRef.current) clearTimeout(placementNoticeTimerRef.current);
+      if (mailboxToastTimerRef.current) clearTimeout(mailboxToastTimerRef.current);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('pagehide', handlePageHide);
       window.removeEventListener('beforeunload', handleBeforeUnload);
@@ -881,6 +951,7 @@ function GamePlay() {
         selectedPublicTarget ||
         isChatOpen ||
         selectedManageBuilding ||
+        selectedMailboxBuilding ||
         selectedFarmPlot ||
         isWaterConfirmOpen ||
         roomFullNotice ||
@@ -892,6 +963,7 @@ function GamePlay() {
     selectedPublicTarget,
     isChatOpen,
     selectedManageBuilding,
+    selectedMailboxBuilding,
     selectedFarmPlot,
     isWaterConfirmOpen,
     roomFullNotice,
@@ -914,6 +986,7 @@ function GamePlay() {
           !activeModal &&
           !selectedPublicTarget &&
           !selectedManageBuilding &&
+          !selectedMailboxBuilding &&
           !selectedFarmPlot &&
           !isWaterConfirmOpen &&
           !roomFullNotice
@@ -927,6 +1000,8 @@ function GamePlay() {
           setWaterBatchFeedback(null);
         } else if (selectedFarmPlot) {
           setSelectedFarmPlot(null);
+        } else if (selectedMailboxBuilding) {
+          setSelectedMailboxBuilding(null);
         } else if (selectedManageBuilding) {
           setSelectedManageBuilding(null);
         } else if (selectedPublicTarget) {
@@ -949,6 +1024,7 @@ function GamePlay() {
     closePublicProfile,
     isChatOpen,
     selectedManageBuilding,
+    selectedMailboxBuilding,
     selectedFarmPlot,
     isWaterConfirmOpen,
     selectiveWateringState?.active,
@@ -971,6 +1047,7 @@ function GamePlay() {
     activeModal ||
       selectedPublicTarget ||
       selectedManageBuilding ||
+      selectedMailboxBuilding ||
       selectedFarmPlot ||
       isWaterConfirmOpen ||
       roomFullNotice ||
@@ -1133,6 +1210,7 @@ function GamePlay() {
                             equippedClothing:
                               gameManagerRef.current?.playerProfile.equippedClothing,
                             coins: gameManagerRef.current?.inventorySystem.coins ?? coins,
+                            voicePrivacy: gameManagerRef.current?.getVoicePrivacy(),
                           },
                           () => user.getIdToken(true).catch(() => '')
                         );
@@ -1190,6 +1268,7 @@ function GamePlay() {
                             equippedClothing:
                               gameManagerRef.current?.playerProfile.equippedClothing,
                             coins: gameManagerRef.current?.inventorySystem.coins ?? coins,
+                            voicePrivacy: gameManagerRef.current?.getVoicePrivacy(),
                           },
                           () => user.getIdToken(true).catch(() => '')
                         );
@@ -1487,6 +1566,15 @@ function GamePlay() {
             setWeatherEffectsEnabled(enabled);
             gameManagerRef.current?.setWeatherEffectsEnabled(enabled);
           }}
+          onUpdateVoicePrivacy={(nextPrivacy) => {
+            const clean = gameManagerRef.current?.updateVoicePrivacy(nextPrivacy);
+            if (clean) {
+              setPlayerProfile((prev) => ({
+                ...prev,
+                voicePrivacy: clean,
+              }));
+            }
+          }}
         />
       )}
 
@@ -1580,137 +1668,132 @@ function GamePlay() {
           );
         })()}
 
-      {/* 12B-2. Step 66 Contextual Proximity Watering Prompt (shown ONLY near owned plot with dry crops) */}
+      {/* 12B-2. Step 71 Compact Wood/Parchment Contextual RPG Watering Prompt near Player */}
       {nearbyWaterPrompt &&
         !isAnyOverlayOpen &&
         !isBuildActive &&
         !selectiveWateringState?.active &&
         !fishingHudState?.active &&
         !activeSeedItemId &&
-        !isChatOpen && (
-          <div
-            className={`fixed ${
-              interactionPrompt ? 'bottom-[198px] sm:bottom-24' : 'bottom-40 sm:bottom-14'
-            } left-1/2 -translate-x-1/2 z-20 max-w-sm w-[92%] pointer-events-auto transition-all`}
-            style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
-            onTouchStart={(e) => e.stopPropagation()}
-            onPointerDown={(e) => e.stopPropagation()}
-          >
-            <div className="rc-toast-enter bg-[#16191b]/95 backdrop-blur-md border border-cyan-500/55 rounded-2xl px-3.5 py-3 shadow-2xl space-y-2.5">
-              <div className="flex items-start gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-cyan-500/18 border border-cyan-400/45 flex items-center justify-center text-cyan-300 shrink-0">
-                  <Droplets size={18} />
-                </div>
-                <div className="min-w-0 flex-1 space-y-0.5 leading-snug">
-                  <div className="text-xs sm:text-sm font-bold text-cyan-100">
-                    💧 ဒီအပင်တွေကို ရေလောင်းမလား?
-                  </div>
-                  <div className="text-[11px] text-[#c7beae] flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                    <span className="font-semibold text-emerald-300">
-                      {nearbyWaterPrompt.plotLabel}
+        !isChatOpen &&
+        !isWaterConfirmOpen &&
+        dismissedWaterPromptKey !== `${nearbyWaterPrompt.plotId}:${nearbyWaterPrompt.availableWater > 0 ? 'w' : 'e'}` &&
+        (() => {
+          const layout = computeContextualWaterPromptAnchor(playerWaterAnchor, {
+            isMobile: isTouchMode,
+          });
+          const hasWater = nearbyWaterPrompt.availableWater > 0;
+          const promptKey = `${nearbyWaterPrompt.plotId}:${hasWater ? 'w' : 'e'}`;
+          const targetWaterCount = Math.min(nearbyWaterPrompt.dryCount, nearbyWaterPrompt.availableWater);
+          return (
+            <div
+              style={{
+                left: `${layout.left}px`,
+                top: `${layout.top}px`,
+                width: `${layout.maxWidth}px`,
+              }}
+              className="fixed z-20 pointer-events-auto transition-[left,top] duration-150 ease-out"
+              onTouchStart={(e) => e.stopPropagation()}
+              onPointerDown={(e) => e.stopPropagation()}
+            >
+              <div className="rc-toast-enter relative rounded-xl border border-[#c49a6c]/65 bg-gradient-to-b from-[#3d2817]/95 via-[#312012]/95 to-[#24160b]/95 shadow-[0_8px_22px_rgba(12,7,3,0.68),inset_0_1px_0_rgba(254,243,199,0.22)] px-2.5 py-2 text-[#fef3c7] backdrop-blur-sm">
+                <div className="flex items-start justify-between gap-1.5">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="w-6 h-6 rounded-lg bg-[#22150a]/90 border border-[#b08350]/55 flex items-center justify-center text-sky-300 shrink-0 shadow-inner">
+                      <Droplets size={13} />
                     </span>
-                    <span>•</span>
-                    <span className="font-mono tabular-nums">
-                      ရေလိုအပ်: <strong className="text-amber-200">{nearbyWaterPrompt.dryCount}</strong> ကွက်
-                    </span>
-                    <span>•</span>
-                    <span className="font-mono tabular-nums">
-                      ရေပုံး:{' '}
-                      <strong
-                        className={
-                          nearbyWaterPrompt.availableWater > 0 ? 'text-cyan-300' : 'text-rose-300'
-                        }
-                      >
-                        {nearbyWaterPrompt.availableWater}/{nearbyWaterPrompt.maxWater}
-                      </strong>
-                    </span>
-                  </div>
-                  {nearbyWaterPrompt.availableWater <= 0 ? (
-                    <div className="text-[11px] text-amber-300 font-medium pt-0.5">
-                      ရေကုန်နေပါသည် — ရွာရေတွင်း (35, 87) မှ ရေခပ်ပါ
+                    <div className="min-w-0 leading-tight">
+                      <div className="text-[11px] font-bold text-[#fef3c7] truncate">
+                        {hasWater ? 'ရေလောင်းမည်လား?' : 'ရေခပ်ရန်လိုသည်'}
+                      </div>
+                      <div className="text-[10px] text-[#e6d2b5] font-mono tabular-nums truncate">
+                        {nearbyWaterPrompt.plotLabel} · {nearbyWaterPrompt.dryCount}ကွက် · 💧{nearbyWaterPrompt.availableWater}/{nearbyWaterPrompt.maxWater}
+                      </div>
                     </div>
-                  ) : nearbyWaterPrompt.availableWater < nearbyWaterPrompt.dryCount ? (
-                    <div className="text-[11px] text-sky-200/90 pt-0.5">
-                      လက်ရှိရေဖြင့် {nearbyWaterPrompt.availableWater} ကွက်အထိ ရွေးချယ်လောင်းနိုင်သည်
-                    </div>
-                  ) : null}
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="ပိတ်မည်"
+                    onClick={() => setDismissedWaterPromptKey(promptKey)}
+                    className="w-5 h-5 rounded-md flex items-center justify-center text-[#d6be9b] hover:text-white hover:bg-[#4e341e] shrink-0 cursor-pointer"
+                  >
+                    <X size={11} />
+                  </button>
                 </div>
-              </div>
 
-              <div className="flex items-center justify-end gap-2">
-                {nearbyWaterPrompt.availableWater > 0 ? (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      gameManagerRef.current?.setSelectiveWateringMode(true, nearbyWaterPrompt.plotId)
-                    }
-                    className="w-full sm:w-auto px-4 py-2 min-h-[44px] rounded-xl text-xs font-bold bg-gradient-to-r from-sky-600 to-cyan-600 hover:from-sky-500 hover:to-cyan-500 text-white border border-sky-400/50 shadow-md active:scale-[0.98] transition cursor-pointer"
-                  >
-                    💧 ရေလောင်းမည် ({Math.min(nearbyWaterPrompt.dryCount, nearbyWaterPrompt.availableWater)}/{nearbyWaterPrompt.dryCount})
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => gameManagerRef.current?.guideToWaterWell()}
-                    className="w-full sm:w-auto px-4 py-2 min-h-[44px] rounded-xl text-xs font-bold bg-[#242c33] hover:bg-[#2c3740] text-cyan-200 border border-cyan-500/45 shadow-md active:scale-[0.98] transition cursor-pointer"
-                  >
-                    💧 ရွာရေတွင်း (35, 87) သို့ လမ်းညွှန်
-                  </button>
-                )}
+                <div className="mt-1.5 flex items-center justify-between gap-1.5">
+                  {hasWater ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        gameManagerRef.current?.setSelectiveWateringMode(true, nearbyWaterPrompt.plotId)
+                      }
+                      className="w-full px-2.5 py-1.5 min-h-[32px] rounded-lg text-[11px] font-bold bg-gradient-to-b from-[#d99b38] to-[#b2741b] hover:from-[#e4aa49] hover:to-[#c28121] text-[#1d1105] border border-[#fde68a]/55 shadow-sm active:scale-[0.98] transition flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <span>💧 ရွေးလောင်း ({targetWaterCount})</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => gameManagerRef.current?.guideToWaterWell()}
+                      className="w-full px-2.5 py-1.5 min-h-[32px] rounded-lg text-[11px] font-bold bg-[#4e331c]/95 hover:bg-[#5f3f23] text-[#fde68a] border border-[#c49a6c]/50 shadow-sm active:scale-[0.98] transition flex items-center justify-center gap-1 cursor-pointer"
+                    >
+                      <span>💧 ရေတွင်းသို့ လမ်းညွှန်</span>
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
 
-      {/* 12C. Selective Crop Watering Mode HUD Bar */}
+      {/* 12C. Selective Crop Watering Mode Compact Wood/Parchment HUD Bar */}
       {selectiveWateringState?.active && !isAnyOverlayOpen && !isBuildActive && (
         <div
-          className="fixed top-[106px] sm:top-20 left-1/2 -translate-x-1/2 z-30 max-w-lg w-[94%] pointer-events-auto"
+          className="fixed top-14 sm:top-16 left-1/2 -translate-x-1/2 z-30 max-w-md w-[90%] sm:w-auto pointer-events-auto"
           onTouchStart={(e) => e.stopPropagation()}
           onPointerDown={(e) => e.stopPropagation()}
         >
-          <div className={`${UI_THEME.hudPill} border-cyan-500/60 px-3.5 py-2.5 space-y-2 shadow-2xl`}>
-            <div className="flex items-center justify-between gap-2.5 flex-wrap">
-              <div className="flex items-center gap-2 min-w-0">
-                <div className="w-8 h-8 rounded-lg bg-cyan-500/20 border border-cyan-400/45 flex items-center justify-center text-cyan-300 shrink-0">
-                  <Droplets size={16} />
+          <div className="rounded-xl border border-[#c49a6c]/65 bg-gradient-to-b from-[#3d2817]/95 to-[#24160b]/95 px-3 py-2 shadow-xl flex items-center justify-between gap-2.5 text-[#fef3c7] backdrop-blur-sm">
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="w-7 h-7 rounded-lg bg-[#22150a]/90 border border-[#b08350]/55 flex items-center justify-center text-sky-300 shrink-0">
+                <Droplets size={14} />
+              </div>
+              <div className="min-w-0 leading-tight">
+                <div className="text-[11px] font-bold text-[#fef3c7] truncate font-mono tabular-nums">
+                  💧 {selectiveWateringState.currentWater}/{selectiveWateringState.maxCapacity} · ရွေးပြီး {selectiveWateringState.selectedCount}
                 </div>
-                <div className="min-w-0 leading-snug">
-                  <div className="text-xs font-bold text-cyan-100 truncate font-mono tabular-nums">
-                    💧 ရေပုံး: {selectiveWateringState.currentWater}/{selectiveWateringState.maxCapacity} · ရွေးပြီး {selectiveWateringState.selectedCount} ကွက်
-                  </div>
-                  <div className="text-[11px] text-[#c7beae] truncate">
-                    {selectiveWateringState.currentWater <= 0
-                      ? 'ရေပုံးထဲ ရေမရှိသေးပါ — ရွာရေတွင်း (35, 87) မှ ရေခပ်ပါ'
-                      : 'ရေလိုအပ်သော သီးနှံအကွက်များကို နှိပ်၍ ရွေးချယ်ပါ'}
-                  </div>
+                <div className="text-[10px] text-[#e6d2b5] truncate">
+                  {selectiveWateringState.currentWater <= 0
+                    ? 'ရေတွင်း (35, 87) မှ ရေခပ်ပါ'
+                    : 'သီးနှံကွက်များကို နှိပ်၍ ရွေးပါ'}
                 </div>
               </div>
+            </div>
 
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  disabled={selectiveWateringState.selectedCount <= 0}
-                  onClick={() => {
-                    setWaterBatchFeedback(null);
-                    setIsWaterConfirmOpen(true);
-                  }}
-                  className={`px-3 py-2 min-h-[44px] rounded-xl text-xs font-bold whitespace-nowrap ${
-                    selectiveWateringState.selectedCount > 0
-                      ? 'bg-gradient-to-r from-sky-600 to-cyan-600 hover:from-sky-500 hover:to-cyan-500 text-white border border-sky-400/45 shadow-md active:scale-95 cursor-pointer'
-                      : UI_THEME.disabledBtn
-                  }`}
-                >
-                  💧 ရေလောင်းမည် ({selectiveWateringState.selectedCount})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => gameManagerRef.current?.setSelectiveWateringMode(false)}
-                  className="px-3 py-2 min-h-[44px] rounded-xl bg-[#27221b] hover:bg-rose-950/60 border border-[#453c30] hover:border-rose-500/45 text-xs font-bold text-stone-100 whitespace-nowrap cursor-pointer"
-                >
-                  မလုပ်တော့ပါ
-                </button>
-              </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                disabled={selectiveWateringState.selectedCount <= 0}
+                onClick={() => {
+                  setWaterBatchFeedback(null);
+                  setIsWaterConfirmOpen(true);
+                }}
+                className={`px-2.5 py-1.5 min-h-[34px] rounded-lg text-[11px] font-bold whitespace-nowrap ${
+                  selectiveWateringState.selectedCount > 0
+                    ? 'bg-gradient-to-b from-[#d99b38] to-[#b2741b] hover:from-[#e4aa49] hover:to-[#c28121] text-[#1d1105] border border-[#fde68a]/55 shadow-sm active:scale-95 cursor-pointer'
+                    : UI_THEME.disabledBtn
+                }`}
+              >
+                💧 လောင်း ({selectiveWateringState.selectedCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => gameManagerRef.current?.setSelectiveWateringMode(false)}
+                className="px-2.5 py-1.5 min-h-[34px] rounded-lg bg-[#2b1b0e] hover:bg-rose-950/70 border border-[#8e6a45]/55 hover:border-rose-500/50 text-[11px] font-bold text-[#fef3c7] whitespace-nowrap cursor-pointer"
+              >
+                ပိတ်
+              </button>
             </div>
           </div>
         </div>
@@ -1848,7 +1931,7 @@ function GamePlay() {
         </div>
       )}
 
-      {/* 13. Building Management Modal (Move / Demolish & Refund / Open Storage) */}
+      {/* 13. Building Management Modal (Move / Demolish & Refund / Open Storage / Open Mailbox) */}
       {selectedManageBuilding && (
         <BuildingManageModal
           building={selectedManageBuilding}
@@ -1866,11 +1949,76 @@ function GamePlay() {
             setSelectedStorageBuilding(b);
             setActiveModal('storage');
           }}
+          onOpenMailbox={(b) => {
+            setSelectedManageBuilding(null);
+            setSelectedMailboxBuilding(b);
+          }}
+          unclaimedMailboxCount={unclaimedMailboxCount}
           onToggleGate={(b) => {
             gameManagerRef.current?.toggleGate(b.id);
           }}
           onClose={() => setSelectedManageBuilding(null)}
         />
+      )}
+
+      {/* 13B. Personal Wooden Mailbox (Owner Inbox / Visitor Send Gift) */}
+      {selectedMailboxBuilding && gameManagerRef.current && (() => {
+        const isMailboxOwner = gameManagerRef.current.buildingSystem.isPersonalBuilding(
+          selectedMailboxBuilding,
+          user?.uid,
+          playerProfile.name
+        );
+        return (
+          <MailboxModal
+            building={selectedMailboxBuilding}
+            isOwner={isMailboxOwner}
+            isConnected={connectionStatus === 'connected'}
+            inventorySlots={gameManagerRef.current.inventorySystem.slots}
+            gameManager={gameManagerRef.current}
+            onManageBuilding={
+              isMailboxOwner
+                ? (b) => {
+                    setSelectedMailboxBuilding(null);
+                    setSelectedManageBuilding(b);
+                  }
+                : undefined
+            }
+            onClose={() => setSelectedMailboxBuilding(null)}
+          />
+        );
+      })()}
+
+      {/* 13C. Live Mailbox Gift Arrival Toast */}
+      {mailboxToast && (
+        <div
+          className="fixed top-20 right-3 sm:right-5 z-40 max-w-xs w-[calc(100vw-1.5rem)] pointer-events-auto"
+          onTouchStart={(e) => e.stopPropagation()}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <div className="rc-toast-enter rounded-xl border border-amber-500/55 bg-[#221a12]/95 px-3.5 py-2.5 shadow-2xl backdrop-blur-md flex items-start gap-2.5">
+            <div className="w-8 h-8 rounded-lg bg-amber-500/20 border border-amber-400/45 flex items-center justify-center text-amber-300 shrink-0 mt-0.5">
+              <Mail size={16} />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="text-xs font-bold text-amber-200 leading-snug">
+                {mailboxToast.title}
+              </div>
+              {mailboxToast.subtitle && (
+                <div className="text-[11px] text-[#d6cab7] leading-snug mt-0.5">
+                  {mailboxToast.subtitle}
+                </div>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setMailboxToast(null)}
+              aria-label="ပိတ်မည်"
+              className="p-1 rounded-md text-[#b7ad9d] hover:text-white hover:bg-[#382b1d] transition cursor-pointer shrink-0"
+            >
+              <X size={13} />
+            </button>
+          </div>
+        </div>
       )}
 
       {/* 14. Farming Plot Ownership & Gold Purchase Modal */}

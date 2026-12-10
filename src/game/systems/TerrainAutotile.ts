@@ -189,11 +189,19 @@ export function getTileTransitionOverlays(mapSystem: MapSystem, tx: number, ty: 
 
     if (tileType === 'bridge') {
       const isNonRoadBank = (t: TileType | null): boolean =>
-        t !== null && t !== 'water' && t !== 'bridge' && t !== 'dirt' && t !== 'cobble';
-      if (isNonRoadBank(tNW)) overlays.push({ key: `fx_shore_calm_${shoreKind(tNW)}_nw`, depthOffset: 0.34 });
-      if (isNonRoadBank(tNE)) overlays.push({ key: `fx_shore_calm_${shoreKind(tNE)}_ne`, depthOffset: 0.34 });
-      if (isNonRoadBank(tSE)) overlays.push({ key: `fx_shore_calm_${shoreKind(tSE)}_se`, depthOffset: 0.34 });
-      if (isNonRoadBank(tSW)) overlays.push({ key: `fx_shore_calm_${shoreKind(tSW)}_sw`, depthOffset: 0.34 });
+        t !== null && t !== 'water' && t !== 'bridge' && t !== 'cliff' && t !== 'dirt' && t !== 'cobble';
+      const isAnyLandBank = (t: TileType | null): boolean =>
+        t !== null && t !== 'water' && t !== 'bridge' && t !== 'cliff';
+
+      if (isAnyLandBank(tNW)) overlays.push({ key: 'fx_bridge_bank_blend_nw', depthOffset: 0.33 });
+      if (isAnyLandBank(tNE)) overlays.push({ key: 'fx_bridge_bank_blend_ne', depthOffset: 0.33 });
+      if (isAnyLandBank(tSE)) overlays.push({ key: 'fx_bridge_bank_blend_se', depthOffset: 0.33 });
+      if (isAnyLandBank(tSW)) overlays.push({ key: 'fx_bridge_bank_blend_sw', depthOffset: 0.33 });
+
+      if (isNonRoadBank(tNW)) overlays.push({ key: `fx_shore_calm_${shoreKind(tNW)}_nw`, depthOffset: 0.35 });
+      if (isNonRoadBank(tNE)) overlays.push({ key: `fx_shore_calm_${shoreKind(tNE)}_ne`, depthOffset: 0.35 });
+      if (isNonRoadBank(tSE)) overlays.push({ key: `fx_shore_calm_${shoreKind(tSE)}_se`, depthOffset: 0.35 });
+      if (isNonRoadBank(tSW)) overlays.push({ key: `fx_shore_calm_${shoreKind(tSW)}_sw`, depthOffset: 0.35 });
       return overlays;
     }
 

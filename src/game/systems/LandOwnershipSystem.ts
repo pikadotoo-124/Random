@@ -45,6 +45,7 @@ export type OwnershipValidationCode =
   | 'FARM_PLOT_NOT_OWNER'
   | 'HOUSE_SIGN_NO_HOUSE'
   | 'HOUSE_SIGN_LIMIT_REACHED'
+  | 'MAILBOX_LIMIT_REACHED'
   | 'NOT_FOUND';
 
 export interface OwnershipCheckResult {
@@ -112,6 +113,7 @@ export const VALID_BUILDING_TYPES = new Set<BuildingType>([
   'decor_water_barrel',
   'decor_produce_crates',
   'house_sign',
+  'wooden_mailbox',
   'path_dirt_natural',
   'path_stone_rustic',
   'path_wood_walkway',
@@ -657,6 +659,20 @@ export function validateServerOrClientBuild(
         allowed: false,
         code: 'HOUSE_SIGN_LIMIT_REACHED',
         reason: 'ကိုယ်ပိုင်အိမ် ၁ လုံးလျှင် အိမ်ပိုင်ရှင်ဆိုင်းဘုတ် ၁ ခုသာ စိုက်ထူနိုင်ပါသည်',
+      };
+    }
+  }
+
+  // 3C. Strict Wooden Mailbox Cap: strictly max 1 wooden_mailbox per player
+  if (candidate.type === 'wooden_mailbox') {
+    const existingOwnedMailbox = filteredExisting.some(
+      (b) => b.type === 'wooden_mailbox' && canOwnerModifyBuilding(b, requesterUid)
+    );
+    if (existingOwnedMailbox) {
+      return {
+        allowed: false,
+        code: 'MAILBOX_LIMIT_REACHED',
+        reason: 'ကစားသမားတစ်ဦးလျှင် စာတိုက်ပုံး ၁ ခုသာ ဆောက်လုပ်နိုင်ပါသည် (Max 1 Mailbox)',
       };
     }
   }

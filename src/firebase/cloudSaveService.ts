@@ -19,6 +19,7 @@ import {
   PlayerStats,
   PlayerWorldChanges,
   PublicPlayerProfile,
+  normalizeVoicePrivacySettings,
 } from '../game/types';
 import { MAP_CONFIG } from '../game/constants';
 import { BuildingSystem } from '../game/systems/BuildingSystem';
@@ -1253,6 +1254,7 @@ export class CloudSaveService {
         equippedClothing,
       },
       playerStats: stats,
+      voicePrivacy: normalizeVoicePrivacySettings(state.player.voicePrivacy),
       placedBuildings: serializedBuildings,
       storageBoxes,
       playerWorldChanges: worldChanges,

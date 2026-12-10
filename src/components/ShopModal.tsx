@@ -571,11 +571,12 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                     const ownedCount = inventory.getItemCount(item.id);
                     const isHuntingSpear = item.id === 'hunting_spear';
                     const isHouseSign = item.id === 'house_sign';
+                    const isWoodenMailbox = item.id === 'wooden_mailbox';
                     const canAfford = inventory.coins >= item.price;
                     const canFit = inventory.canFitItem(item.id, 1);
                     const canBuy = isOnlineShopAvailable && !isTradePending && canAfford && canFit;
 
-                    if (isHuntingSpear || isHouseSign) {
+                    if (isHuntingSpear || isHouseSign || isWoodenMailbox) {
                       return (
                         <div
                           key={item.id}
@@ -599,7 +600,9 @@ export const ShopModal: React.FC<ShopModalProps> = ({
                               <div className="text-[11px] text-[#c7beae] leading-snug">
                                 {isHuntingSpear
                                   ? '🐊 မိချောင်း အထူးလက်နက် (34 DMG · ၃ ချက်) · လက်မှုခုံ [33,25] တွင်လည်း ဖန်တီးနိုင်'
-                                  : '🏡 ၁x၁ အိမ်ပိုင်ရှင်ဆိုင်းဘုတ် — မိမိပိုင်ဆိုင်သော အိမ်ဘေး ၂ ကွက်အတွင်း ၁ အိမ် ၁ ခု စိုက်ထူနိုင်'}
+                                  : isHouseSign
+                                  ? '🏡 ၁x၁ အိမ်ပိုင်ရှင်ဆိုင်းဘုတ် — မိမိပိုင်ဆိုင်သော အိမ်ဘေး ၂ ကွက်အတွင်း ၁ အိမ် ၁ ခု စိုက်ထူနိုင်'
+                                  : '📬 ၁x၁ ကိုယ်ပိုင်စာတိုက်ပုံး — တစ်ဦးလျှင် အများဆုံး ၁ လုံးသာ စိုက်ထူနိုင်ပြီး အခြားကစားသမားများထံမှ လက်ဆောင်လက်ခံနိုင်'}
                               </div>
                               <div className="text-xs text-amber-300 font-mono font-bold tabular-nums">
                                 🪙 {item.price} ရွှေ

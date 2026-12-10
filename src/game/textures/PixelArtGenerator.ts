@@ -56,6 +56,8 @@ export class PixelArtGenerator {
     this.createStorageBoxSprite(textures);
     this.createLanternSprite(textures);
     this.createHouseSignSprite(textures);
+    this.createWoodenMailboxSprite(textures);
+    this.createMailboxMailBadgeSprite(textures);
     this.createShopStallSprite(textures);
     this.createCraftingBenchSprite(textures);
     this.createFountainSprite(textures);
@@ -85,6 +87,7 @@ export class PixelArtGenerator {
     this.createActionToolAndParticleSprites(textures);
     this.createStep65CountrysideAndDecorSprites(textures);
     this.createStep68DecorativePathSprites(textures);
+    this.createStep71WaterfrontAndBridgeSprites(textures);
   }
 
   // Draw smooth seamless isometric diamond without perimeter outline or skirt seams
@@ -1642,30 +1645,54 @@ export class PixelArtGenerator {
       baseZ: number,
       height: number,
       pal: (typeof PALETTES)['main'],
-      accentCap = false
+      accentCap = false,
+      withLanternCap = false
     ) => {
       const [px, py] = iso(u, v, baseZ);
+      // Dark mortise base & iron collar shoe
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(px - 2.0, py - 1.4, 4.0, 2.2);
       ctx.fillStyle = pal.railPost;
-      ctx.fillRect(px - 1.6, py - height - 0.5, 3.2, height + 1.5);
+      ctx.fillRect(px - 1.7, py - height - 0.5, 3.4, height + 1.1);
       ctx.fillStyle = pal.railTop;
       ctx.fillRect(px - 1.1, py - height - 0.5, 1.3, height);
       ctx.fillStyle = accentCap ? pal.postCap : pal.pilingCap;
-      ctx.fillRect(px - 1.8, py - height - 2.0, 3.6, 1.8);
+      ctx.fillRect(px - 2.0, py - height - 2.2, 4.0, 2.0);
+      if (withLanternCap) {
+        // Brass/iron corner lantern perched on bridge post cap
+        ctx.fillStyle = '#1c1917';
+        ctx.fillRect(px - 2.2, py - height - 6.8, 4.4, 4.8);
+        ctx.fillStyle = '#fbbf24';
+        ctx.fillRect(px - 1.4, py - height - 5.8, 2.8, 3.0);
+        ctx.fillStyle = '#fef9c3';
+        ctx.fillRect(px - 0.6, py - height - 5.1, 1.2, 1.4);
+      }
     };
 
     const drawPiling = (ctx: CanvasRenderingContext2D, u: number, v: number, pal: (typeof PALETTES)['main']) => {
       const [px, py] = iso(u, v, 0);
-      // Soft water ripple ring around submerged piling
-      ctx.strokeStyle = 'rgba(224, 242, 254, 0.34)';
-      ctx.lineWidth = 0.9;
+      // Dual concentric water contact ripple rings around submerged timber piling
+      ctx.strokeStyle = 'rgba(14, 116, 144, 0.34)';
+      ctx.lineWidth = 1.0;
       ctx.beginPath();
-      ctx.ellipse(px, py + 3.8, 4.4, 2.0, 0, 0, Math.PI * 2);
+      ctx.ellipse(px, py + 4.1, 5.4, 2.4, 0, 0, Math.PI * 2);
       ctx.stroke();
 
+      ctx.strokeStyle = 'rgba(224, 242, 254, 0.44)';
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      ctx.ellipse(px, py + 3.8, 4.1, 1.85, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Piling body with sunlit rim, iron band collar & mossy waterline
       ctx.fillStyle = pal.piling;
-      ctx.fillRect(px - 1.7, py - 1.5, 3.4, 5.8);
-      ctx.fillStyle = 'rgba(20, 83, 45, 0.42)'; // Subtle mossy waterline band
-      ctx.fillRect(px - 1.7, py + 2.5, 3.4, 1.6);
+      ctx.fillRect(px - 1.9, py - 1.6, 3.8, 6.0);
+      ctx.fillStyle = pal.railTop;
+      ctx.fillRect(px - 1.3, py - 1.4, 1.1, 4.4);
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(px - 2.0, py + 0.6, 4.0, 1.2);
+      ctx.fillStyle = 'rgba(21, 128, 61, 0.46)';
+      ctx.fillRect(px - 1.9, py + 2.7, 3.8, 1.6);
     };
 
     const drawRailSegment = (
@@ -1675,7 +1702,9 @@ export class PixelArtGenerator {
       u2: number,
       v2: number,
       pal: (typeof PALETTES)['main'],
-      style: StyleId
+      style: StyleId,
+      lanternStart = false,
+      lanternEnd = false
     ) => {
       const zBase = 2.0;
       const rh = pal.railHeight;
@@ -1683,40 +1712,59 @@ export class PixelArtGenerator {
       const [x2, y2] = iso(u2, v2, zBase);
       const [xm, ym] = iso((u1 + u2) * 0.5, (v1 + v2) * 0.5, zBase);
 
-      drawPost(ctx, u1, v1, zBase, rh, pal, style === 'main');
+      drawPost(ctx, u1, v1, zBase, rh, pal, style === 'main', lanternStart && style !== 'pier');
       if (style !== 'pier') {
-        drawPost(ctx, (u1 + u2) * 0.5, (v1 + v2) * 0.5, zBase, rh * 0.94, pal, false);
+        drawPost(ctx, (u1 + u2) * 0.5, (v1 + v2) * 0.5, zBase, rh * 0.94, pal, false, false);
+        // Subtle diagonal knee-braces between posts for authentic carpentry
+        ctx.strokeStyle = pal.railPost;
+        ctx.lineWidth = 1.15;
+        ctx.beginPath();
+        ctx.moveTo(x1, y1 - rh * 0.35);
+        ctx.lineTo((x1 + xm) * 0.5, (y1 + ym) * 0.5 - rh * 0.88);
+        ctx.moveTo(x2, y2 - rh * 0.35);
+        ctx.lineTo((x2 + xm) * 0.5, (y2 + ym) * 0.5 - rh * 0.88);
+        ctx.stroke();
       } else {
-        // Low center cleat block on fishing pier curbs
+        // Sturdy coastal mooring bollard cleat on fishing pier curbs
         ctx.fillStyle = pal.railPost;
-        ctx.fillRect(xm - 1.2, ym - rh - 0.5, 2.4, rh + 0.8);
+        ctx.fillRect(xm - 1.5, ym - rh - 1.2, 3.0, rh + 1.5);
+        ctx.fillStyle = pal.postCap;
+        ctx.fillRect(xm - 2.1, ym - rh - 1.6, 4.2, 1.2);
       }
-      drawPost(ctx, u2, v2, zBase, rh, pal, style === 'main');
+      drawPost(ctx, u2, v2, zBase, rh, pal, style === 'main', lanternEnd && style !== 'pier');
 
       // Mid stringer rail for main/rustic bridges
       if (style !== 'pier') {
         ctx.strokeStyle = pal.railBar;
-        ctx.lineWidth = 1.6;
+        ctx.lineWidth = 1.75;
         ctx.beginPath();
         ctx.moveTo(x1, y1 - rh * 0.48);
         ctx.lineTo(x2, y2 - rh * 0.48);
         ctx.stroke();
       }
 
-      // Top handrail / dock curb beam
+      // Top handrail / dock curb beam with upper sunlit bevel
       ctx.strokeStyle = pal.railBar;
-      ctx.lineWidth = style === 'pier' ? 2.0 : 2.5;
+      ctx.lineWidth = style === 'pier' ? 2.2 : 2.7;
       ctx.beginPath();
       ctx.moveTo(x1, y1 - rh);
       ctx.lineTo(x2, y2 - rh);
       ctx.stroke();
 
       ctx.strokeStyle = pal.railTop;
-      ctx.lineWidth = 1.1;
+      ctx.lineWidth = 1.15;
       ctx.beginPath();
-      ctx.moveTo(x1, y1 - rh - 0.6);
-      ctx.lineTo(x2, y2 - rh - 0.6);
+      ctx.moveTo(x1, y1 - rh - 0.65);
+      ctx.lineTo(x2, y2 - rh - 0.65);
       ctx.stroke();
+    };
+
+    const drawIronBracket = (ctx: CanvasRenderingContext2D, u: number, v: number, pal: (typeof PALETTES)['main']) => {
+      const [bx, by] = iso(u, v, 2.05);
+      ctx.fillStyle = pal.rivet;
+      ctx.fillRect(bx - 1.3, by - 1.0, 2.6, 2.0);
+      ctx.fillStyle = 'rgba(226, 232, 240, 0.35)';
+      ctx.fillRect(bx - 0.6, by - 0.6, 1.0, 0.9);
     };
 
     const drawDeckMask = (ctx: CanvasRenderingContext2D, style: StyleId, mask: number) => {
@@ -1726,19 +1774,19 @@ export class PixelArtGenerator {
       const hasSE = (mask & 4) !== 0;
       const hasSW = (mask & 8) !== 0;
 
-      const uMin = hasNW ? 0 : 5.5;
-      const uMax = hasSE ? 32 : 26.5;
-      const vMin = hasNE ? 0 : 5.5;
-      const vMax = hasSW ? 32 : 26.5;
+      const uMin = hasNW ? 0 : 5.2;
+      const uMax = hasSE ? 32 : 26.8;
+      const vMin = hasNE ? 0 : 5.2;
+      const vMax = hasSW ? 32 : 26.8;
 
-      // 1. Soft water drop-shadow under elevated deck
+      // 1. Soft cool-indigo water drop-shadow under elevated deck
       fillPoly(
         ctx,
-        [iso(uMin, vMin, -2.5), iso(uMax, vMin, -2.5), iso(uMax, vMax, -2.5), iso(uMin, vMax, -2.5)],
-        'rgba(2, 18, 36, 0.34)'
+        [iso(uMin - 0.6, vMin - 0.6, -2.8), iso(uMax + 0.6, vMin - 0.6, -2.8), iso(uMax + 0.6, vMax + 0.6, -2.8), iso(uMin - 0.6, vMax + 0.6, -2.8)],
+        'rgba(2, 16, 34, 0.38)'
       );
 
-      // 2. Submerged pilings at water-exposed corners
+      // 2. Submerged pilings with iron collars & water contact rings
       if (!hasNW && !hasNE) drawPiling(ctx, uMin + 1.5, vMin + 1.5, pal);
       if (!hasNE && !hasSE) drawPiling(ctx, uMax - 1.5, vMin + 1.5, pal);
       if (!hasSW && !hasNW) drawPiling(ctx, uMin + 1.5, vMax - 1.5, pal);
@@ -1746,90 +1794,164 @@ export class PixelArtGenerator {
       if (!hasSE && (hasNW || hasNE)) drawPiling(ctx, uMax - 1.5, (vMin + vMax) * 0.5, pal);
       if (!hasSW && (hasNE || hasNW)) drawPiling(ctx, (uMin + uMax) * 0.5, vMax - 1.5, pal);
 
-      // 3. Raised deck skirt thickness along front water-facing edges (SE & SW)
+      // 3. Raised deck skirt beams along front water-facing edges (SE & SW) with cross-bracing
       if (!hasSE) {
         fillPoly(
           ctx,
-          [iso(uMax, vMin, 2.0), iso(uMax, vMax, 2.0), iso(uMax, vMax, -0.6), iso(uMax, vMin, -0.6)],
+          [iso(uMax, vMin, 2.0), iso(uMax, vMax, 2.0), iso(uMax, vMax, -0.9), iso(uMax, vMin, -0.9)],
           pal.skirtSe
         );
+        const [s1x, s1y] = iso(uMax, vMin + 2, -0.2);
+        const [s2x, s2y] = iso(uMax, vMax - 2, -0.2);
+        ctx.strokeStyle = pal.piling;
+        ctx.lineWidth = 1.0;
+        ctx.beginPath();
+        ctx.moveTo(s1x, s1y);
+        ctx.lineTo(s2x, s2y);
+        ctx.stroke();
       }
       if (!hasSW) {
         fillPoly(
           ctx,
-          [iso(uMin, vMax, 2.0), iso(uMax, vMax, 2.0), iso(uMax, vMax, -0.6), iso(uMin, vMax, -0.6)],
+          [iso(uMin, vMax, 2.0), iso(uMax, vMax, 2.0), iso(uMax, vMax, -0.9), iso(uMin, vMax, -0.9)],
           pal.skirtSw
         );
+        const [w1x, w1y] = iso(uMin + 2, vMax, -0.2);
+        const [w2x, w2y] = iso(uMax - 2, vMax, -0.2);
+        ctx.strokeStyle = pal.piling;
+        ctx.lineWidth = 1.0;
+        ctx.beginPath();
+        ctx.moveTo(w1x, w1y);
+        ctx.lineTo(w2x, w2y);
+        ctx.stroke();
       }
 
-      // 4. Elevated deck timber bed
+      // 4. Elevated deck dark timber bed (creates recessed plank seams)
       fillPoly(
         ctx,
         [iso(uMin, vMin, 2.0), iso(uMax, vMin, 2.0), iso(uMax, vMax, 2.0), iso(uMin, vMax, 2.0)],
-        pal.deckBase
+        pal.plankSeam
       );
 
-      // 5. Individual cross-planks with wood bevels & nail/peg rivets
+      // 5. Well-aligned weathered cross-planks with wood grain bevels & twin nail rivets
       const isPrimarilyNS = (hasNE || hasSW) && !(hasNW || hasSE);
       const steps = 6;
       if (!isPrimarilyNS) {
         const spanU = uMax - uMin;
         for (let i = 0; i < steps; i++) {
-          const p0 = uMin + (spanU * i) / steps;
-          const p1 = uMin + (spanU * (i + 0.85)) / steps;
+          const p0 = uMin + (spanU * i) / steps + 0.14;
+          const p1 = uMin + (spanU * (i + 0.84)) / steps;
           fillPoly(
             ctx,
             [iso(p0, vMin + 0.5, 2.0), iso(p1, vMin + 0.5, 2.0), iso(p1, vMax - 0.5, 2.0), iso(p0, vMax - 0.5, 2.0)],
-            i % 2 === 0 ? pal.plankA : pal.plankB
+            i % 3 === 0 ? pal.plankA : i % 3 === 1 ? pal.plankB : pal.deckBase
           );
-          const [h1x, h1y] = iso(p0 + 0.4, vMin + 1.4, 2.0);
-          const [h2x, h2y] = iso(p0 + 0.4, vMax - 1.4, 2.0);
+          const [h1x, h1y] = iso(p0 + 0.45, vMin + 1.3, 2.0);
+          const [h2x, h2y] = iso(p0 + 0.45, vMax - 1.3, 2.0);
           ctx.strokeStyle = pal.highlight;
-          ctx.lineWidth = 0.8;
+          ctx.lineWidth = 0.85;
           ctx.beginPath();
           ctx.moveTo(h1x, h1y);
           ctx.lineTo(h2x, h2y);
           ctx.stroke();
 
-          const [r1x, r1y] = iso((p0 + p1) * 0.5, vMin + 2.6, 2.0);
-          const [r2x, r2y] = iso((p0 + p1) * 0.5, vMax - 2.6, 2.0);
+          // Subtle mid-plank wood grain shadow line
+          const [g1x, g1y] = iso((p0 + p1) * 0.52, vMin + 4.0, 2.0);
+          const [g2x, g2y] = iso((p0 + p1) * 0.52, vMax - 4.0, 2.0);
+          ctx.strokeStyle = 'rgba(42, 18, 6, 0.22)';
+          ctx.lineWidth = 0.7;
+          ctx.beginPath();
+          ctx.moveTo(g1x, g1y);
+          ctx.lineTo(g2x, g2y);
+          ctx.stroke();
+
+          const [r1x, r1y] = iso((p0 + p1) * 0.5, vMin + 2.4, 2.0);
+          const [r2x, r2y] = iso((p0 + p1) * 0.5, vMax - 2.4, 2.0);
           ctx.fillStyle = pal.rivet;
-          ctx.fillRect(r1x - 0.6, r1y - 0.6, 1.2, 1.2);
-          ctx.fillRect(r2x - 0.6, r2y - 0.6, 1.2, 1.2);
+          ctx.fillRect(r1x - 0.7, r1y - 0.7, 1.4, 1.3);
+          ctx.fillRect(r2x - 0.7, r2y - 0.7, 1.4, 1.3);
         }
       } else {
         const spanV = vMax - vMin;
         for (let i = 0; i < steps; i++) {
-          const p0 = vMin + (spanV * i) / steps;
-          const p1 = vMin + (spanV * (i + 0.85)) / steps;
+          const p0 = vMin + (spanV * i) / steps + 0.14;
+          const p1 = vMin + (spanV * (i + 0.84)) / steps;
           fillPoly(
             ctx,
             [iso(uMin + 0.5, p0, 2.0), iso(uMax - 0.5, p0, 2.0), iso(uMax - 0.5, p1, 2.0), iso(uMin + 0.5, p1, 2.0)],
-            i % 2 === 0 ? pal.plankA : pal.plankB
+            i % 3 === 0 ? pal.plankA : i % 3 === 1 ? pal.plankB : pal.deckBase
           );
-          const [h1x, h1y] = iso(uMin + 1.4, p0 + 0.4, 2.0);
-          const [h2x, h2y] = iso(uMax - 1.4, p0 + 0.4, 2.0);
+          const [h1x, h1y] = iso(uMin + 1.3, p0 + 0.45, 2.0);
+          const [h2x, h2y] = iso(uMax - 1.3, p0 + 0.45, 2.0);
           ctx.strokeStyle = pal.highlight;
-          ctx.lineWidth = 0.8;
+          ctx.lineWidth = 0.85;
           ctx.beginPath();
           ctx.moveTo(h1x, h1y);
           ctx.lineTo(h2x, h2y);
           ctx.stroke();
 
-          const [r1x, r1y] = iso(uMin + 2.6, (p0 + p1) * 0.5, 2.0);
-          const [r2x, r2y] = iso(uMax - 2.6, (p0 + p1) * 0.5, 2.0);
+          const [g1x, g1y] = iso(uMin + 4.0, (p0 + p1) * 0.52, 2.0);
+          const [g2x, g2y] = iso(uMax - 4.0, (p0 + p1) * 0.52, 2.0);
+          ctx.strokeStyle = 'rgba(42, 18, 6, 0.22)';
+          ctx.lineWidth = 0.7;
+          ctx.beginPath();
+          ctx.moveTo(g1x, g1y);
+          ctx.lineTo(g2x, g2y);
+          ctx.stroke();
+
+          const [r1x, r1y] = iso(uMin + 2.4, (p0 + p1) * 0.5, 2.0);
+          const [r2x, r2y] = iso(uMax - 2.4, (p0 + p1) * 0.5, 2.0);
           ctx.fillStyle = pal.rivet;
-          ctx.fillRect(r1x - 0.6, r1y - 0.6, 1.2, 1.2);
-          ctx.fillRect(r2x - 0.6, r2y - 0.6, 1.2, 1.2);
+          ctx.fillRect(r1x - 0.7, r1y - 0.7, 1.4, 1.3);
+          ctx.fillRect(r2x - 0.7, r2y - 0.7, 1.4, 1.3);
         }
       }
 
-      // 6. Back water-edge guardrails (NW & NE edges) rendered cleanly behind players
+      // 5B. Side chamfered timber curb stringers along water-facing edges + iron corner brackets
       if (!hasNW) {
-        drawRailSegment(ctx, uMin + 0.8, vMin + 0.8, uMin + 0.8, vMax - 0.8, pal, style);
+        fillPoly(ctx, [iso(uMin, vMin, 2.05), iso(uMin + 1.5, vMin, 2.05), iso(uMin + 1.5, vMax, 2.05), iso(uMin, vMax, 2.05)], pal.railBar);
       }
       if (!hasNE) {
-        drawRailSegment(ctx, uMin + 0.8, vMin + 0.8, uMax - 0.8, vMin + 0.8, pal, style);
+        fillPoly(ctx, [iso(uMin, vMin, 2.05), iso(uMax, vMin, 2.05), iso(uMax, vMin + 1.5, 2.05), iso(uMin, vMin + 1.5, 2.05)], pal.railBar);
+      }
+      if (!hasSE) {
+        fillPoly(ctx, [iso(uMax - 1.5, vMin, 2.05), iso(uMax, vMin, 2.05), iso(uMax, vMax, 2.05), iso(uMax - 1.5, vMax, 2.05)], pal.railBar);
+      }
+      if (!hasSW) {
+        fillPoly(ctx, [iso(uMin, vMax - 1.5, 2.05), iso(uMax, vMax - 1.5, 2.05), iso(uMax, vMax, 2.05), iso(uMin, vMax, 2.05)], pal.railBar);
+      }
+      if (!hasNW && !hasNE) drawIronBracket(ctx, uMin + 1.3, vMin + 1.3, pal);
+      if (!hasNE && !hasSE) drawIronBracket(ctx, uMax - 1.3, vMin + 1.3, pal);
+      if (!hasSE && !hasSW) drawIronBracket(ctx, uMax - 1.3, vMax - 1.3, pal);
+      if (!hasSW && !hasNW) drawIronBracket(ctx, uMin + 1.3, vMax - 1.3, pal);
+
+      // 6. Back water-edge guardrails (NW & NE edges) rendered cleanly behind players
+      const showMainCornerLantern = style === 'main';
+      if (!hasNW) {
+        drawRailSegment(
+          ctx,
+          uMin + 0.8,
+          vMin + 0.8,
+          uMin + 0.8,
+          vMax - 0.8,
+          pal,
+          style,
+          showMainCornerLantern && hasNE,
+          false
+        );
+      }
+      if (!hasNE) {
+        drawRailSegment(
+          ctx,
+          uMin + 0.8,
+          vMin + 0.8,
+          uMax - 0.8,
+          vMin + 0.8,
+          pal,
+          style,
+          showMainCornerLantern && hasNW,
+          false
+        );
       }
     };
 
@@ -1844,10 +1966,11 @@ export class PixelArtGenerator {
       const hasSE = (openMask & 4) !== 0;
       const hasSW = (openMask & 8) !== 0;
 
-      const uMin = hasNW ? 0 : 5.5;
-      const uMax = hasSE ? 32 : 26.5;
-      const vMin = hasNE ? 0 : 5.5;
-      const vMax = hasSW ? 32 : 26.5;
+      const uMin = hasNW ? 0 : 5.2;
+      const uMax = hasSE ? 32 : 26.8;
+      const vMin = hasNE ? 0 : 5.2;
+      const vMax = hasSW ? 32 : 26.8;
+      const showCornerLantern = style === 'main';
 
       if (!hasSE) {
         drawRailSegment(
@@ -1857,7 +1980,9 @@ export class PixelArtGenerator {
           uMax - 0.8,
           vMax - (hasSW ? 0.5 : 0.8),
           pal,
-          style
+          style,
+          false,
+          showCornerLantern && hasSW
         );
       }
       if (!hasSW) {
@@ -1868,7 +1993,9 @@ export class PixelArtGenerator {
           uMax - (hasSE ? 0.5 : 0.8),
           vMax - 0.8,
           pal,
-          style
+          style,
+          false,
+          showCornerLantern && hasSE
         );
       }
     };
@@ -6626,6 +6753,159 @@ export class PixelArtGenerator {
     textures.addCanvas('bld_house_sign', canvas);
   }
 
+  // 15C. Personal Wooden Mailbox with Pitched Roof & Postal Flag (44x56, originY = 48/56)
+  private static createWoodenMailboxSprite(textures: Phaser.Textures.TextureManager) {
+    if (textures.exists('obj_wooden_mailbox')) return;
+    const canvas = document.createElement('canvas');
+    canvas.width = 44;
+    canvas.height = 56;
+    const ctx = canvas.getContext('2d')!;
+
+    // Ground contact shadow
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.36)';
+    ctx.beginPath();
+    ctx.ellipse(22, 48.5, 13.5, 4.8, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Stone & moss turf footing
+    ctx.fillStyle = '#44403c';
+    ctx.beginPath();
+    ctx.roundRect(14, 42.5, 16, 6.5, 2.5);
+    ctx.fill();
+    ctx.fillStyle = '#78716c';
+    ctx.fillRect(15.5, 43.5, 13, 2.5);
+    ctx.fillStyle = '#65a30d';
+    ctx.fillRect(14.5, 46, 4.5, 2);
+    ctx.fillRect(25, 45.5, 4, 2);
+
+    // Carved oak post + diagonal brace
+    ctx.fillStyle = '#451a03';
+    ctx.fillRect(19, 24, 6, 20);
+    ctx.fillStyle = '#78350f';
+    ctx.fillRect(20, 25, 3, 18);
+    ctx.fillStyle = '#92400e';
+    ctx.fillRect(16, 25, 12, 3);
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(19, 39, 6, 2);
+
+    // Mailbox body (warm cedar box with isometric depth)
+    ctx.fillStyle = '#451a03';
+    ctx.beginPath();
+    ctx.roundRect(9, 13, 26, 15, 2.5);
+    ctx.fill();
+
+    // Right side panel (shaded)
+    ctx.fillStyle = '#78350f';
+    ctx.fillRect(24, 15, 9.5, 12);
+    // Front door panel (lit)
+    ctx.fillStyle = '#b45309';
+    ctx.fillRect(10.5, 15, 13.5, 12);
+    ctx.fillStyle = '#d97706';
+    ctx.fillRect(11.5, 16, 11, 2);
+
+    // Front brass mail slot + wooden pull latch
+    ctx.fillStyle = '#1c1917';
+    ctx.fillRect(13, 18.5, 8.5, 2.2);
+    ctx.fillStyle = '#fbbf24';
+    ctx.fillRect(12.5, 18, 9.5, 1);
+    ctx.fillRect(16, 22.5, 2.5, 2.2);
+
+    // Pitched cedar shingle roof
+    ctx.fillStyle = '#431407';
+    ctx.beginPath();
+    ctx.moveTo(7, 15);
+    ctx.lineTo(22, 6);
+    ctx.lineTo(37, 15);
+    ctx.lineTo(35, 17);
+    ctx.lineTo(22, 9);
+    ctx.lineTo(9, 17);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = '#9a3412';
+    ctx.beginPath();
+    ctx.moveTo(8, 14.5);
+    ctx.lineTo(22, 6.8);
+    ctx.lineTo(36, 14.5);
+    ctx.lineTo(22, 10.5);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = '#ea580c';
+    ctx.beginPath();
+    ctx.moveTo(9, 14.2);
+    ctx.lineTo(22, 7.6);
+    ctx.lineTo(22, 10.2);
+    ctx.closePath();
+    ctx.fill();
+
+    // Red postal flag raised on right side
+    ctx.fillStyle = '#78350f';
+    ctx.fillRect(32.5, 10.5, 1.8, 11);
+    ctx.fillStyle = '#dc2626';
+    ctx.fillRect(32.5, 9.5, 7, 4.2);
+    ctx.fillStyle = '#fca5a5';
+    ctx.fillRect(33.5, 10.2, 5, 1.2);
+    ctx.fillStyle = '#fbbf24';
+    ctx.fillRect(32, 20.5, 2.8, 2.4);
+
+    textures.addCanvas('obj_wooden_mailbox', canvas);
+    textures.addCanvas('bld_wooden_mailbox', canvas);
+  }
+
+  // 15D. Floating New-Mail Envelope Badge (30x26) shown above owner mailbox when parcels await
+  private static createMailboxMailBadgeSprite(textures: Phaser.Textures.TextureManager) {
+    if (textures.exists('obj_mailbox_mail_badge')) return;
+    const canvas = document.createElement('canvas');
+    canvas.width = 30;
+    canvas.height = 26;
+    const ctx = canvas.getContext('2d')!;
+
+    // Soft warm glow behind envelope
+    const glow = ctx.createRadialGradient(15, 13, 2, 15, 13, 13);
+    glow.addColorStop(0, 'rgba(251, 191, 36, 0.55)');
+    glow.addColorStop(1, 'rgba(251, 191, 36, 0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, 30, 26);
+
+    // Outer dark ink border
+    ctx.fillStyle = '#292524';
+    ctx.beginPath();
+    ctx.roundRect(4, 5, 22, 16, 3);
+    ctx.fill();
+
+    // Golden frame
+    ctx.fillStyle = '#f59e0b';
+    ctx.beginPath();
+    ctx.roundRect(5, 6, 20, 14, 2.2);
+    ctx.fill();
+
+    // Cream envelope paper
+    ctx.fillStyle = '#fef3c7';
+    ctx.beginPath();
+    ctx.roundRect(6.2, 7.2, 17.6, 11.6, 1.5);
+    ctx.fill();
+
+    // Flap V-lines
+    ctx.strokeStyle = '#b45309';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(6.8, 7.8);
+    ctx.lineTo(15, 14.2);
+    ctx.lineTo(23.2, 7.8);
+    ctx.stroke();
+
+    // Crimson wax seal
+    ctx.fillStyle = '#dc2626';
+    ctx.beginPath();
+    ctx.arc(15, 13.8, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#fca5a5';
+    ctx.fillRect(14.1, 12.6, 1.2, 1.2);
+
+    textures.addCanvas('obj_mailbox_mail_badge', canvas);
+  }
+
   // 16. Wrought-Iron Lantern Post with Ambient Warm Light Halo (base aligned to originY=0.9)
   private static createLanternSprite(textures: Phaser.Textures.TextureManager) {
     if (textures.exists('bld_lantern')) return;
@@ -9605,49 +9885,109 @@ export class PixelArtGenerator {
       textures.addCanvas('obj_shop_menu_board', c);
     }
 
-    // 4. Bridge Timber & Stone Abutment Approach Threshold Ramps (clipped 64x32 isometric overlays)
+    // 4. Bridge Timber & Stone Abutment Approach Threshold Ramps + Shoreline Bank Blends (64x32 iso overlays)
     for (const dir of ['nw', 'ne', 'se', 'sw'] as const) {
       const key = `fx_bridge_approach_${dir}`;
-      if (textures.exists(key)) continue;
-      const c = document.createElement('canvas');
-      c.width = 64;
-      c.height = 32;
-      const ctx = c.getContext('2d')!;
-      ctx.save();
-      this.clipIsoDiamond(ctx);
-      this.setIsoUVTransform(ctx);
-      ctx.fillStyle = 'rgba(69, 26, 3, 0.36)';
-      if (dir === 'nw') ctx.fillRect(0, 7, 5.5, 18);
-      else if (dir === 'ne') ctx.fillRect(7, 0, 18, 5.5);
-      else if (dir === 'se') ctx.fillRect(26.5, 7, 5.5, 18);
-      else ctx.fillRect(7, 26.5, 18, 5.5);
+      if (!textures.exists(key)) {
+        const c = document.createElement('canvas');
+        c.width = 64;
+        c.height = 32;
+        const ctx = c.getContext('2d')!;
+        ctx.save();
+        this.clipIsoDiamond(ctx);
+        this.setIsoUVTransform(ctx);
 
-      // Stone abutment shoulder blocks framing the timber entrance
-      ctx.fillStyle = '#78716c';
-      if (dir === 'nw') {
-        ctx.fillRect(0, 6, 3.6, 2.5);
-        ctx.fillRect(0, 23.5, 3.6, 2.5);
-      } else if (dir === 'ne') {
-        ctx.fillRect(6, 0, 2.5, 3.6);
-        ctx.fillRect(23.5, 0, 2.5, 3.6);
-      } else if (dir === 'se') {
-        ctx.fillRect(28.4, 6, 3.6, 2.5);
-        ctx.fillRect(28.4, 23.5, 3.6, 2.5);
-      } else {
-        ctx.fillRect(6, 28.4, 2.5, 3.6);
-        ctx.fillRect(23.5, 28.4, 2.5, 3.6);
+        // Soft stone-gravel foundation apron feathering gently into earth/sand/grass bank
+        ctx.fillStyle = 'rgba(87, 83, 78, 0.34)';
+        if (dir === 'nw') ctx.fillRect(0, 4.5, 9.5, 23);
+        else if (dir === 'ne') ctx.fillRect(4.5, 0, 23, 9.5);
+        else if (dir === 'se') ctx.fillRect(22.5, 4.5, 9.5, 23);
+        else ctx.fillRect(4.5, 22.5, 23, 9.5);
+
+        // Stepping flagstone & cobble masonry slabs under the timber ramp
+        const stoneCols = ['#78716c', '#a8a29e', '#57534e'];
+        for (let i = 0; i < 4; i++) {
+          ctx.fillStyle = stoneCols[i % stoneCols.length];
+          const s = 6.2 + i * 5.2;
+          if (dir === 'nw') ctx.fillRect(4.4, s, 3.6, 4.2);
+          else if (dir === 'ne') ctx.fillRect(s, 4.4, 4.2, 3.6);
+          else if (dir === 'se') ctx.fillRect(24.0, s, 3.6, 4.2);
+          else ctx.fillRect(s, 24.0, 4.2, 3.6);
+        }
+
+        // Solid masonry stone abutment corner shoulders with sunlit top cap
+        const drawShoulder = (ux: number, vy: number, w: number, h: number) => {
+          ctx.fillStyle = '#44403c';
+          ctx.fillRect(ux, vy, w, h);
+          ctx.fillStyle = '#a8a29e';
+          ctx.fillRect(ux + 0.4, vy + 0.4, Math.max(1, w - 1.2), Math.max(1, h - 1.2));
+        };
+        if (dir === 'nw') {
+          drawShoulder(0.2, 4.6, 4.4, 3.1);
+          drawShoulder(0.2, 24.3, 4.4, 3.1);
+        } else if (dir === 'ne') {
+          drawShoulder(4.6, 0.2, 3.1, 4.4);
+          drawShoulder(24.3, 0.2, 3.1, 4.4);
+        } else if (dir === 'se') {
+          drawShoulder(27.4, 4.6, 4.4, 3.1);
+          drawShoulder(27.4, 24.3, 4.4, 3.1);
+        } else {
+          drawShoulder(4.6, 27.4, 3.1, 4.4);
+          drawShoulder(24.3, 27.4, 3.1, 4.4);
+        }
+
+        // Beveled wooden entry ramp planks stepping smoothly up to the bridge deck
+        const rampTones = ['#92400e', '#b45309', '#a16207', '#78350f'];
+        for (let i = 0; i < 4; i++) {
+          const s = 8.0 + i * 4.2;
+          ctx.fillStyle = '#451a03';
+          if (dir === 'nw') ctx.fillRect(0.2, s - 0.3, 4.8, 3.7);
+          else if (dir === 'ne') ctx.fillRect(s - 0.3, 0.2, 3.7, 4.8);
+          else if (dir === 'se') ctx.fillRect(27.0, s - 0.3, 4.8, 3.7);
+          else ctx.fillRect(s - 0.3, 27.0, 3.7, 4.8);
+
+          ctx.fillStyle = rampTones[i % rampTones.length];
+          if (dir === 'nw') ctx.fillRect(0.4, s, 4.2, 3.0);
+          else if (dir === 'ne') ctx.fillRect(s, 0.4, 3.0, 4.2);
+          else if (dir === 'se') ctx.fillRect(27.4, s, 4.2, 3.0);
+          else ctx.fillRect(s, 27.4, 3.0, 4.2);
+
+          // Iron nail heads on ramp planks
+          ctx.fillStyle = '#334155';
+          if (dir === 'nw') ctx.fillRect(1.6, s + 1.1, 0.9, 0.9);
+          else if (dir === 'ne') ctx.fillRect(s + 1.1, 1.6, 0.9, 0.9);
+          else if (dir === 'se') ctx.fillRect(29.5, s + 1.1, 0.9, 0.9);
+          else ctx.fillRect(s + 1.1, 29.5, 0.9, 0.9);
+        }
+
+        ctx.restore();
+        textures.addCanvas(key, c);
       }
 
-      ctx.fillStyle = '#92400e';
-      for (let i = 0; i < 3; i++) {
-        const s = 9 + i * 5;
-        if (dir === 'nw') ctx.fillRect(0.6, s, 3.6, 3.8);
-        else if (dir === 'ne') ctx.fillRect(s, 0.6, 3.8, 3.6);
-        else if (dir === 'se') ctx.fillRect(27.8, s, 3.6, 3.8);
-        else ctx.fillRect(s, 27.8, 3.8, 3.6);
+      // Soft stone & mossy water-bank contact blend painted underneath bridge abutments
+      const bankKey = `fx_bridge_bank_blend_${dir}`;
+      if (!textures.exists(bankKey)) {
+        const c = document.createElement('canvas');
+        c.width = 64;
+        c.height = 32;
+        const ctx = c.getContext('2d')!;
+        ctx.save();
+        this.clipIsoDiamond(ctx);
+        this.setIsoUVTransform(ctx);
+        ctx.fillStyle = 'rgba(30, 41, 59, 0.32)';
+        if (dir === 'nw') ctx.fillRect(0, 2, 4.8, 28);
+        else if (dir === 'ne') ctx.fillRect(2, 0, 28, 4.8);
+        else if (dir === 'se') ctx.fillRect(27.2, 2, 4.8, 28);
+        else ctx.fillRect(2, 27.2, 28, 4.8);
+
+        ctx.fillStyle = 'rgba(120, 113, 108, 0.72)';
+        if (dir === 'nw') ctx.fillRect(0, 5, 2.6, 22);
+        else if (dir === 'ne') ctx.fillRect(5, 0, 22, 2.6);
+        else if (dir === 'se') ctx.fillRect(29.4, 5, 2.6, 22);
+        else ctx.fillRect(5, 29.4, 22, 2.6);
+        ctx.restore();
+        textures.addCanvas(bankKey, c);
       }
-      ctx.restore();
-      textures.addCanvas(key, c);
     }
 
     // 5. Homestead Avenue Stone Intersection Corner Marker (64x32)
@@ -12307,6 +12647,434 @@ export class PixelArtGenerator {
       const fallback = textures.get(`obj_${type}_m0_r0`).getSourceImage() as HTMLCanvasElement;
       if (!textures.exists(`obj_${type}`)) textures.addCanvas(`obj_${type}`, cloneCanvas(fallback));
       if (!textures.exists(`bld_${type}`)) textures.addCanvas(`bld_${type}`, cloneCanvas(fallback));
+    }
+  }
+
+  /**
+   * Step 71: Lakeside Resort Gazebo Pavilion, Terracotta/Timber Flower Planters,
+   * Resort Post Lanterns, Waterfront Signposts, Shoreline Stone Reeds & Night Water Reflection.
+   */
+  private static createStep71WaterfrontAndBridgeSprites(textures: Phaser.Textures.TextureManager): void {
+    // 1. Isometric Timber Waterfront Gazebo / Pavilion (124x118, origin=(0.5, 0.85))
+    if (!textures.exists('obj_waterfront_gazebo')) {
+      const c = document.createElement('canvas');
+      c.width = 124;
+      c.height = 118;
+      const ctx = c.getContext('2d')!;
+
+      // Soft cast shadow on boardwalk deck
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.34)';
+      ctx.beginPath();
+      ctx.ellipse(62, 100, 44, 15, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Raised octagonal/diamond cedar floor deck plinth
+      ctx.fillStyle = '#451a03';
+      ctx.beginPath();
+      ctx.moveTo(62, 74);
+      ctx.lineTo(106, 92);
+      ctx.lineTo(62, 109);
+      ctx.lineTo(18, 92);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = '#a16207';
+      ctx.beginPath();
+      ctx.moveTo(62, 72);
+      ctx.lineTo(104, 89);
+      ctx.lineTo(62, 105);
+      ctx.lineTo(20, 89);
+      ctx.closePath();
+      ctx.fill();
+
+      // Deck plank stripes
+      ctx.strokeStyle = 'rgba(69, 26, 3, 0.35)';
+      ctx.lineWidth = 1.2;
+      for (const d of [-14, -7, 0, 7, 14]) {
+        ctx.beginPath();
+        ctx.moveTo(62 + d - 20, 89 + d * 0.4);
+        ctx.lineTo(62 + d + 20, 89 + d * 0.4);
+        ctx.stroke();
+      }
+
+      // Warm cozy interior bench + small timber tea table inside gazebo
+      ctx.fillStyle = '#78350f';
+      ctx.fillRect(46, 75, 32, 6);
+      ctx.fillStyle = '#b45309';
+      ctx.fillRect(47, 73, 30, 3);
+      ctx.fillStyle = '#92400e';
+      ctx.fillRect(57, 83, 10, 5);
+      ctx.fillStyle = '#fef3c7';
+      ctx.fillRect(60, 81, 4, 2.5);
+
+      // Rear back railings (left & right back edges)
+      ctx.strokeStyle = '#5c280b';
+      ctx.lineWidth = 3.0;
+      ctx.beginPath();
+      ctx.moveTo(27, 81);
+      ctx.lineTo(62, 67);
+      ctx.lineTo(97, 81);
+      ctx.stroke();
+      ctx.strokeStyle = '#d97706';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(27, 79.5);
+      ctx.lineTo(62, 65.5);
+      ctx.lineTo(97, 79.5);
+      ctx.stroke();
+
+      // 4 sturdy cedar corner pillars with iron footings & sunlit highlights
+      const posts: Array<[number, number, number]> = [
+        [62, 69, 36], // north peak post
+        [25, 86, 40], // west post
+        [99, 86, 40], // east post
+        [62, 101, 38], // south foreground post
+      ];
+      for (const [px, py, ph] of posts) {
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(px - 3.5, py - 2, 7, 3.5);
+        ctx.fillStyle = '#451a03';
+        ctx.fillRect(px - 2.8, py - ph, 5.6, ph);
+        ctx.fillStyle = '#9a3412';
+        ctx.fillRect(px - 1.6, py - ph, 2.2, ph - 1);
+      }
+
+      // Partial foreground side railings (leaving front entry clear & inviting)
+      ctx.strokeStyle = '#5c280b';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(25, 80);
+      ctx.lineTo(42, 87);
+      ctx.moveTo(99, 80);
+      ctx.lineTo(82, 87);
+      ctx.stroke();
+
+      // Diagonal timber knee braces under eaves
+      ctx.strokeStyle = '#78350f';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(26, 56);
+      ctx.lineTo(38, 46);
+      ctx.moveTo(98, 56);
+      ctx.lineTo(86, 46);
+      ctx.moveTo(62, 72);
+      ctx.lineTo(74, 58);
+      ctx.moveTo(62, 72);
+      ctx.lineTo(50, 58);
+      ctx.stroke();
+
+      // Under-roof warm amber radial glow & hanging brass pavilion lantern
+      const roofGlow = ctx.createRadialGradient(62, 54, 2, 62, 54, 26);
+      roofGlow.addColorStop(0, 'rgba(254, 240, 138, 0.72)');
+      roofGlow.addColorStop(0.55, 'rgba(251, 191, 36, 0.25)');
+      roofGlow.addColorStop(1, 'rgba(251, 191, 36, 0)');
+      ctx.fillStyle = roofGlow;
+      ctx.fillRect(34, 34, 56, 40);
+
+      // Pitched dark oak under-eave shadow apron
+      ctx.fillStyle = '#431407';
+      ctx.beginPath();
+      ctx.moveTo(62, 16);
+      ctx.lineTo(114, 48);
+      ctx.lineTo(62, 67);
+      ctx.lineTo(10, 48);
+      ctx.closePath();
+      ctx.fill();
+
+      // Main cedar-terracotta shingled pyramidal pavilion roof (left sunlit slope + right warm shaded slope)
+      ctx.fillStyle = '#c2410c';
+      ctx.beginPath();
+      ctx.moveTo(62, 14);
+      ctx.lineTo(10, 46);
+      ctx.lineTo(62, 64);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = '#9a3412';
+      ctx.beginPath();
+      ctx.moveTo(62, 14);
+      ctx.lineTo(114, 46);
+      ctx.lineTo(62, 64);
+      ctx.closePath();
+      ctx.fill();
+
+      // Sunlit upper ridge & shingle course lines
+      ctx.strokeStyle = '#7c2d12';
+      ctx.lineWidth = 1.4;
+      for (const step of [0.28, 0.54, 0.78]) {
+        const yEdge = 14 + step * 32;
+        const xSpan = step * 52;
+        const yMid = 14 + step * 50;
+        ctx.beginPath();
+        ctx.moveTo(62 - xSpan, yEdge);
+        ctx.lineTo(62, yMid);
+        ctx.lineTo(62 + xSpan, yEdge);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = '#fdba74';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(62, 14);
+      ctx.lineTo(62, 64);
+      ctx.stroke();
+
+      // Decorative turned wood & gold spire finial at roof apex
+      ctx.fillStyle = '#451a03';
+      ctx.fillRect(59, 10, 6, 5);
+      ctx.fillStyle = '#fbbf24';
+      ctx.beginPath();
+      ctx.arc(62, 8.5, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Hanging brass & glowing amber glass lantern centered just beneath front eaves
+      ctx.fillStyle = '#1c1917';
+      ctx.fillRect(61, 56, 2, 7);
+      ctx.beginPath();
+      ctx.roundRect(57.5, 62, 9, 11, 2);
+      ctx.fill();
+      ctx.fillStyle = '#fbbf24';
+      ctx.fillRect(59, 64, 6, 7);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(61, 66, 2, 2.5);
+
+      // Climbing emerald ivy & little blossoms along front-west pillar
+      ctx.fillStyle = '#15803d';
+      ctx.beginPath();
+      ctx.arc(25, 66, 4.2, 0, Math.PI * 2);
+      ctx.arc(27, 74, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#f472b6';
+      ctx.beginPath();
+      ctx.arc(24, 65, 1.8, 0, Math.PI * 2);
+      ctx.arc(28, 72, 1.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      textures.addCanvas('obj_waterfront_gazebo', c);
+    }
+
+    // 2. Resort Park Timber & Terracotta Flower Planter Box (38x38, originY=0.86)
+    if (!textures.exists('obj_pier_flower_planter')) {
+      const c = document.createElement('canvas');
+      c.width = 38;
+      c.height = 38;
+      const ctx = c.getContext('2d')!;
+
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.34)';
+      ctx.beginPath();
+      ctx.ellipse(19.5, 33, 13.5, 4.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Tapered wood & iron-strapped isometric planter tub
+      ctx.fillStyle = '#451a03';
+      ctx.beginPath();
+      ctx.roundRect(7, 17, 24, 15, [1, 1, 4, 4]);
+      ctx.fill();
+      ctx.fillStyle = '#92400e';
+      ctx.fillRect(8.5, 18.5, 10, 12);
+      ctx.fillStyle = '#78350f';
+      ctx.fillRect(19, 18.5, 10.5, 12);
+      // Warm rim molding & brass corner bands
+      ctx.fillStyle = '#d97706';
+      ctx.fillRect(6.5, 16, 25, 2.8);
+      ctx.fillStyle = '#475569';
+      ctx.fillRect(7.5, 22, 23, 1.6);
+      ctx.fillRect(7.5, 27.5, 23, 1.6);
+
+      // Rich potting foliage & vibrant multi-color blossoms
+      ctx.fillStyle = '#14532d';
+      ctx.beginPath();
+      ctx.arc(19, 13.5, 10.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#22c55e';
+      ctx.beginPath();
+      ctx.arc(14, 13, 6.2, 0, Math.PI * 2);
+      ctx.arc(24, 13, 6.2, 0, Math.PI * 2);
+      ctx.arc(19, 10, 6.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      for (const [bx, by, col] of [
+        [12, 11, '#f43f5e'],
+        [18, 7.5, '#fde047'],
+        [25, 10.5, '#c084fc'],
+        [15, 14.5, '#38bdf8'],
+        [22, 14, '#fef08a'],
+      ] as const) {
+        ctx.fillStyle = col;
+        ctx.beginPath();
+        ctx.arc(bx, by, 2.3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      textures.addCanvas('obj_pier_flower_planter', c);
+    }
+
+    // 3. Resort Park Lakeside Lantern Post (34x56, originY=0.90)
+    if (!textures.exists('obj_lakeside_post_lantern')) {
+      const c = document.createElement('canvas');
+      c.width = 34;
+      c.height = 56;
+      const ctx = c.getContext('2d')!;
+
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.34)';
+      ctx.beginPath();
+      ctx.ellipse(17, 50, 9.5, 3.6, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Stone plinth & cedar timber column
+      ctx.fillStyle = '#57534e';
+      ctx.fillRect(12.5, 44, 9, 6);
+      ctx.fillStyle = '#a8a29e';
+      ctx.fillRect(13, 43, 8, 2);
+
+      ctx.fillStyle = '#3f1805';
+      ctx.fillRect(14.5, 15, 5, 30);
+      ctx.fillStyle = '#92400e';
+      ctx.fillRect(15.2, 15, 2, 29);
+
+      // Decorative wrought-iron lantern hanger arm
+      ctx.strokeStyle = '#1e293b';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(17, 17);
+      ctx.quadraticCurveTo(22, 12, 25, 18);
+      ctx.stroke();
+
+      // Hanging brass & warm amber lantern housing
+      ctx.fillStyle = '#1c1917';
+      ctx.beginPath();
+      ctx.roundRect(20.5, 18, 9, 12, 2);
+      ctx.fill();
+      ctx.fillStyle = '#d97706';
+      ctx.fillRect(19.5, 17, 11, 2.2);
+      ctx.fillStyle = '#fbbf24';
+      ctx.fillRect(22, 20, 6, 8);
+      ctx.fillStyle = '#fef9c3';
+      ctx.fillRect(24, 22, 2, 3);
+
+      textures.addCanvas('obj_lakeside_post_lantern', c);
+    }
+
+    // 4. Cozy Waterfront Directional Signpost (36x44, originY=0.90)
+    if (!textures.exists('obj_waterfront_signpost')) {
+      const c = document.createElement('canvas');
+      c.width = 36;
+      c.height = 44;
+      const ctx = c.getContext('2d')!;
+
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.30)';
+      ctx.beginPath();
+      ctx.ellipse(18, 39, 9, 3.4, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#451a03';
+      ctx.fillRect(16, 10, 4, 29);
+      ctx.fillStyle = '#92400e';
+      ctx.fillRect(16.8, 10, 1.5, 28);
+
+      // Upper arrow sign pointing right
+      ctx.fillStyle = '#5c280b';
+      ctx.beginPath();
+      ctx.moveTo(8, 13);
+      ctx.lineTo(27, 13);
+      ctx.lineTo(31, 16.5);
+      ctx.lineTo(27, 20);
+      ctx.lineTo(8, 20);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#d97706';
+      ctx.fillRect(10, 14.2, 16, 4.2);
+
+      // Lower arrow sign pointing left
+      ctx.fillStyle = '#5c280b';
+      ctx.beginPath();
+      ctx.moveTo(28, 22);
+      ctx.lineTo(9, 22);
+      ctx.lineTo(5, 25.5);
+      ctx.lineTo(9, 29);
+      ctx.lineTo(28, 29);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#b45309';
+      ctx.fillRect(10, 23.2, 16, 4.2);
+
+      // Rope lashings & shore tuft
+      ctx.fillStyle = '#e7d5b5';
+      ctx.fillRect(15.5, 19.5, 5, 1.6);
+      ctx.fillStyle = '#4d7c0f';
+      ctx.fillRect(13, 37, 3, 2);
+      ctx.fillRect(20, 37, 3, 2);
+
+      textures.addCanvas('obj_waterfront_signpost', c);
+    }
+
+    // 5. Shoreline Decorative Smooth Stones & Sedge Reeds (44x30, originY=0.80)
+    if (!textures.exists('obj_lakeside_stones_reeds')) {
+      const c = document.createElement('canvas');
+      c.width = 44;
+      c.height = 30;
+      const ctx = c.getContext('2d')!;
+
+      ctx.fillStyle = '#4d7c0f';
+      ctx.beginPath();
+      ctx.ellipse(22, 22, 14, 5, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Smooth riverbank pebbles
+      ctx.fillStyle = '#64748b';
+      ctx.beginPath();
+      ctx.ellipse(15, 22, 5.2, 3.2, -0.2, 0, Math.PI * 2);
+      ctx.ellipse(27, 23, 6.0, 3.4, 0.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#94a3b8';
+      ctx.beginPath();
+      ctx.ellipse(14.2, 21, 3.2, 1.8, -0.2, 0, Math.PI * 2);
+      ctx.ellipse(26.2, 22, 3.8, 2.0, 0.2, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Tall arching reeds & cattail spikes
+      ctx.strokeStyle = '#15803d';
+      ctx.lineWidth = 2.0;
+      for (const [rx, ry, tx, ty] of [
+        [18, 21, 14, 7],
+        [21, 20, 21, 4],
+        [24, 21, 29, 8],
+        [31, 22, 35, 11],
+      ]) {
+        ctx.beginPath();
+        ctx.moveTo(rx, ry);
+        ctx.quadraticCurveTo((rx + tx) * 0.5, ty + 4, tx, ty);
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#78350f';
+      ctx.fillRect(19.8, 6, 2.6, 5.5);
+      ctx.fillRect(27.5, 9.5, 2.4, 4.8);
+
+      textures.addCanvas('obj_lakeside_stones_reeds', c);
+    }
+
+    // 6. Subtle Dusk/Night Warm Water Reflection Shimmer (128x64)
+    if (!textures.exists('fx_water_warm_reflection')) {
+      const c = document.createElement('canvas');
+      c.width = 128;
+      c.height = 64;
+      const ctx = c.getContext('2d')!;
+      const g = ctx.createRadialGradient(64, 32, 4, 64, 32, 58);
+      g.addColorStop(0, 'rgba(254, 240, 138, 0.72)');
+      g.addColorStop(0.38, 'rgba(251, 191, 36, 0.36)');
+      g.addColorStop(0.75, 'rgba(245, 158, 11, 0.10)');
+      g.addColorStop(1, 'rgba(245, 158, 11, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.ellipse(64, 32, 58, 26, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Horizontal light ripple bands for water shimmer character
+      ctx.fillStyle = 'rgba(254, 249, 195, 0.45)';
+      ctx.fillRect(46, 22, 36, 2.2);
+      ctx.fillRect(36, 30, 56, 2.6);
+      ctx.fillRect(44, 39, 40, 2.0);
+      ctx.fillRect(52, 46, 24, 1.5);
+
+      textures.addCanvas('fx_water_warm_reflection', c);
     }
   }
 }

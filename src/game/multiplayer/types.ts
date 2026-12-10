@@ -13,11 +13,13 @@ import {
   FarmPlotWaterStateRecord,
   InventorySlot,
   ItemId,
+  MailboxParcel,
   NightMushroomNodeSnapshot,
   PlacedBuilding,
   PlantedCropTileState,
   PublicPlayerProfile,
   TitleDefinition,
+  VoicePrivacySettings,
   WildlifeKind,
   WildlifeStateSnapshot,
   WorldClockSnapshot,
@@ -37,6 +39,8 @@ export interface PlayerPresenceState {
   equippedTitle?: TitleDefinition | null;
   seatedBenchId?: string;
   seatedSeatIndex?: 0 | 1;
+  acceptsVoiceCalls?: boolean;
+  isInVoiceCall?: boolean;
   color: string;
   lastUpdate: number;
 }
@@ -79,6 +83,8 @@ export interface WorldSyncState {
   recentChat: ChatMessage[];
   officialResetEpoch?: string | null;
   activeAnnouncement?: ActiveAnnouncement | null;
+  voicePrivacy?: VoicePrivacySettings;
+  unclaimedMailboxCount?: number;
 }
 
 export type ConnectionStatus =
@@ -102,6 +108,7 @@ export type ClientMessage =
           facingDirection?: 'down' | 'left' | 'right' | 'up';
           equippedClothing?: EquippedClothingState;
           coins?: number;
+          voicePrivacy?: VoicePrivacySettings;
         };
       };
     }
@@ -347,6 +354,33 @@ export type ClientMessage =
         callId: string;
         senderUid?: string;
         reason?: string;
+      };
+    }
+  | {
+      type: 'c:update_voice_privacy';
+      payload: {
+        voicePrivacy: VoicePrivacySettings;
+      };
+    }
+  | {
+      type: 'c:mailbox_get_inbox';
+      payload?: Record<string, never>;
+    }
+  | {
+      type: 'c:mailbox_send_gift';
+      payload: {
+        txId?: string;
+        recipientUid: string;
+        recipientName?: string;
+        items: Array<{ itemId: ItemId | string; quantity: number }>;
+        note?: string;
+      };
+    }
+  | {
+      type: 'c:mailbox_claim_parcel';
+      payload: {
+        txId?: string;
+        parcelId: string;
       };
     };
 
@@ -844,5 +878,66 @@ export type ServerMessage =
         callId?: string;
         code: string;
         message: string;
+      };
+    }
+  | {
+      type: 's:voice_privacy_updated';
+      payload: {
+        ok: boolean;
+        voicePrivacy: VoicePrivacySettings;
+      };
+    }
+  | {
+      type: 's:player_voice_status';
+      payload: {
+        playerId: string;
+        acceptsVoiceCalls: boolean;
+        isInVoiceCall: boolean;
+      };
+    }
+  | {
+      type: 's:mailbox_inbox';
+      payload: {
+        ok: boolean;
+        unclaimedCount: number;
+        maxCapacity: number;
+        parcels: MailboxParcel[];
+      };
+    }
+  | {
+      type: 's:mailbox_send_result';
+      payload: {
+        ok: boolean;
+        txId?: string;
+        recipientUid: string;
+        recipientUnclaimedCount?: number;
+        parcel?: MailboxParcel;
+        inventorySlots?: InventorySlot[];
+        code?: string;
+        reason?: string;
+        deduplicated?: boolean;
+      };
+    }
+  | {
+      type: 's:mailbox_claim_result';
+      payload: {
+        ok: boolean;
+        txId?: string;
+        parcelId: string;
+        parcel?: MailboxParcel;
+        unclaimedCount: number;
+        parcels: MailboxParcel[];
+        slotsNeeded?: number;
+        inventorySlots?: InventorySlot[];
+        code?: string;
+        reason?: string;
+        deduplicated?: boolean;
+      };
+    }
+  | {
+      type: 's:mailbox_notification';
+      payload: {
+        unclaimedCount: number;
+        latestParcel?: MailboxParcel;
       };
     };

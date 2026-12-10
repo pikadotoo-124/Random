@@ -17,7 +17,13 @@ import {
   ChatMessage,
 } from './src/game/multiplayer/types';
 import { MAP_CONFIG } from './src/game/constants';
-import { FarmCropTilesMap, FarmPlotWaterStateMap, PlacedBuilding } from './src/game/types';
+import {
+  FarmCropTilesMap,
+  FarmPlotWaterStateMap,
+  PlacedBuilding,
+  VoicePrivacySettings,
+  normalizeVoicePrivacySettings,
+} from './src/game/types';
 import { ClothingSystem } from './src/game/systems/ClothingSystem';
 import { resolveVerifiedTitleState } from './src/game/systems/TitleSystem';
 import { LAKESIDE_DOUBLE_BENCHES, getLakesideBenchById } from './src/game/data/LakesideBenches';
@@ -46,6 +52,7 @@ import {
   DOStorageAdapter,
   PlayerSaveFoundationService,
   SaveCutoverMode,
+  VOICE_PRIVACY_STORAGE_PREFIX,
   buildHydratedClientBundleFromDO,
   resolveSaveCutoverMode,
   validateAuthenticatedUidAccess,
@@ -95,6 +102,7 @@ import {
   validateTargetUid,
 } from './server/admin/adminService';
 import { VoiceSignalingService, VoiceTargetedDelivery } from './server/voice/voiceSignalingService';
+import { MailboxService } from './server/mailbox/mailboxService';
 
 dotenv.config();
 
@@ -203,6 +211,8 @@ export async function createServer(options?: {
   const recentErrors: ServerErrorEntry[] = [];
   const rateLimiter = new AdminRateLimiter();
   const voiceSignaling = new VoiceSignalingService();
+  const playerVoicePrivacy = new Map<string, VoicePrivacySettings>();
+  const mailboxService = new MailboxService(localSaveStorage, farmLedger);
   const startedAtMs = Date.now();
   const startedAtIso = new Date().toISOString();
 
@@ -243,9 +253,56 @@ export async function createServer(options?: {
     return sent;
   }
 
+  function getVoicePrivacyForPlayer(uid: string): VoicePrivacySettings {
+    return normalizeVoicePrivacySettings(playerVoicePrivacy.get(uid));
+  }
+
+  async function loadOrGetVoicePrivacy(uid: string): Promise<VoicePrivacySettings> {
+    const cleanUid = typeof uid === 'string' ? uid.trim() : '';
+    if (!cleanUid) return normalizeVoicePrivacySettings(undefined);
+    const cached = playerVoicePrivacy.get(cleanUid);
+    if (cached) return normalizeVoicePrivacySettings(cached);
+    return saveFoundation.getPlayerVoicePrivacy(localSaveStorage, cleanUid);
+  }
+
+  function syncAndBroadcastPlayerVoiceStatus(uid: string): void {
+    const player = players.get(uid);
+    if (!player) return;
+    const privacy = getVoicePrivacyForPlayer(uid);
+    const acceptsVoiceCalls = privacy.allowIncomingCalls;
+    const isInVoiceCall =
+      Boolean(voiceSignaling.getCallForPlayer(uid)) && !privacy.hideActiveCallStatus;
+    player.acceptsVoiceCalls = acceptsVoiceCalls;
+    player.isInVoiceCall = isInVoiceCall;
+    broadcast({
+      type: 's:player_voice_status',
+      payload: {
+        playerId: uid,
+        acceptsVoiceCalls,
+        isInVoiceCall,
+      },
+    });
+  }
+
   function deliverVoiceMessages(deliveries: VoiceTargetedDelivery[]): void {
+    const affectedUids = new Set<string>();
     for (const delivery of deliveries) {
       sendToPlayer(delivery.targetUid, delivery.message);
+      const msgType = delivery.message.type;
+      if (
+        msgType === 's:voice_call_accepted' ||
+        msgType === 's:voice_call_state' ||
+        msgType === 's:voice_call_ended' ||
+        msgType === 's:voice_call_rejected' ||
+        msgType === 's:voice_invite_sent'
+      ) {
+        const payload = delivery.message.payload as { callerUid?: string; receiverUid?: string };
+        if (payload?.callerUid) affectedUids.add(payload.callerUid);
+        if (payload?.receiverUid) affectedUids.add(payload.receiverUid);
+      }
+    }
+    for (const uid of affectedUids) {
+      syncAndBroadcastPlayerVoiceStatus(uid);
     }
   }
 
@@ -630,6 +687,15 @@ export async function createServer(options?: {
               ownedTitleIds: existingSavedRecord?.player.ownedTitleIds,
               equippedTitleId: existingSavedRecord?.player.equippedTitleId,
             });
+            const hasStoredVoicePrivacy = Boolean(
+              existingSavedRecord?.player.voicePrivacy ||
+                (await localSaveStorage.get(`${VOICE_PRIVACY_STORAGE_PREFIX}${verifiedUid}`))
+            );
+            const resolvedVoicePrivacy = hasStoredVoicePrivacy
+              ? await saveFoundation.getPlayerVoicePrivacy(localSaveStorage, verifiedUid)
+              : normalizeVoicePrivacySettings(profile?.voicePrivacy);
+            playerVoicePrivacy.set(verifiedUid, resolvedVoicePrivacy);
+
             const rawDir = profile?.facingDirection;
             const facingDirection: 'down' | 'left' | 'right' | 'up' =
               rawDir === 'up' || rawDir === 'left' || rawDir === 'right' || rawDir === 'down'
@@ -645,6 +711,10 @@ export async function createServer(options?: {
               movementState: 'idle',
               equippedClothing,
               equippedTitle: titleState.equippedTitle,
+              acceptsVoiceCalls: resolvedVoicePrivacy.allowIncomingCalls,
+              isInVoiceCall:
+                Boolean(voiceSignaling.getCallForPlayer(verifiedUid)) &&
+                !resolvedVoicePrivacy.hideActiveCallStatus,
               color: gender === 'female' ? '#10b981' : '#3b82f6',
               lastUpdate: Date.now(),
             };
@@ -673,6 +743,7 @@ export async function createServer(options?: {
               })),
               placedBuildings
             );
+            const unclaimedMailboxCount = await mailboxService.getUnclaimedCount(verifiedUid);
             const syncState: WorldSyncState = {
               roomName,
               maxPlayers,
@@ -699,6 +770,8 @@ export async function createServer(options?: {
               recentChat: chatHistory.slice(-20),
               officialResetEpoch,
               activeAnnouncement,
+              voicePrivacy: resolvedVoicePrivacy,
+              unclaimedMailboxCount,
             };
 
             ws.send(JSON.stringify({
@@ -2251,6 +2324,7 @@ export async function createServer(options?: {
               return;
             }
 
+            const targetVoicePrivacy = await loadOrGetVoicePrivacy(targetPlayerId);
             const lookup = await buildServerVerifiedPublicProfile({
               targetUid: targetPlayerId,
               onlinePlayers: players,
@@ -2258,6 +2332,7 @@ export async function createServer(options?: {
               knownPlayers,
               storage: localSaveStorage,
               isTargetInVoiceCall: Boolean(voiceSignaling.getCallForPlayer(targetPlayerId)),
+              targetVoicePrivacy,
             });
 
             ws.send(JSON.stringify({
@@ -2282,6 +2357,7 @@ export async function createServer(options?: {
                 payload: msg.payload,
                 onlinePlayers: players,
                 isPlayerConnected: isPlayerSocketConnected,
+                getVoicePrivacy: (uid) => getVoicePrivacyForPlayer(uid),
               })
             );
             break;
@@ -2344,6 +2420,119 @@ export async function createServer(options?: {
                 payload: msg.payload,
               })
             );
+            break;
+          }
+
+          case 'c:update_voice_privacy': {
+            const playerId = sockets.get(ws);
+            if (!playerId) return;
+            const updated = await saveFoundation.updatePlayerVoicePrivacy(
+              localSaveStorage,
+              playerId,
+              msg.payload?.voicePrivacy
+            );
+            playerVoicePrivacy.set(playerId, updated);
+            ws.send(JSON.stringify({
+              type: 's:voice_privacy_updated',
+              payload: {
+                ok: true,
+                voicePrivacy: updated,
+              },
+            }));
+            syncAndBroadcastPlayerVoiceStatus(playerId);
+            break;
+          }
+
+          case 'c:mailbox_get_inbox': {
+            const playerId = sockets.get(ws);
+            if (!playerId) return;
+            const summary = await mailboxService.getInboxSummary(playerId);
+            ws.send(JSON.stringify({
+              type: 's:mailbox_inbox',
+              payload: {
+                ok: true,
+                unclaimedCount: summary.unclaimedCount,
+                maxCapacity: summary.maxCapacity,
+                parcels: summary.parcels,
+              },
+            }));
+            break;
+          }
+
+          case 'c:mailbox_send_gift': {
+            const playerId = sockets.get(ws);
+            if (!playerId) return;
+            const player = players.get(playerId);
+            const rate = rateLimiter.check(`mailbox_send:${playerId}`, 20, 60000);
+            if (!rate.allowed) {
+              ws.send(JSON.stringify({
+                type: 's:mailbox_send_result',
+                payload: {
+                  ok: false,
+                  txId: typeof msg.payload?.txId === 'string' ? msg.payload.txId : undefined,
+                  recipientUid: typeof msg.payload?.recipientUid === 'string' ? msg.payload.recipientUid : '',
+                  code: 'RATE_LIMITED',
+                  reason: 'ခဏစောင့်ပြီးမှ ထပ်မံပေးပို့ပါ။',
+                },
+              }));
+              return;
+            }
+            const res = await mailboxService.sendGiftParcel({
+              senderUid: playerId,
+              senderName: player?.playerName || 'ကစားသမား',
+              recipientUid: msg.payload?.recipientUid,
+              recipientName: msg.payload?.recipientName,
+              placedBuildings,
+              items: msg.payload?.items,
+              note: msg.payload?.note,
+              txId: msg.payload?.txId,
+              persistEconomy: options?.persistEconomy,
+            });
+            ws.send(JSON.stringify({
+              type: 's:mailbox_send_result',
+              payload: res,
+            }));
+            if (res.ok && res.parcel && !res.deduplicated) {
+              sendToPlayer(res.recipientUid, {
+                type: 's:mailbox_notification',
+                payload: {
+                  unclaimedCount: res.recipientUnclaimedCount ?? 1,
+                  latestParcel: res.parcel,
+                },
+              });
+            }
+            break;
+          }
+
+          case 'c:mailbox_claim_parcel': {
+            const playerId = sockets.get(ws);
+            if (!playerId) return;
+            const rate = rateLimiter.check(`mailbox_claim:${playerId}`, 30, 60000);
+            if (!rate.allowed) {
+              ws.send(JSON.stringify({
+                type: 's:mailbox_claim_result',
+                payload: {
+                  ok: false,
+                  txId: typeof msg.payload?.txId === 'string' ? msg.payload.txId : undefined,
+                  parcelId: typeof msg.payload?.parcelId === 'string' ? msg.payload.parcelId : '',
+                  unclaimedCount: await mailboxService.getUnclaimedCount(playerId),
+                  parcels: [],
+                  code: 'RATE_LIMITED',
+                  reason: 'ခဏစောင့်ပြီးမှ ထုတ်ယူပါ။',
+                },
+              }));
+              return;
+            }
+            const res = await mailboxService.claimGiftParcel({
+              uid: playerId,
+              parcelId: msg.payload?.parcelId,
+              txId: msg.payload?.txId,
+              persistEconomy: options?.persistEconomy,
+            });
+            ws.send(JSON.stringify({
+              type: 's:mailbox_claim_result',
+              payload: res,
+            }));
             break;
           }
         }
@@ -3103,6 +3292,10 @@ export async function createServer(options?: {
             ? eqRaw.currentTool
             : undefined,
         equippedClothing: eqRaw.equippedClothing as any,
+        voicePrivacy:
+          body.voicePrivacy !== undefined
+            ? normalizeVoicePrivacySettings(body.voicePrivacy)
+            : undefined,
         playerStats: statsRaw as any,
         playerWorldChanges: wcRaw
           ? {
@@ -3116,6 +3309,13 @@ export async function createServer(options?: {
           : undefined,
       },
     });
+    if (doSaveRes.ok && doSaveRes.record?.player.voicePrivacy) {
+      playerVoicePrivacy.set(
+        sessionUser.uid,
+        normalizeVoicePrivacySettings(doSaveRes.record.player.voicePrivacy)
+      );
+      syncAndBroadcastPlayerVoiceStatus(sessionUser.uid);
+    }
 
     const authoritativeEconomy = farmLedger.getAuthoritativeEconomySnapshot(sessionUser.uid);
 
@@ -3274,6 +3474,7 @@ export async function createServer(options?: {
           ? req.query.uid
           : '';
 
+      const targetVoicePrivacy = await loadOrGetVoicePrivacy(targetUid);
       const lookup = await buildServerVerifiedPublicProfile({
         targetUid,
         onlinePlayers: players,
@@ -3281,6 +3482,7 @@ export async function createServer(options?: {
         knownPlayers,
         storage: localSaveStorage,
         isTargetInVoiceCall: Boolean(voiceSignaling.getCallForPlayer(targetUid)),
+        targetVoicePrivacy,
       });
 
       res.status(lookup.statusCode).json({

@@ -97,6 +97,7 @@ export type ItemId =
   | 'decor_water_barrel'
   | 'decor_produce_crates'
   | 'house_sign'
+  | 'wooden_mailbox'
   | DecorativePathBuildingType
   | CropSeedItemId
   | CropHarvestItemId;
@@ -162,6 +163,7 @@ export type BuildingType =
   | 'decor_water_barrel'
   | 'decor_produce_crates'
   | 'house_sign'
+  | 'wooden_mailbox'
   | DecorativePathBuildingType;
 
 export type FenceRotation = 0 | 1 | 2 | 3;
@@ -468,6 +470,24 @@ export interface PartnerRelationshipState {
   pendingInvite?: PartnerPendingInvite | null;
 }
 
+export interface VoicePrivacySettings {
+  allowIncomingCalls: boolean;
+  hideActiveCallStatus: boolean;
+}
+
+export const DEFAULT_VOICE_PRIVACY_SETTINGS: VoicePrivacySettings = {
+  allowIncomingCalls: true,
+  hideActiveCallStatus: false,
+};
+
+export function normalizeVoicePrivacySettings(raw: unknown): VoicePrivacySettings {
+  const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  return {
+    allowIncomingCalls: obj.allowIncomingCalls !== false,
+    hideActiveCallStatus: obj.hideActiveCallStatus === true,
+  };
+}
+
 export interface PlayerProfile {
   name: string;
   gender: 'male' | 'female';
@@ -485,6 +505,7 @@ export interface PlayerProfile {
   equippedTitleId?: string | null;
   ownedVehicleIds?: string[];
   ownedOtherAssetIds?: string[];
+  voicePrivacy?: VoicePrivacySettings;
 }
 
 export type CollectionCategoryId = 'homes' | 'vehicles' | 'other';
@@ -565,6 +586,7 @@ export interface PublicPlayerProfile {
   gender: 'male' | 'female';
   isOnline: boolean;
   isInVoiceCall?: boolean;
+  acceptsVoiceCalls?: boolean;
   equippedClothing: EquippedClothingState;
   equippedTitle: TitleDefinition | null;
   collections: PlayerCollectionsSnapshot;
@@ -612,4 +634,31 @@ export interface GameSettings {
   soundEnabled: boolean;
   joystickSize: number;
   zoomLevel: number;
+}
+
+export interface MailboxGiftItem {
+  itemId: ItemId;
+  quantity: number;
+}
+
+export type MailboxParcelStatus = 'unclaimed' | 'claimed';
+
+export interface MailboxParcel {
+  id: string;
+  senderUid: string;
+  senderName: string;
+  recipientUid: string;
+  recipientName: string;
+  items: MailboxGiftItem[];
+  note: string;
+  createdAt: number;
+  status: MailboxParcelStatus;
+  claimedAt?: number;
+  txId?: string;
+}
+
+export interface MailboxInboxSummary {
+  unclaimedCount: number;
+  maxCapacity: number;
+  parcels: MailboxParcel[];
 }
