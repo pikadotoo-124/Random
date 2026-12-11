@@ -179,16 +179,16 @@ function testModularNonSolidAndSolidCollisionRules(): void {
     'decor_ground_flower',
     'decor_flower_basket',
     'decor_stone_cluster',
+    'decor_bush_green',
+    'decor_bush_round',
   ];
 
   const solidTypes: BuildingType[] = [
     'decor_flower_stand',
     'decor_tree_small',
     'decor_tree_blossom',
-    'decor_bush_green',
     'decor_tree_fruit',
     'decor_tree_tall_pine',
-    'decor_bush_round',
     'decor_bench',
     'decor_stone_bench',
     'decor_wood_table',

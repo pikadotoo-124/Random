@@ -20,16 +20,28 @@ import { MAP_CONFIG } from './src/game/constants';
 import {
   FarmCropTilesMap,
   FarmPlotWaterStateMap,
+  LampBuildingType,
   PlacedBuilding,
   VoicePrivacySettings,
   normalizeVoicePrivacySettings,
 } from './src/game/types';
 import { ClothingSystem } from './src/game/systems/ClothingSystem';
 import { resolveVerifiedTitleState } from './src/game/systems/TitleSystem';
-import { LAKESIDE_DOUBLE_BENCHES, getLakesideBenchById } from './src/game/data/LakesideBenches';
-import { isFenceBuildingType, normalizeFenceRotation } from './src/game/systems/FenceTopology';
+import {
+  ALL_FIXED_BENCHES,
+  FIXED_BENCH_BY_ID,
+  resolveBenchDef,
+} from './src/game/data/LakesideBenches';
+import {
+  isFenceBuildingType,
+  isFenceGateType,
+  isLampBuildingType,
+  normalizeFenceRotation,
+} from './src/game/systems/FenceTopology';
+import { isDecorativePathType } from './src/game/systems/PathTopology';
 import {
   createAuthoritativeServerMap,
+  findAttachableCornerPost,
   getAuthoritativeFootprint,
   validateDismantleAction,
   validateServerOrClientBuild,
@@ -366,16 +378,44 @@ export async function createServer(options?: {
 
   function serializeBenchSeats(): Record<string, [string | null, string | null]> {
     const out: Record<string, [string | null, string | null]> = {};
-    for (const b of LAKESIDE_DOUBLE_BENCHES) {
+    for (const b of ALL_FIXED_BENCHES) {
       const pair = benchSeats.get(b.id);
       out[b.id] = pair ? [pair[0], pair[1]] : [null, null];
+    }
+    for (const [benchId, pair] of benchSeats.entries()) {
+      if (FIXED_BENCH_BY_ID.has(benchId)) continue;
+      if (pair[0] || pair[1]) {
+        out[benchId] = [pair[0], pair[1]];
+      }
     }
     return out;
   }
 
+  function releaseBenchById(benchId: string, broadcastUpdate: boolean): boolean {
+    const pair = benchSeats.get(benchId);
+    if (!pair) return false;
+    const hadOccupants = Boolean(pair[0] || pair[1]);
+    for (const pid of pair) {
+      if (!pid) continue;
+      const p = players.get(pid);
+      if (p && p.seatedBenchId === benchId) {
+        p.seatedBenchId = undefined;
+        p.seatedSeatIndex = undefined;
+      }
+    }
+    benchSeats.delete(benchId);
+    if (hadOccupants && broadcastUpdate) {
+      broadcast({
+        type: 's:bench_state',
+        payload: { benchSeats: serializeBenchSeats() },
+      });
+    }
+    return hadOccupants;
+  }
+
   function releasePlayerBenchSeat(playerId: string, broadcastUpdate: boolean): boolean {
     let changed = false;
-    for (const pair of benchSeats.values()) {
+    for (const [benchId, pair] of Array.from(benchSeats.entries())) {
       if (pair[0] === playerId) {
         pair[0] = null;
         changed = true;
@@ -383,6 +423,9 @@ export async function createServer(options?: {
       if (pair[1] === playerId) {
         pair[1] = null;
         changed = true;
+      }
+      if (!FIXED_BENCH_BY_ID.has(benchId) && !pair[0] && !pair[1]) {
+        benchSeats.delete(benchId);
       }
     }
     const player = players.get(playerId);
@@ -810,7 +853,7 @@ export async function createServer(options?: {
             player.lastUpdate = Date.now();
 
             if (player.seatedBenchId) {
-              const bench = getLakesideBenchById(player.seatedBenchId);
+              const bench = resolveBenchDef(player.seatedBenchId, placedBuildings);
               if (
                 msg.payload.isMoving ||
                 !bench ||
@@ -1029,9 +1072,17 @@ export async function createServer(options?: {
               tileY: Math.round(building.tileY),
               ownerId: playerId,
               placedBy: authoritativePlacedBy,
-              rotation: isFenceBuildingType(building.type) ? normalizeFenceRotation(building.rotation) : 0,
-              ...(building.type === 'fence_gate'
+              rotation:
+                isFenceBuildingType(building.type) || isDecorativePathType(building.type)
+                  ? normalizeFenceRotation(building.rotation)
+                  : 0,
+              ...(isFenceGateType(building.type)
                 ? { isOpen: isMove ? Boolean(prevBuilding?.isOpen) : Boolean(building.isOpen) }
+                : {}),
+              ...(building.type === 'fence_corner_post' &&
+              isMove &&
+              isLampBuildingType(prevBuilding?.attachedLampType)
+                ? { attachedLampType: prevBuilding!.attachedLampType }
                 : {}),
               storage:
                 building.type === 'storage_box'
@@ -1040,6 +1091,9 @@ export async function createServer(options?: {
                     : []
                   : undefined,
             };
+            if (building.type !== 'fence_corner_post') {
+              delete sanitizedBuilding.attachedLampType;
+            }
             const fp = getAuthoritativeFootprint(sanitizedBuilding.type);
             sanitizedBuilding.width = fp.width;
             sanitizedBuilding.height = fp.height;
@@ -1052,6 +1106,7 @@ export async function createServer(options?: {
               {
                 excludeBuildingId: isMove ? building.id : undefined,
                 farmPlotOwners: farmLedger.serializeOwners(),
+                crops: farmCropTiles,
               }
             );
             if (!validation.allowed) {
@@ -1076,6 +1131,17 @@ export async function createServer(options?: {
               return;
             }
 
+            const attachTarget = !isMove
+              ? findAttachableCornerPost(
+                  placedBuildings,
+                  sanitizedBuilding.type,
+                  sanitizedBuilding.tileX,
+                  sanitizedBuilding.tileY,
+                  playerId
+                )
+              : null;
+            const broadcastBuilding = attachTarget || sanitizedBuilding;
+
             const commitRes = await farmLedger.commitBuildWithWorldAtomic({
               uid: playerId,
               buildingType: sanitizedBuilding.type,
@@ -1084,6 +1150,8 @@ export async function createServer(options?: {
               commitWorld: () => {
                 if (isMove) {
                   placedBuildings[existingIdx] = sanitizedBuilding;
+                } else if (attachTarget && isLampBuildingType(sanitizedBuilding.type)) {
+                  attachTarget.attachedLampType = sanitizedBuilding.type as LampBuildingType;
                 } else {
                   placedBuildings.push(sanitizedBuilding);
                 }
@@ -1091,6 +1159,8 @@ export async function createServer(options?: {
               rollbackWorld: () => {
                 if (isMove && prevBuilding) {
                   placedBuildings[existingIdx] = prevBuilding;
+                } else if (attachTarget) {
+                  delete attachTarget.attachedLampType;
                 } else if (!isMove) {
                   const rmIdx = placedBuildings.findIndex((b) => b.id === sanitizedBuilding.id);
                   if (rmIdx !== -1) placedBuildings.splice(rmIdx, 1);
@@ -1133,7 +1203,7 @@ export async function createServer(options?: {
 
             broadcast({
               type: 's:building_placed',
-              payload: { building: sanitizedBuilding },
+              payload: { building: broadcastBuilding },
             });
             break;
           }
@@ -1149,7 +1219,10 @@ export async function createServer(options?: {
               farmLedger.serializeOwners()
             );
             if (!check.allowed) {
-              const target = placedBuildings.find((b) => b.id === buildingId);
+              const target =
+                check.code === 'NOT_FOUND'
+                  ? undefined
+                  : placedBuildings.find((b) => b.id === buildingId);
               ws.send(JSON.stringify({
                 type: 's:dismantle_rejected',
                 payload: {
@@ -1176,6 +1249,10 @@ export async function createServer(options?: {
             const dismantleRes = await farmLedger.commitDismantleWithWorldAtomic({
               uid: playerId,
               buildingType: target.type,
+              extraRefundItem:
+                target.type === 'fence_corner_post' && isLampBuildingType(target.attachedLampType)
+                  ? target.attachedLampType
+                  : undefined,
               commitWorld: () => {
                 const currentIdx = placedBuildings.findIndex((b) => b.id === buildingId);
                 if (currentIdx !== -1) placedBuildings.splice(currentIdx, 1);
@@ -1208,6 +1285,8 @@ export async function createServer(options?: {
               }));
               return;
             }
+
+            releaseBenchById(buildingId, true);
 
             ws.send(JSON.stringify({
               type: 's:inventory_sync',
@@ -1432,7 +1511,7 @@ export async function createServer(options?: {
             const player = players.get(playerId);
             if (!player) return;
 
-            const bench = getLakesideBenchById(msg.payload?.benchId);
+            const bench = resolveBenchDef(msg.payload?.benchId, placedBuildings);
             if (!bench) {
               ws.send(JSON.stringify({
                 type: 's:error',

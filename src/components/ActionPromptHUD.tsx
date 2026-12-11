@@ -4,7 +4,33 @@
  */
 
 import React, { useEffect, useState } from 'react';
-import { ArrowRight, Axe, Coins, Compass, Droplets, Fish, Flame, Hammer, MessageCircle, Package, Shirt, Signpost, Sparkles, Sprout, X } from 'lucide-react';
+import {
+  Armchair,
+  ArrowRight,
+  Axe,
+  Coins,
+  Compass,
+  DoorOpen,
+  Droplets,
+  Fish,
+  Flame,
+  Hammer,
+  Mail,
+  MessageCircle,
+  Moon,
+  Package,
+  Shirt,
+  Signpost,
+  Sparkles,
+  Sprout,
+  Swords,
+  Wrench,
+  X,
+} from 'lucide-react';
+import {
+  computeContextualActionPromptLayout,
+  type PlayerScreenAnchor,
+} from '../game/farming/waterPromptPosition';
 import type { FishingHudState } from '../game/scenes/WorldScene';
 import type { MerchantGuideInfo } from '../game/types';
 import { UI_THEME } from './uiTheme';
@@ -22,6 +48,9 @@ interface ActionPromptHUDProps {
   tutorialCompleted?: boolean;
   onDismissTutorial?: () => void;
   isBuildMode?: boolean;
+  isOverlayOpen?: boolean;
+  hasActiveWaterPrompt?: boolean;
+  playerScreenAnchor?: PlayerScreenAnchor | null;
   enteredZoneBanner?: { name: string; color: string } | null;
   fishingState?: FishingHudState | null;
   onCatchFishing?: () => void;
@@ -37,6 +66,9 @@ export const ActionPromptHUD: React.FC<ActionPromptHUDProps> = ({
   tutorialCompleted = true,
   onDismissTutorial,
   isBuildMode = false,
+  isOverlayOpen = false,
+  hasActiveWaterPrompt = false,
+  playerScreenAnchor = null,
   enteredZoneBanner = null,
   fishingState = null,
   onCatchFishing,
@@ -45,7 +77,6 @@ export const ActionPromptHUD: React.FC<ActionPromptHUDProps> = ({
   onDismissMerchantGuide,
 }) => {
   const [showOnboarding, setShowOnboarding] = useState<boolean>(!tutorialCompleted);
-  const [visibleTargetKey, setVisibleTargetKey] = useState<string | null>(null);
 
   // One-time brief onboarding hint at game start (~6s)
   useEffect(() => {
@@ -60,23 +91,6 @@ export const ActionPromptHUD: React.FC<ActionPromptHUDProps> = ({
     }, 6000);
     return () => clearTimeout(timer);
   }, [tutorialCompleted, onDismissTutorial]);
-
-  // Brief contextual hint (~2.8s) only when moving close to a new interactable target
-  useEffect(() => {
-    if (!prompt || isBuildMode || fishingState?.active) {
-      setVisibleTargetKey(null);
-      return;
-    }
-
-    const key = prompt.targetId || `${prompt.type}:${prompt.title}`;
-    setVisibleTargetKey(key);
-
-    const timer = setTimeout(() => {
-      setVisibleTargetKey((current) => (current === key ? null : current));
-    }, 2800);
-
-    return () => clearTimeout(timer);
-  }, [prompt, isBuildMode, fishingState?.active]);
 
   const getIcon = () => {
     if (!prompt) return null;
@@ -107,14 +121,31 @@ export const ActionPromptHUD: React.FC<ActionPromptHUDProps> = ({
         return <Droplets className="text-sky-400" size={14} />;
       case 'crop_harvest':
         return <Sparkles className="text-amber-300" size={14} />;
+      case 'decor_manage':
+        return <Wrench className="text-amber-300" size={14} />;
+      case 'bench_sit':
+        return <Armchair className="text-amber-300" size={14} />;
+      case 'bench_stand':
+        return <Armchair className="text-emerald-300" size={14} />;
+      case 'gate_toggle':
+        return <DoorOpen className="text-amber-300" size={14} />;
+      case 'mailbox':
+        return <Mail className="text-sky-300" size={14} />;
+      case 'wildlife':
+        return <Swords className="text-rose-300" size={14} />;
+      case 'mushroom':
+        return <Moon className="text-violet-300" size={14} />;
       default:
         return <Axe className="text-yellow-400" size={14} />;
     }
   };
 
-  const currentKey = prompt ? prompt.targetId || `${prompt.type}:${prompt.title}` : null;
   const shouldShowContextPill = Boolean(
-    prompt && !isBuildMode && !fishingState?.active && visibleTargetKey === currentKey
+    prompt &&
+      !isBuildMode &&
+      !isOverlayOpen &&
+      !fishingState?.active &&
+      !(hasActiveWaterPrompt && (prompt.type === 'farm_plot' || prompt.type === 'crop_water'))
   );
 
   const inSweetSpot = Boolean(
@@ -124,10 +155,14 @@ export const ActionPromptHUD: React.FC<ActionPromptHUDProps> = ({
       fishingState.cursorPos <= fishingState.sweetMax
   );
 
+  const promptLayout = shouldShowContextPill
+    ? computeContextualActionPromptLayout(playerScreenAnchor, { isMobile: isTouchMode })
+    : null;
+
   return (
     <>
       {/* 1. One-time gentle onboarding toast at game start */}
-      {showOnboarding && !isBuildMode && (
+      {showOnboarding && !isBuildMode && !isOverlayOpen && (
         <div
           className="fixed top-[112px] sm:top-16 left-1/2 -translate-x-1/2 z-20 pointer-events-auto max-w-sm w-[92%]"
           onTouchStart={(e) => e.stopPropagation()}
@@ -155,7 +190,7 @@ export const ActionPromptHUD: React.FC<ActionPromptHUDProps> = ({
       )}
 
       {/* 1B. Zone Entry Banner Toast when crossing into a new region */}
-      {enteredZoneBanner && !isBuildMode && (
+      {enteredZoneBanner && !isBuildMode && !isOverlayOpen && (
         <div className="fixed top-[112px] sm:top-16 left-1/2 -translate-x-1/2 z-20 pointer-events-none">
           <div
             style={{ borderColor: `${enteredZoneBanner.color}88` }}
@@ -170,7 +205,7 @@ export const ActionPromptHUD: React.FC<ActionPromptHUDProps> = ({
       )}
 
       {/* 1C. Non-intrusive Interactive Gameplay & Direction Guidance */}
-      {merchantGuide?.active && !isBuildMode && (
+      {merchantGuide?.active && !isBuildMode && !isOverlayOpen && (
         <div
           className={`fixed ${enteredZoneBanner || showOnboarding ? 'top-[164px] sm:top-28' : 'top-[112px] sm:top-16'} left-1/2 -translate-x-1/2 z-20 pointer-events-auto max-w-sm w-[92%]`}
           onTouchStart={(e) => e.stopPropagation()}
@@ -262,7 +297,7 @@ export const ActionPromptHUD: React.FC<ActionPromptHUDProps> = ({
       )}
 
       {/* 2. Fishing Timing Minigame HUD */}
-      {fishingState?.active && !isBuildMode && (
+      {fishingState?.active && !isBuildMode && !isOverlayOpen && (
         <div
           className="fixed bottom-40 sm:bottom-10 left-1/2 -translate-x-1/2 z-30 pointer-events-auto w-[86%] max-w-xs"
           style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
@@ -337,11 +372,15 @@ export const ActionPromptHUD: React.FC<ActionPromptHUDProps> = ({
         </div>
       )}
 
-      {/* 3. Unobtrusive, auto-fading contextual action prompt when near an interactable */}
-      {shouldShowContextPill && prompt && (
+      {/* 3. Non-blocking Contextual Action Prompt beside Player (stays visible in range, hides immediately outside range / build / modals) */}
+      {shouldShowContextPill && prompt && promptLayout && (
         <div
-          className="fixed bottom-40 sm:bottom-9 left-1/2 -translate-x-1/2 z-20 pointer-events-none"
-          style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
+          style={{
+            left: `${promptLayout.left}px`,
+            top: `${promptLayout.top}px`,
+            maxWidth: `${promptLayout.maxWidth}px`,
+          }}
+          className="fixed z-20 pointer-events-auto transition-[left,top] duration-150 ease-out"
         >
           <button
             type="button"
@@ -351,16 +390,23 @@ export const ActionPromptHUD: React.FC<ActionPromptHUDProps> = ({
               e.stopPropagation();
               onTrigger();
             }}
-            className={`rc-toast-enter pointer-events-auto flex items-center gap-2 ${UI_THEME.hudPill} hover:border-amber-400/70 px-3 py-1.5 text-left transition active:scale-95 cursor-pointer`}
+            className="rc-toast-enter flex items-center gap-2 rounded-xl border border-[#c49a6c]/65 bg-gradient-to-b from-[#3d2817]/95 via-[#312012]/95 to-[#24160b]/95 hover:border-[#fde68a]/75 shadow-[0_8px_22px_rgba(12,7,3,0.68),inset_0_1px_0_rgba(254,243,199,0.2)] px-2.5 py-1.5 text-left text-[#fef3c7] backdrop-blur-sm transition active:scale-95 cursor-pointer w-full"
           >
-            <div className="w-6 h-6 rounded-lg bg-[#27221b] border border-[#453b2f] flex items-center justify-center shrink-0">
+            <div className="w-6 h-6 rounded-lg bg-[#22150a]/90 border border-[#b08350]/55 flex items-center justify-center shrink-0 shadow-inner">
               {getIcon()}
             </div>
-            <div className="text-[11px] font-semibold text-white whitespace-nowrap max-w-[190px] truncate leading-snug">
-              {prompt.title}
+            <div className="min-w-0 flex-1 leading-tight">
+              <div className="text-[11px] font-bold text-[#fef3c7] truncate">
+                {prompt.title}
+              </div>
+              {prompt.subtitle && (
+                <div className="text-[9px] text-[#e6d2b5]/90 truncate">
+                  {prompt.subtitle}
+                </div>
+              )}
             </div>
-            <span className="px-1.5 py-0.5 rounded-md bg-amber-500/20 border border-amber-500/40 text-amber-300 font-mono text-[10px] font-bold shrink-0">
-              {isTouchMode ? `နှိပ်ပါ ${prompt.actionKey}` : `[${prompt.actionKey}]`}
+            <span className="px-1.5 py-0.5 rounded-md bg-gradient-to-b from-[#d99b38] to-[#b2741b] border border-[#fde68a]/55 text-[#1d1105] font-mono text-[10px] font-bold shrink-0 shadow-sm">
+              {isTouchMode ? `နှိပ် ${prompt.actionKey}` : `[${prompt.actionKey}]`}
             </span>
           </button>
         </div>

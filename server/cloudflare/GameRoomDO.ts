@@ -22,7 +22,11 @@ import {
 } from '../../src/game/types';
 import { ClothingSystem } from '../../src/game/systems/ClothingSystem';
 import { resolveVerifiedTitleState } from '../../src/game/systems/TitleSystem';
-import { LAKESIDE_DOUBLE_BENCHES, getLakesideBenchById } from '../../src/game/data/LakesideBenches';
+import {
+  ALL_FIXED_BENCHES,
+  FIXED_BENCH_BY_ID,
+  resolveBenchDef,
+} from '../../src/game/data/LakesideBenches';
 import {
   isFenceBuildingType,
   isFenceGateType,
@@ -2322,7 +2326,7 @@ export class GameRoomDO {
         player.lastUpdate = Date.now();
 
         if (player.seatedBenchId) {
-          const bench = getLakesideBenchById(player.seatedBenchId);
+          const bench = resolveBenchDef(player.seatedBenchId, this.placedBuildings);
           if (
             msg.payload.isMoving ||
             !bench ||
@@ -2723,7 +2727,10 @@ export class GameRoomDO {
           this.farmLedger.serializeOwners()
         );
         if (!check.allowed) {
-          const target = this.placedBuildings.find((b) => b.id === buildingId);
+          const target =
+            check.code === 'NOT_FOUND'
+              ? undefined
+              : this.placedBuildings.find((b) => b.id === buildingId);
           ws.send(
             JSON.stringify({
               type: 's:dismantle_rejected',
@@ -2800,6 +2807,8 @@ export class GameRoomDO {
           );
           return;
         }
+
+        this.releaseBenchById(buildingId, true);
 
         ws.send(
           JSON.stringify({
@@ -3060,7 +3069,7 @@ export class GameRoomDO {
         const player = this.players.get(playerId);
         if (!player) return;
 
-        const bench = getLakesideBenchById(msg.payload?.benchId);
+        const bench = resolveBenchDef(msg.payload?.benchId, this.placedBuildings);
         if (!bench) {
           ws.send(
             JSON.stringify({
@@ -4285,16 +4294,44 @@ export class GameRoomDO {
 
   private serializeBenchSeats(): Record<string, [string | null, string | null]> {
     const out: Record<string, [string | null, string | null]> = {};
-    for (const b of LAKESIDE_DOUBLE_BENCHES) {
+    for (const b of ALL_FIXED_BENCHES) {
       const pair = this.benchSeats.get(b.id);
       out[b.id] = pair ? [pair[0], pair[1]] : [null, null];
+    }
+    for (const [benchId, pair] of this.benchSeats.entries()) {
+      if (FIXED_BENCH_BY_ID.has(benchId)) continue;
+      if (pair[0] || pair[1]) {
+        out[benchId] = [pair[0], pair[1]];
+      }
     }
     return out;
   }
 
+  private releaseBenchById(benchId: string, broadcastUpdate: boolean): boolean {
+    const pair = this.benchSeats.get(benchId);
+    if (!pair) return false;
+    const hadOccupants = Boolean(pair[0] || pair[1]);
+    for (const pid of pair) {
+      if (!pid) continue;
+      const p = this.players.get(pid);
+      if (p && p.seatedBenchId === benchId) {
+        p.seatedBenchId = undefined;
+        p.seatedSeatIndex = undefined;
+      }
+    }
+    this.benchSeats.delete(benchId);
+    if (hadOccupants && broadcastUpdate) {
+      this.broadcast({
+        type: 's:bench_state',
+        payload: { benchSeats: this.serializeBenchSeats() },
+      });
+    }
+    return hadOccupants;
+  }
+
   private releasePlayerBenchSeat(playerId: string, broadcastUpdate: boolean): boolean {
     let changed = false;
-    for (const pair of this.benchSeats.values()) {
+    for (const [benchId, pair] of Array.from(this.benchSeats.entries())) {
       if (pair[0] === playerId) {
         pair[0] = null;
         changed = true;
@@ -4302,6 +4339,9 @@ export class GameRoomDO {
       if (pair[1] === playerId) {
         pair[1] = null;
         changed = true;
+      }
+      if (!FIXED_BENCH_BY_ID.has(benchId) && !pair[0] && !pair[1]) {
+        this.benchSeats.delete(benchId);
       }
     }
     const player = this.players.get(playerId);

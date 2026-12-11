@@ -26,7 +26,12 @@ import {
   Lock,
   Phone,
   EyeOff,
+  SlidersHorizontal,
 } from 'lucide-react';
+import type {
+  GraphicsQualityLevel,
+  GraphicsQualityPreference,
+} from '../game/performance/AdaptiveGraphicsSystem';
 import { SoundSynth } from '../game/utils/SoundSynth';
 import { SaveSystem } from '../game/systems/SaveSystem';
 import { useAuth } from '../firebase/AuthContext';
@@ -54,6 +59,10 @@ interface SettingsModalProps {
   onReset: () => void;
   weatherEffectsEnabled?: boolean;
   onToggleWeatherEffects?: (enabled: boolean) => void;
+  graphicsQualityPreference?: GraphicsQualityPreference;
+  activeGraphicsLevel?: GraphicsQualityLevel;
+  isMobileGraphicsDevice?: boolean;
+  onChangeGraphicsQuality?: (pref: GraphicsQualityPreference) => void;
   onUpdateVoicePrivacy?: (next: VoicePrivacySettings) => void;
 }
 
@@ -64,6 +73,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onReset,
   weatherEffectsEnabled = true,
   onToggleWeatherEffects,
+  graphicsQualityPreference = 'auto',
+  activeGraphicsLevel = 'high',
+  isMobileGraphicsDevice = false,
+  onChangeGraphicsQuality,
   onUpdateVoicePrivacy,
 }) => {
   const { user, gameState, signOutUser, cloudSyncStatus, retryCloudSave, isVerifiedOwner } = useAuth();
@@ -416,6 +429,71 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               >
                 {weatherEffectsEnabled ? 'ဖွင့်ထားသည်' : 'ပိတ်ထားသည်'}
               </button>
+            </div>
+          )}
+
+          {/* Graphics Quality Setting (Auto / High / Medium / Low) */}
+          {onChangeGraphicsQuality && (
+            <div className={`p-3.5 ${UI_THEME.subCard} space-y-2.5`}>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-bold text-stone-200">
+                  <SlidersHorizontal size={15} className="text-amber-400 shrink-0" />
+                  <span>Graphics Quality (ရုပ်ထွက်နှင့် စွမ်းဆောင်ရည်)</span>
+                </div>
+                <span className="text-[10px] font-bold text-amber-200 bg-[#1c1813] border border-[#42382c] px-2 py-0.5 rounded-md whitespace-nowrap">
+                  {graphicsQualityPreference === 'auto'
+                    ? `Auto · ${activeGraphicsLevel === 'high' ? 'High' : activeGraphicsLevel === 'medium' ? 'Medium' : 'Low'}`
+                    : activeGraphicsLevel === 'high'
+                    ? 'High'
+                    : activeGraphicsLevel === 'medium'
+                    ? 'Medium'
+                    : 'Low'}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {(
+                  [
+                    { id: 'auto', title: 'Auto', sub: 'အလိုအလျောက်' },
+                    { id: 'high', title: 'High', sub: 'အမြင့်ဆုံး' },
+                    { id: 'medium', title: 'Medium', sub: 'အလတ်စား' },
+                    { id: 'low', title: 'Low', sub: 'ဘက်ထရီချွေတာ' },
+                  ] as const
+                ).map((opt) => {
+                  const selected = graphicsQualityPreference === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        onChangeGraphicsQuality(opt.id);
+                        SoundSynth.playRustle();
+                      }}
+                      aria-pressed={selected}
+                      className={`px-2.5 py-2 rounded-xl border text-left transition cursor-pointer ${
+                        selected
+                          ? 'bg-amber-500 border-amber-300 text-stone-950 shadow-sm'
+                          : 'bg-[#1c1813] border-[#342d24] text-stone-200 hover:bg-[#28221b] hover:border-[#4b4032]'
+                      }`}
+                    >
+                      <div className="text-xs font-bold leading-tight">{opt.title}</div>
+                      <div
+                        className={`text-[10px] leading-tight mt-0.5 ${
+                          selected ? 'text-stone-900 font-semibold' : 'text-[#a99f8e]'
+                        }`}
+                      >
+                        {opt.sub}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="text-[11px] text-[#a99f8e] leading-snug">
+                {isMobileGraphicsDevice
+                  ? 'ဖုန်းပေါ်တွင် Auto (အကြံပြု) ထားပါက စက်စွမ်းဆောင်ရည်နှင့် အပူချိန်အလိုက် ချောမွေ့အောင် အလိုအလျောက် ညှိပေးပါမည်။'
+                  : 'Auto ထားပါက Desktop တွင် High ရုပ်ထွက်အပြည့်နှင့် ဖုန်းများတွင် ချောမွေ့သော FPS ရအောင် အလိုအလျောက် ညှိပေးပါမည်။'}
+              </div>
             </div>
           )}
 

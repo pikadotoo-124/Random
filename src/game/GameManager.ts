@@ -24,6 +24,14 @@ import { ResourceSystem } from './systems/ResourceSystem';
 import { CURRENT_SAVE_VERSION, SaveSystem, SavedGameState } from './systems/SaveSystem';
 import { WorldAtmosphereSystem } from './systems/WorldAtmosphereSystem';
 import {
+  AdaptiveGraphicsController,
+  GraphicsQualityLevel,
+  GraphicsQualityPreference,
+  PerformanceDiagnosticsSnapshot,
+  QualityProfile,
+  isDevDiagnosticsEnabled,
+} from './performance/AdaptiveGraphicsSystem';
+import {
   BuildingType,
   ClothingEquipmentSlot,
   FacingDirection,
@@ -75,24 +83,32 @@ export class GameManager {
   public onSelectiveWateringStateChanged?: (state: SelectiveWateringHudState) => void;
   public onNearbyWaterPromptChanged?: (prompt: NearbyPlotWaterPrompt | null) => void;
   public onPlayerWaterPromptAnchorChanged?: (anchor: PlayerScreenAnchor | null) => void;
+  public onPlayerScreenAnchorChanged?: (anchor: PlayerScreenAnchor | null) => void;
+  public onBuildTargetScreenAnchorChanged?: (anchor: PlayerScreenAnchor | null) => void;
   public onVoicePrivacyChanged?: (privacy: VoicePrivacySettings) => void;
   public onMailboxCountChanged?: (count: number) => void;
   public onMailboxNotification?: (payload: { unclaimedCount: number; latestParcel?: MailboxParcel }) => void;
   public onOpenMailbox?: (building: PlacedBuilding) => void;
+  public onGraphicsProfileChanged?: (profile: QualityProfile, pref: GraphicsQualityPreference) => void;
+  public graphicsController: AdaptiveGraphicsController;
 
   private pendingJoystickVector = { x: 0, y: 0 };
   private pendingUiOverlayOpen = false;
   private lastMovementCheckpointAt = 0;
+  private pendingDismantleIds = new Set<string>();
   private unsubEconomyReconcile: (() => void) | null = null;
+  private unsubGraphicsProfile: (() => void) | null = null;
 
   constructor(profile?: PlayerProfile, userId?: string, initialState?: SavedGameState) {
     this.userId = userId;
+    this.graphicsController = new AdaptiveGraphicsController();
     this.mapSystem = new MapSystem();
     this.inventorySystem = new InventorySystem();
     this.buildingSystem = new BuildingSystem();
     this.craftingSystem = new CraftingSystem();
     this.resourceSystem = new ResourceSystem();
     this.networkSystem = new NetworkSystem();
+    this.networkSystem.setMoveThrottleMs(this.graphicsController.getProfile().networkMoveIntervalMs);
     this.atmosphereSystem = new WorldAtmosphereSystem();
 
     // Populate natural resource nodes before validating initial spawn walkability
@@ -510,6 +526,12 @@ export class GameManager {
     this.worldScene.onPlayerWaterPromptAnchorChange = (anchor: PlayerScreenAnchor | null) => {
       this.onPlayerWaterPromptAnchorChanged?.(anchor);
     };
+    this.worldScene.onPlayerScreenAnchorChange = (anchor: PlayerScreenAnchor | null) => {
+      this.onPlayerScreenAnchorChanged?.(anchor);
+    };
+    this.worldScene.onBuildTargetScreenAnchorChange = (anchor: PlayerScreenAnchor | null) => {
+      this.onBuildTargetScreenAnchorChanged?.(anchor);
+    };
     this.worldScene.onOpenMailbox = (building: PlacedBuilding) => {
       this.onOpenMailbox?.(building);
     };
@@ -529,6 +551,7 @@ export class GameManager {
       resourceSystem: this.resourceSystem,
       networkSystem: this.networkSystem,
       atmosphereSystem: this.atmosphereSystem,
+      graphicsController: this.graphicsController,
       playerProfile: this.playerProfile,
       initialPosition: initPos,
     });
@@ -537,6 +560,7 @@ export class GameManager {
       typeof document !== 'undefined' ? document.getElementById(parentContainerId) : null;
     const initWidth = parentEl && parentEl.clientWidth > 0 ? parentEl.clientWidth : window.innerWidth;
     const initHeight = parentEl && parentEl.clientHeight > 0 ? parentEl.clientHeight : window.innerHeight;
+    const initialProfile = this.graphicsController.getProfile();
 
     const config: Phaser.Types.Core.GameConfig = {
       type: Phaser.AUTO,
@@ -548,6 +572,12 @@ export class GameManager {
         pixelArt: true,
         antialias: false,
         roundPixels: true,
+      },
+      fps: {
+        target: initialProfile.targetFps,
+        limit: initialProfile.fpsLimit,
+        smoothStep: true,
+        panicMax: 60,
       },
       backgroundColor: '#1c1917',
       physics: {
@@ -561,6 +591,19 @@ export class GameManager {
     };
 
     this.game = new Phaser.Game(config);
+
+    this.unsubGraphicsProfile?.();
+    this.unsubGraphicsProfile = this.graphicsController.subscribe((nextProfile, nextPref) => {
+      this.applyQualityProfileToEngine(nextProfile);
+      this.onGraphicsProfileChanged?.(nextProfile, nextPref);
+    });
+
+    if (isDevDiagnosticsEnabled() && typeof window !== 'undefined') {
+      (window as any).__RANDOM_CITY_PERF__ = {
+        getSnapshot: () => this.getDiagnosticsSnapshot(),
+        setQuality: (pref: GraphicsQualityPreference) => this.setGraphicsQualityPreference(pref),
+      };
+    }
   }
 
   public setJoystickVector(vx: number, vy: number): void {
@@ -658,6 +701,9 @@ export class GameManager {
   }
 
   public dismantleBuilding(buildingId: string): boolean {
+    if (this.pendingDismantleIds.has(buildingId) || this.worldScene?.hasPendingDismantle(buildingId)) {
+      return false;
+    }
     if (this.userId && this.networkSystem.status !== 'connected') {
       this.worldScene?.onPlacementNotice?.(
         'အွန်လိုင်းဆာဗာနှင့် ချိတ်ဆက်ထားမှသာ အဆောက်အအုံ ဖျက်သိမ်းနိုင်ပါသည်',
@@ -694,6 +740,7 @@ export class GameManager {
       );
       return false;
     }
+    this.pendingDismantleIds.add(buildingId);
     const targetSnapshot = { ...target };
     const success = this.buildingSystem.dismantleBuilding(buildingId, this.mapSystem, this.inventorySystem);
     if (success) {
@@ -702,6 +749,9 @@ export class GameManager {
       this.networkSystem.broadcastDismantle(buildingId);
       this.saveCurrentState(false);
     }
+    setTimeout(() => {
+      this.pendingDismantleIds.delete(buildingId);
+    }, 600);
     return success;
   }
 
@@ -772,6 +822,53 @@ export class GameManager {
 
   public isWeatherEffectsEnabled(): boolean {
     return this.atmosphereSystem.isWeatherEffectsEnabled();
+  }
+
+  private applyQualityProfileToEngine(profile: QualityProfile): void {
+    if (this.game?.loop) {
+      this.game.loop.targetFps = profile.targetFps;
+      this.game.loop.setFPSLimit(profile.fpsLimit);
+    }
+    this.worldScene?.applyQualityProfile(profile);
+    this.networkSystem.setMoveThrottleMs(profile.networkMoveIntervalMs);
+  }
+
+  public getGraphicsQualityPreference(): GraphicsQualityPreference {
+    return this.graphicsController.getPreference();
+  }
+
+  public getActiveGraphicsLevel(): GraphicsQualityLevel {
+    return this.graphicsController.getActiveLevel();
+  }
+
+  public setGraphicsQualityPreference(pref: GraphicsQualityPreference): QualityProfile {
+    return this.graphicsController.setPreference(pref);
+  }
+
+  public handleAppVisibilityChange(hidden: boolean): void {
+    this.graphicsController.setBackgroundPaused(hidden);
+    this.networkSystem.setBackgroundMode(hidden);
+
+    if (hidden) {
+      this.worldScene?.handleAppHidden();
+      this.game?.loop?.sleep();
+      return;
+    }
+
+    if (this.game?.loop) {
+      this.game.loop.wake(true);
+      this.game.loop.resetDelta();
+    }
+    this.worldScene?.handleAppVisible();
+    this.networkSystem.ensureOnlineSyncOnForeground(
+      this.worldScene?.playerTileX ?? this.initialPosition.tileX,
+      this.worldScene?.playerTileY ?? this.initialPosition.tileY,
+      this.worldScene?.playerDirection ?? this.initialPosition.facingDirection
+    );
+  }
+
+  public getDiagnosticsSnapshot(): PerformanceDiagnosticsSnapshot {
+    return this.graphicsController.getDiagnosticsSnapshot();
   }
 
   public getVoicePrivacy(): VoicePrivacySettings {
@@ -1325,8 +1422,13 @@ export class GameManager {
   }
 
   public destroy(): void {
+    this.unsubGraphicsProfile?.();
+    this.unsubGraphicsProfile = null;
     this.unsubEconomyReconcile?.();
     this.unsubEconomyReconcile = null;
+    if (typeof window !== 'undefined' && (window as any).__RANDOM_CITY_PERF__) {
+      delete (window as any).__RANDOM_CITY_PERF__;
+    }
     this.networkSystem.disconnect();
     if (this.game) {
       this.game.destroy(true);

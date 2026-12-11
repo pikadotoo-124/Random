@@ -44,6 +44,11 @@ import { RemotePlayer } from './game/systems/NetworkSystem';
 import { SaveSystem } from './game/systems/SaveSystem';
 import { AtmosphereSnapshot, WorldAtmosphereSystem } from './game/systems/WorldAtmosphereSystem';
 import {
+  GraphicsQualityLevel,
+  GraphicsQualityPreference,
+  loadSavedGraphicsQualityPreference,
+} from './game/performance/AdaptiveGraphicsSystem';
+import {
   createIdleVoiceSnapshot,
   VoiceCallManager,
   VoiceCallSnapshot,
@@ -138,6 +143,10 @@ function GamePlay() {
   const [weatherEffectsEnabled, setWeatherEffectsEnabled] = useState<boolean>(() =>
     WorldAtmosphereSystem.loadWeatherPreference()
   );
+  const [graphicsQualityPref, setGraphicsQualityPref] = useState<GraphicsQualityPreference>(() =>
+    loadSavedGraphicsQualityPreference()
+  );
+  const [activeGraphicsLevel, setActiveGraphicsLevel] = useState<GraphicsQualityLevel>('high');
   const [enteredZoneBanner, setEnteredZoneBanner] = useState<{ name: string; color: string } | null>(null);
   const [merchantGuide, setMerchantGuide] = useState<MerchantGuideInfo | null>(null);
   const zoneBannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -179,6 +188,8 @@ function GamePlay() {
   });
   const [nearbyWaterPrompt, setNearbyWaterPrompt] = useState<NearbyPlotWaterPrompt | null>(null);
   const [playerWaterAnchor, setPlayerWaterAnchor] = useState<PlayerScreenAnchor | null>(null);
+  const [playerScreenAnchor, setPlayerScreenAnchor] = useState<PlayerScreenAnchor | null>(null);
+  const [buildTargetScreenAnchor, setBuildTargetScreenAnchor] = useState<PlayerScreenAnchor | null>(null);
   const [dismissedWaterPromptKey, setDismissedWaterPromptKey] = useState<string | null>(null);
   const [selectiveWateringState, setSelectiveWateringState] =
     useState<SelectiveWateringHudState | null>(null);
@@ -197,6 +208,7 @@ function GamePlay() {
     reason?: string;
     stockLabel?: string;
     comboHint?: string;
+    ownedBuildingAtTile?: PlacedBuilding | null;
   } | null>(null);
   const [placementNotice, setPlacementNotice] = useState<{
     message: string;
@@ -428,6 +440,12 @@ function GamePlay() {
     gm.onPlayerWaterPromptAnchorChanged = (anchor) => {
       setPlayerWaterAnchor(anchor);
     };
+    gm.onPlayerScreenAnchorChanged = (anchor) => {
+      setPlayerScreenAnchor(anchor);
+    };
+    gm.onBuildTargetScreenAnchorChanged = (anchor) => {
+      setBuildTargetScreenAnchor(anchor);
+    };
     gm.onSelectiveWateringStateChanged = (nextSel) => {
       setSelectiveWateringState(nextSel.active ? nextSel : null);
       if (!nextSel.active) {
@@ -467,11 +485,19 @@ function GamePlay() {
       setSelectedManageBuilding(null);
       setSelectedMailboxBuilding(building);
     };
+    gm.onGraphicsProfileChanged = (nextProfile, nextPref) => {
+      setGraphicsQualityPref(nextPref);
+      setActiveGraphicsLevel(nextProfile.level);
+    };
+    setGraphicsQualityPref(gm.getGraphicsQualityPreference());
+    setActiveGraphicsLevel(gm.getActiveGraphicsLevel());
     setWaterState(gm.getWaterState());
     setUnclaimedMailboxCount(gm.networkSystem.unclaimedMailboxCount);
     setMailboxToast(null);
     setNearbyWaterPrompt(null);
     setPlayerWaterAnchor(null);
+    setPlayerScreenAnchor(null);
+    setBuildTargetScreenAnchor(null);
     setDismissedWaterPromptKey(null);
     gm.initGame('phaser-canvas-container');
 
@@ -820,10 +846,12 @@ function GamePlay() {
       }
     }, 20000);
 
-    // Reliable flush on page hide / tab switch / unload
+    // Reliable flush + background rendering sleep / foreground wake (keeps WebSocket & active Voice Call alive)
     const handleVisibilityChange = () => {
+      const hidden = document.visibilityState === 'hidden';
+      gm.handleAppVisibilityChange(hidden);
       if (
-        document.visibilityState === 'hidden' &&
+        hidden &&
         !officialResetInProgressRef.current &&
         !isSignOutInProgress()
       ) {
@@ -1053,6 +1081,24 @@ function GamePlay() {
       roomFullNotice ||
       kickedNotice
   );
+
+  const isWaterPromptEligible = Boolean(
+    nearbyWaterPrompt &&
+      !isAnyOverlayOpen &&
+      !isBuildActive &&
+      !selectiveWateringState?.active &&
+      !fishingHudState?.active &&
+      !activeSeedItemId &&
+      !isChatOpen &&
+      !isWaterConfirmOpen &&
+      dismissedWaterPromptKey !==
+        `${nearbyWaterPrompt.plotId}:${nearbyWaterPrompt.availableWater > 0 ? 'w' : 'e'}`
+  );
+  const shouldShowWaterPrompt =
+    isWaterPromptEligible &&
+    (!interactionPrompt ||
+      interactionPrompt.type === 'farm_plot' ||
+      interactionPrompt.type === 'crop_water');
 
   return (
     <div className="relative w-screen h-[100dvh] overflow-hidden bg-stone-950 font-sans select-none">
@@ -1293,6 +1339,9 @@ function GamePlay() {
         tutorialCompleted={tutorialCompleted}
         onDismissTutorial={handleDismissTutorial}
         isBuildMode={isBuildActive}
+        isOverlayOpen={isAnyOverlayOpen || isChatOpen}
+        hasActiveWaterPrompt={shouldShowWaterPrompt}
+        playerScreenAnchor={playerScreenAnchor}
         enteredZoneBanner={enteredZoneBanner}
         fishingState={fishingHudState}
         onCatchFishing={() => gameManagerRef.current?.triggerFishingCatch()}
@@ -1566,6 +1615,16 @@ function GamePlay() {
             setWeatherEffectsEnabled(enabled);
             gameManagerRef.current?.setWeatherEffectsEnabled(enabled);
           }}
+          graphicsQualityPreference={graphicsQualityPref}
+          activeGraphicsLevel={activeGraphicsLevel}
+          isMobileGraphicsDevice={gameManagerRef.current.graphicsController.isMobileDevice()}
+          onChangeGraphicsQuality={(nextPref) => {
+            const profile = gameManagerRef.current?.setGraphicsQualityPreference(nextPref);
+            setGraphicsQualityPref(nextPref);
+            if (profile) {
+              setActiveGraphicsLevel(profile.level);
+            }
+          }}
           onUpdateVoicePrivacy={(nextPrivacy) => {
             const clean = gameManagerRef.current?.updateVoicePrivacy(nextPrivacy);
             if (clean) {
@@ -1608,7 +1667,7 @@ function GamePlay() {
       )}
 
       {/* 12. Building Placement HUD (Ghost Preview, Fence Rotation & Position Confirmation) */}
-      {placementStatus && placementStatus.active && placementStatus.buildingType && (
+      {placementStatus && placementStatus.active && placementStatus.buildingType && !isAnyOverlayOpen && (
         <BuildingPlacementHUD
           buildingType={placementStatus.buildingType}
           isMoving={placementStatus.isMoving}
@@ -1619,6 +1678,14 @@ function GamePlay() {
           reason={placementStatus.reason}
           stockLabel={placementStatus.stockLabel}
           comboHint={placementStatus.comboHint}
+          playerScreenAnchor={playerScreenAnchor}
+          targetTileScreenAnchor={buildTargetScreenAnchor}
+          isTouchMode={isTouchMode}
+          ownedBuildingAtTile={placementStatus.ownedBuildingAtTile}
+          onManageExisting={(building) => {
+            handleCancelBuildMode();
+            setSelectedManageBuilding(building);
+          }}
           onRotate={handleRotateBuildPreview}
           onConfirm={() => {
             gameManagerRef.current?.confirmBuildPlacement();
@@ -1669,15 +1736,8 @@ function GamePlay() {
         })()}
 
       {/* 12B-2. Step 71 Compact Wood/Parchment Contextual RPG Watering Prompt near Player */}
-      {nearbyWaterPrompt &&
-        !isAnyOverlayOpen &&
-        !isBuildActive &&
-        !selectiveWateringState?.active &&
-        !fishingHudState?.active &&
-        !activeSeedItemId &&
-        !isChatOpen &&
-        !isWaterConfirmOpen &&
-        dismissedWaterPromptKey !== `${nearbyWaterPrompt.plotId}:${nearbyWaterPrompt.availableWater > 0 ? 'w' : 'e'}` &&
+      {shouldShowWaterPrompt &&
+        nearbyWaterPrompt &&
         (() => {
           const layout = computeContextualWaterPromptAnchor(playerWaterAnchor, {
             isMobile: isTouchMode,

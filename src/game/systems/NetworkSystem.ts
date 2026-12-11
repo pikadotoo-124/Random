@@ -150,6 +150,10 @@ export class NetworkSystem {
   private reconnectAttempts = 0;
   private reconnectTimer: any = null;
   private lastMoveSendTime = 0;
+  private moveMinIntervalMs = 90;
+  private isBackgrounded = false;
+  private lastSentMoveSig = '';
+  private lastSentMoveAt = 0;
   private cachedAuthData: { idToken: string; profile: any } | null = null;
   private tokenRefresher?: () => Promise<string>;
   private lastBroadcastOutfitSig: string | null = null;
@@ -231,6 +235,8 @@ export class NetworkSystem {
     }
 
     this.preventReconnect = false;
+    this.lastSentMoveSig = '';
+    this.lastSentMoveAt = 0;
     this.setStatus('connecting');
     const wsUrl = this.getWebSocketUrl();
 
@@ -917,8 +923,70 @@ export class NetworkSystem {
     }
   }
 
+  public setMoveThrottleMs(ms: number): void {
+    if (!Number.isFinite(ms)) return;
+    this.moveMinIntervalMs = Math.max(60, Math.min(300, Math.round(ms)));
+  }
+
+  public setBackgroundMode(hidden: boolean): void {
+    this.isBackgrounded = hidden;
+  }
+
+  public ensureOnlineSyncOnForeground(
+    tileX: number,
+    tileY: number,
+    direction: 'down' | 'left' | 'right' | 'up'
+  ): void {
+    const rx = Math.round(tileX * 100) / 100;
+    const ry = Math.round(tileY * 100) / 100;
+    if (this.cachedAuthData?.profile) {
+      this.cachedAuthData.profile.positionX = rx;
+      this.cachedAuthData.profile.positionY = ry;
+      this.cachedAuthData.profile.facingDirection = direction;
+    }
+
+    if (this.socket && this.socket.readyState === WebSocket.OPEN) {
+      this.lastSentMoveSig = '';
+      this.lastMoveSendTime = 0;
+      this.broadcastPosition(rx, ry, direction, false, 'idle');
+      return;
+    }
+
+    if (
+      this.status !== 'connecting' &&
+      this.status !== 'room_full' &&
+      !this.preventReconnect &&
+      this.cachedAuthData
+    ) {
+      if (this.reconnectTimer) {
+        clearTimeout(this.reconnectTimer);
+        this.reconnectTimer = null;
+      }
+      const cached = this.cachedAuthData;
+      if (this.tokenRefresher) {
+        void this.tokenRefresher()
+          .then((fresh) => {
+            const tokenToUse = fresh || cached.idToken;
+            if (fresh && this.cachedAuthData) {
+              this.cachedAuthData.idToken = fresh;
+            }
+            if (!this.preventReconnect && (!this.socket || this.socket.readyState !== WebSocket.OPEN)) {
+              this.connect(tokenToUse, cached.profile, this.tokenRefresher);
+            }
+          })
+          .catch(() => {
+            if (!this.preventReconnect && (!this.socket || this.socket.readyState !== WebSocket.OPEN)) {
+              this.connect(cached.idToken, cached.profile, this.tokenRefresher);
+            }
+          });
+      } else {
+        this.connect(cached.idToken, cached.profile, this.tokenRefresher);
+      }
+    }
+  }
+
   /**
-   * Broadcast local player movement (rate-limited to 10-12 updates/sec)
+   * Broadcast local player movement (adaptive rate-limited + duplicate stationary state deduplication)
    */
   public broadcastPosition(
     tileX: number,
@@ -929,14 +997,27 @@ export class NetworkSystem {
     actionTool?: ActionToolKind
   ): void {
     const now = Date.now();
-    if (now - this.lastMoveSendTime < 80) return; // ~12 updates per second
+    const minInterval = this.isBackgrounded
+      ? Math.max(this.moveMinIntervalMs, 1000)
+      : this.moveMinIntervalMs;
+    if (now - this.lastMoveSendTime < minInterval) return;
+
+    const rx = Math.round(tileX * 100) / 100;
+    const ry = Math.round(tileY * 100) / 100;
+    const sig = `${rx}|${ry}|${direction}|${isMoving ? 1 : 0}|${action}|${actionTool || ''}`;
+    if (sig === this.lastSentMoveSig && now - this.lastSentMoveAt < 1500) {
+      return;
+    }
+
     this.lastMoveSendTime = now;
+    this.lastSentMoveSig = sig;
+    this.lastSentMoveAt = now;
 
     this.send({
       type: 'c:player_move',
       payload: {
-        x: Math.round(tileX * 100) / 100,
-        y: Math.round(tileY * 100) / 100,
+        x: rx,
+        y: ry,
         direction,
         isMoving,
         action,
@@ -955,12 +1036,18 @@ export class NetworkSystem {
     action: 'idle' | 'gathering' | 'building' | 'fishing',
     actionTool?: ActionToolKind
   ): void {
-    this.lastMoveSendTime = Date.now();
+    const now = Date.now();
+    const rx = Math.round(tileX * 100) / 100;
+    const ry = Math.round(tileY * 100) / 100;
+    this.lastMoveSendTime = now;
+    this.lastSentMoveSig = `${rx}|${ry}|${direction}|0|${action}|${actionTool || ''}`;
+    this.lastSentMoveAt = now;
+
     this.send({
       type: 'c:player_move',
       payload: {
-        x: Math.round(tileX * 100) / 100,
-        y: Math.round(tileY * 100) / 100,
+        x: rx,
+        y: ry,
         direction,
         isMoving: false,
         action,

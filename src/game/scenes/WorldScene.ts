@@ -25,9 +25,10 @@ import {
 } from '../constants';
 import {
   LAKESIDE_DOUBLE_BENCHES,
-  LakesideDoubleBenchDef,
-  getLakesideBenchById,
-  getNearestLakesideBench,
+  TwoSeaterBenchDef,
+  findNearestBench,
+  isSeatableBuildingType,
+  resolveBenchDef,
 } from '../data/LakesideBenches';
 import { BuildingSystem } from '../systems/BuildingSystem';
 import { ClothingSystem } from '../systems/ClothingSystem';
@@ -146,6 +147,12 @@ import {
 } from '../types';
 import { SoundSynth } from '../utils/SoundSynth';
 import { createCrispWorldText } from '../utils/WorldText';
+import {
+  AdaptiveGraphicsController,
+  QualityProfile,
+  buildQualityProfile,
+  isPointInPaddedView,
+} from '../performance/AdaptiveGraphicsSystem';
 
 export interface FishingHudState {
   active: boolean;
@@ -165,6 +172,8 @@ export class WorldScene extends Phaser.Scene {
   public resourceSystem!: ResourceSystem;
   public networkSystem!: NetworkSystem;
   public atmosphereSystem!: WorldAtmosphereSystem;
+  public graphicsController?: AdaptiveGraphicsController;
+  public qualityProfile: QualityProfile = buildQualityProfile('high', false);
 
   // Player state
   public playerProfile!: PlayerProfile;
@@ -298,8 +307,12 @@ export class WorldScene extends Phaser.Scene {
   private buildingMailBadges: Map<string, Phaser.GameObjects.Image> = new Map();
   private lastNearbyWaterPromptKey = '';
   private lastWaterPromptAnchorKey = '';
+  private lastPlayerScreenAnchorKey = '';
+  private lastBuildTargetAnchorKey = '';
   public onNearbyWaterPromptChange?: (prompt: NearbyPlotWaterPrompt | null) => void;
   public onPlayerWaterPromptAnchorChange?: (anchor: PlayerScreenAnchor | null) => void;
+  public onPlayerScreenAnchorChange?: (anchor: PlayerScreenAnchor | null) => void;
+  public onBuildTargetScreenAnchorChange?: (anchor: PlayerScreenAnchor | null) => void;
   public onSelectiveWateringStateChange?: (state: {
     active: boolean;
     maxCapacity: number;
@@ -417,6 +430,18 @@ export class WorldScene extends Phaser.Scene {
   public static snapToPixelGrid(worldCoord: number, zoom: number): number {
     const z = zoom > 0 ? zoom : 1;
     return Math.round(worldCoord * z) / z;
+  }
+
+  public static isPointInPaddedView(
+    wx: number,
+    wy: number,
+    viewLeft: number,
+    viewTop: number,
+    viewRight: number,
+    viewBottom: number,
+    padPx: number
+  ): boolean {
+    return isPointInPaddedView(wx, wy, viewLeft, viewTop, viewRight, viewBottom, padPx);
   }
 
   public static isDomTextInputFocused(): boolean {
@@ -938,6 +963,7 @@ export class WorldScene extends Phaser.Scene {
     reason?: string;
     stockLabel?: string;
     comboHint?: string;
+    ownedBuildingAtTile?: PlacedBuilding | null;
   }) => void;
   public onPlacementNotice?: (message: string, tone?: 'info' | 'warning' | 'error') => void;
   public onSelectPlacedBuilding?: (building: PlacedBuilding) => void;
@@ -979,8 +1005,9 @@ export class WorldScene extends Phaser.Scene {
   public isNearCampfire = false;
   public nearbyStorageChest: PlacedBuilding | null = null;
   public nearbyPlacedBuilding: PlacedBuilding | null = null;
+  public nearbyNonSolidDecor: PlacedBuilding | null = null;
   public nearbyGateBuilding: PlacedBuilding | null = null;
-  public nearbyDoubleBench: LakesideDoubleBenchDef | null = null;
+  public nearbyDoubleBench: TwoSeaterBenchDef | null = null;
   public nearbyVillageNpc: { role: string; title: string; subtitle: string; message: string } | null = null;
   public nearbySignpost: ZoneSignpostDef | null = null;
   public nearbyFarmPlot: FarmPlotDefinition | null = null;
@@ -997,6 +1024,7 @@ export class WorldScene extends Phaser.Scene {
     resourceSystem?: ResourceSystem;
     networkSystem?: NetworkSystem;
     atmosphereSystem?: WorldAtmosphereSystem;
+    graphicsController?: AdaptiveGraphicsController;
     playerProfile?: PlayerProfile;
     initialPosition?: { tileX: number; tileY: number; facingDirection?: 'down' | 'left' | 'right' | 'up' };
   }): void {
@@ -1008,6 +1036,10 @@ export class WorldScene extends Phaser.Scene {
     if (data.resourceSystem) this.resourceSystem = data.resourceSystem;
     if (data.networkSystem) this.networkSystem = data.networkSystem;
     if (data.atmosphereSystem) this.atmosphereSystem = data.atmosphereSystem;
+    if (data.graphicsController) {
+      this.graphicsController = data.graphicsController;
+      this.qualityProfile = data.graphicsController.getProfile();
+    }
     if (data.playerProfile) this.playerProfile = data.playerProfile;
 
     if (data.initialPosition) {
@@ -1029,6 +1061,7 @@ export class WorldScene extends Phaser.Scene {
     resourceSystem?: ResourceSystem;
     networkSystem?: NetworkSystem;
     atmosphereSystem?: WorldAtmosphereSystem;
+    graphicsController?: AdaptiveGraphicsController;
     playerProfile?: PlayerProfile;
     initialPosition?: { tileX: number; tileY: number; facingDirection?: 'down' | 'left' | 'right' | 'up' };
   }): void {
@@ -1036,6 +1069,24 @@ export class WorldScene extends Phaser.Scene {
     this.moveSaveAccumMs = 0;
     this.tileSprites.clear();
     this.groundChunks = [];
+    this.staticCulledEntries = [];
+    this.transientParticlePool = [];
+    this.isAppHidden = false;
+    this.lastCullAt = -Infinity;
+    this.lastCullViewX = NaN;
+    this.lastCullViewY = NaN;
+    this.lastCullViewW = NaN;
+    this.lastCullViewH = NaN;
+    this.forceCullNextFrame = true;
+    this.lastOverlayTintColor = -1;
+    this.lastOverlayTintAlphaStep = -1;
+    this.lastLightUpdateAt = -Infinity;
+    this.lastWaterUpdateAt = -Infinity;
+    this.lastDynamicLightsInvalidated = true;
+    this.hadLocalFishingDraw = false;
+    this.hadRemoteFishingDraw = false;
+    this.lastVisibleObjectCount = 0;
+    this.lastActiveObjectCount = 0;
     this.bridgeApproachLookup.clear();
     this.resourceSprites.clear();
     this.resourceShadows.clear();
@@ -1184,6 +1235,7 @@ export class WorldScene extends Phaser.Scene {
 
     // 12. Ensure initial visible chunks & spawn HUD state are emitted cleanly once
     this.updateVisibleGroundChunks(true);
+    this.updateViewportCulling(this.time?.now ?? 0, true);
     const startIntX = Math.round(this.playerTileX);
     const startIntY = Math.round(this.playerTileY);
     const startZone = this.mapSystem.getZoneAt(startIntX, startIntY);
@@ -1198,6 +1250,52 @@ export class WorldScene extends Phaser.Scene {
 
   private playerShadow!: Phaser.GameObjects.Image;
   private remotePlayerShadows: Map<string, Phaser.GameObjects.Image> = new Map();
+
+  // Step 73: Viewport culling registry, adaptive quality throttling & reusable transient particle pool
+  private staticCulledEntries: Array<{
+    obj: { x: number; y: number; visible: boolean; setVisible(v: boolean): any };
+    wx: number;
+    wy: number;
+    category: 'shadow' | 'world';
+  }> = [];
+  private transientParticlePool: Array<{
+    sprite: Phaser.GameObjects.Image;
+    active: boolean;
+    age: number;
+    life: number;
+    vx: number;
+    vy: number;
+    gravityY: number;
+    rotSpeed: number;
+    startScale: number;
+    endScale: number;
+    startAlpha: number;
+  }> = [];
+  private isAppHidden = false;
+  private lastCullAt = -Infinity;
+  private lastCullViewX = NaN;
+  private lastCullViewY = NaN;
+  private lastCullViewW = NaN;
+  private lastCullViewH = NaN;
+  private forceCullNextFrame = true;
+  private lastOverlayTintColor = -1;
+  private lastOverlayTintAlphaStep = -1;
+  private lastLightUpdateAt = -Infinity;
+  private lastWaterUpdateAt = -Infinity;
+  private lastDynamicLightsInvalidated = true;
+  private hadLocalFishingDraw = false;
+  private hadRemoteFishingDraw = false;
+  private lastVisibleObjectCount = 0;
+  private lastActiveObjectCount = 0;
+
+  private registerStaticCulled(
+    obj: { x: number; y: number; visible: boolean; setVisible(v: boolean): any },
+    wx: number,
+    wy: number,
+    category: 'shadow' | 'world' = 'world'
+  ): void {
+    this.staticCulledEntries.push({ obj, wx, wy, category });
+  }
 
   // Step 5: Atmosphere Overlay, Dynamic Lights & Rain Pools
   private atmosphereOverlay: Phaser.GameObjects.Rectangle | null = null;
@@ -1533,6 +1631,7 @@ export class WorldScene extends Phaser.Scene {
           const deck = this.add.sprite(x, y + 16, `obj_bridge_deck_${style}_m${openMask}`);
           deck.setOrigin(0.5, 32 / 52);
           deck.setDepth(-2 + (tx + ty) * 0.001);
+          this.registerStaticCulled(deck, x, y + 16, 'world');
 
           if (frontRailMask !== 0) {
             const railKey = `obj_bridge_rail_${style}_m${openMask}`;
@@ -1540,6 +1639,7 @@ export class WorldScene extends Phaser.Scene {
               const rail = this.add.sprite(x, y + 16, railKey);
               rail.setOrigin(0.5, 32 / 52);
               rail.setDepth((tx + ty + 0.45) * 100 + 55);
+              this.registerStaticCulled(rail, x, y + 16, 'world');
             }
           }
 
@@ -1596,10 +1696,12 @@ export class WorldScene extends Phaser.Scene {
             const ridge = this.add.sprite(x, y + 10, 'obj_mountain_ridge');
             ridge.setOrigin(0.5, 0.85);
             ridge.setDepth((tx + ty) * 100 + 40);
+            this.registerStaticCulled(ridge, x, y + 10, 'world');
           } else if (Math.abs(tx * 7 + ty * 11) % 5 === 0) {
             const boulder = this.add.sprite(x, y + 14, 'obj_cliff_rock');
             boulder.setOrigin(0.5, 0.8);
             boulder.setDepth((tx + ty) * 100 + 35);
+            this.registerStaticCulled(boulder, x, y + 14, 'world');
           }
 
           if (
@@ -1607,12 +1709,13 @@ export class WorldScene extends Phaser.Scene {
             this.mapSystem.getTile(tx, ty + 1) !== 'cliff' &&
             this.mapSystem.getTile(tx, ty + 1) !== 'water'
           ) {
-            this.add
+            const cliffShadow = this.add
               .image(x + 4, y + 26, 'shadow_round')
               .setOrigin(0.5, 0.5)
               .setDepth((tx + ty) * 100 + 22)
               .setAlpha(0.32)
               .setScale(1.32, 0.64);
+            this.registerStaticCulled(cliffShadow, x + 4, y + 26, 'shadow');
           }
         }
 
@@ -1674,6 +1777,7 @@ export class WorldScene extends Phaser.Scene {
             const stone = this.add.sprite(x, y + 16, 'obj_river_stone');
             stone.setOrigin(0.5, 0.7);
             stone.setDepth(-6);
+            this.registerStaticCulled(stone, x, y + 16, 'world');
           } else if (
             isRiver &&
             flowCell?.zoneKind === 'cascade' &&
@@ -1805,6 +1909,7 @@ export class WorldScene extends Phaser.Scene {
                 flora.setDepth((tx + ty) * 100 + 24);
                 flora.setFlipX(decor.flipX);
                 flora.setAlpha(decor.alpha);
+                this.registerStaticCulled(flora, x, y + 16, 'world');
                 if (
                   decor.key === 'obj_wildflower_clump' ||
                   decor.key === 'obj_flower_meadow' ||
@@ -1838,6 +1943,10 @@ export class WorldScene extends Phaser.Scene {
 
   public recordPendingDismantle(building: PlacedBuilding): void {
     this.pendingDismantles.set(building.id, { ...building });
+  }
+
+  public hasPendingDismantle(buildingId: string): boolean {
+    return this.pendingDismantles.has(buildingId);
   }
 
   public renderFarmPlotOwnershipOverlays(): void {
@@ -2379,6 +2488,7 @@ export class WorldScene extends Phaser.Scene {
       bld.setOrigin(0.5, originY);
       bld.setDepth(depth);
       this.townBuildingSprites.push(bld);
+      this.registerStaticCulled(bld, x, y, 'world');
       for (let dy = 0; dy < height; dy++) {
         for (let dx = 0; dx < width; dx++) {
           this.mapSystem.setCollision(tileX + dx, tileY + dy, true);
@@ -2395,21 +2505,24 @@ export class WorldScene extends Phaser.Scene {
       else if (tex === 'obj_house_inn') addTownBuildingGlow(x, y, depth, 'house_inn', bld);
 
       if (label) {
-        createCrispWorldText(this, x, y - labelOffsetY, label, 'building', {
+        const bldLabel = createCrispWorldText(this, x, y - labelOffsetY, label, 'building', {
           color: labelColor,
         })
           .setOrigin(0.5)
           .setDepth(depth + 6);
+        this.registerStaticCulled(bldLabel, x, y - labelOffsetY, 'world');
       }
     };
 
     const placeTownProp = (tileX: number, tileY: number, tex: string, originY = 0.85, solid = true, shadowScale: [number, number] = [1.0, 0.7]) => {
       const p = MapSystem.tileToWorld(tileX, tileY);
       const d = (tileX + tileY) * 100;
-      this.add.image(p.x + 1.5, p.y + 16.5, 'shadow_round').setOrigin(0.5, 0.5).setDepth(d + 20).setAlpha(0.22).setScale(shadowScale[0], shadowScale[1]);
+      const propShadow = this.add.image(p.x + 1.5, p.y + 16.5, 'shadow_round').setOrigin(0.5, 0.5).setDepth(d + 20).setAlpha(0.22).setScale(shadowScale[0], shadowScale[1]);
+      this.registerStaticCulled(propShadow, p.x + 1.5, p.y + 16.5, 'shadow');
       const prop = this.add.sprite(p.x, p.y + 16, tex);
       prop.setOrigin(0.5, originY);
       prop.setDepth(d + 35);
+      this.registerStaticCulled(prop, p.x, p.y + 16, 'world');
       this.mapSystem.setProtectedProp(tileX, tileY, true);
       if (solid) this.mapSystem.setCollision(tileX, tileY, true);
       return prop;
@@ -2467,17 +2580,20 @@ export class WorldScene extends Phaser.Scene {
 
     // === 1. CENTRAL VILLAGE PLAZA (Player spawns cleanly at 30, 30) ===
     const fountainPos = MapSystem.tileToWorld(30, 29);
-    this.add
+    const plazaMedallion = this.add
       .image(fountainPos.x, fountainPos.y + 16, 'fx_plaza_medallion')
       .setOrigin(0.5, 0.5)
       .setDepth(30 + 29 + 0.35);
-    this.add.image(fountainPos.x + 1.5, fountainPos.y + 16.5, 'shadow_round').setOrigin(0.5, 0.5).setDepth(59 * 100 + 20).setAlpha(0.24).setScale(1.48, 1.08);
+    this.registerStaticCulled(plazaMedallion, fountainPos.x, fountainPos.y + 16, 'world');
+    const fountainShadow = this.add.image(fountainPos.x + 1.5, fountainPos.y + 16.5, 'shadow_round').setOrigin(0.5, 0.5).setDepth(59 * 100 + 20).setAlpha(0.24).setScale(1.48, 1.08);
+    this.registerStaticCulled(fountainShadow, fountainPos.x + 1.5, fountainPos.y + 16.5, 'shadow');
     const fountain = this.add.sprite(fountainPos.x, fountainPos.y + 16, 'obj_town_fountain');
     fountain.setOrigin(0.5, 56 / 72);
     fountain.setDepth(59 * 100 + 35);
     this.tallLandmarkSprites.push(fountain);
+    this.registerStaticCulled(fountain, fountainPos.x, fountainPos.y + 16, 'world');
     this.mapSystem.setCollision(30, 29, true);
-    createCrispWorldText(
+    const fountainLabel = createCrispWorldText(
       this,
       fountainPos.x,
       fountainPos.y - 44,
@@ -2487,6 +2603,7 @@ export class WorldScene extends Phaser.Scene {
     )
       .setOrigin(0.5)
       .setDepth(59 * 100 + 40);
+    this.registerStaticCulled(fountainLabel, fountainPos.x, fountainPos.y - 44, 'world');
 
     // Town Fountain Plaza Night Soft Glow
     const plazaGlow = this.add
@@ -2580,7 +2697,7 @@ export class WorldScene extends Phaser.Scene {
     // Interactive Workbench & Anvil at (33, 25)
     placeTownProp(33, 25, 'obj_craft_bench', 0.80, true, [1.25, 0.82]);
     const wbPos = MapSystem.tileToWorld(33, 25);
-    createCrispWorldText(
+    const wbLabel = createCrispWorldText(
       this,
       wbPos.x,
       wbPos.y - 36,
@@ -2590,6 +2707,7 @@ export class WorldScene extends Phaser.Scene {
     )
       .setOrigin(0.5)
       .setDepth((33 + 25) * 100 + 42);
+    this.registerStaticCulled(wbLabel, wbPos.x, wbPos.y - 36, 'world');
     placeTownProp(35, 25, 'obj_rack_blacksmith', 0.86, true, [0.95, 0.65]);
     spawnTownNpc(34, 25, 'npc_blacksmith', 'ဒေါ်နယ် (ပန်းပဲဆရာ)', '#f87171', 'down', 'blacksmith', 0, 2);
 
@@ -2640,6 +2758,7 @@ export class WorldScene extends Phaser.Scene {
       // Higher than player depth (tx+ty)*100+52 on that tile so player passes cleanly under the archway beam
       gateSprite.setDepth((gate.tx + gate.ty) * 100 + 78);
       this.tallLandmarkSprites.push(gateSprite);
+      this.registerStaticCulled(gateSprite, gp.x, gp.y + 16, 'world');
       const gateGlow = this.add
         .image(gp.x, gp.y - 22, 'fx_glow_warm')
         .setOrigin(0.5)
@@ -2665,11 +2784,12 @@ export class WorldScene extends Phaser.Scene {
     for (const sign of ZONE_SIGNPOSTS) {
       const p = MapSystem.tileToWorld(sign.tileX, sign.tileY);
       placeTownProp(sign.tileX, sign.tileY, `obj_signpost_zone_${sign.facing}`, 0.89, true, [0.85, 0.52]);
-      createCrispWorldText(this, p.x, p.y - 40, sign.label, 'signpost', {
+      const signLabel = createCrispWorldText(this, p.x, p.y - 40, sign.label, 'signpost', {
         color: sign.color,
       })
         .setOrigin(0.5)
         .setDepth(25046);
+      this.registerStaticCulled(signLabel, p.x, p.y - 40, 'world');
     }
 
     // === 7. STEP 64: DEDICATED FARMING SERVICE ZONE (South of Mirror Lake, Outside Homestead Plots) ===
@@ -2677,11 +2797,12 @@ export class WorldScene extends Phaser.Scene {
     const wellTileY = FARMING_SERVICE_ZONE.well.tileY;
     const wellPos = MapSystem.tileToWorld(wellTileX, wellTileY);
     placeTownProp(wellTileX, wellTileY, 'obj_water_well', 0.84, true, [1.2, 0.82]);
-    createCrispWorldText(this, wellPos.x, wellPos.y - 36, FARMING_SERVICE_ZONE.well.label, 'building', {
+    const wellLabel = createCrispWorldText(this, wellPos.x, wellPos.y - 36, FARMING_SERVICE_ZONE.well.label, 'building', {
       color: '#7dd3fc',
     })
       .setOrigin(0.5)
       .setDepth((wellTileX + wellTileY) * 100 + 38);
+    this.registerStaticCulled(wellLabel, wellPos.x, wellPos.y - 36, 'world');
 
     for (const prop of FARMING_SERVICE_ZONE.props) {
       this.mapSystem.setProtectedProp(prop.tx, prop.ty, true);
@@ -2769,32 +2890,36 @@ export class WorldScene extends Phaser.Scene {
       const sy = plot.signTile.y;
       this.mapSystem.setProtectedProp(sx, sy, true);
       const sp = MapSystem.tileToWorld(sx, sy);
-      this.add
+      const signShadow = this.add
         .image(sp.x + 1, sp.y + 16.5, 'shadow_round')
         .setOrigin(0.5, 0.5)
         .setDepth((sx + sy) * 100 + 18)
         .setAlpha(0.32)
         .setScale(0.76, 0.48);
+      this.registerStaticCulled(signShadow, sp.x + 1, sp.y + 16.5, 'shadow');
       const signSprite = this.add.sprite(sp.x, sp.y + 16, 'obj_farm_plot_sign');
       signSprite.setOrigin(0.5, 0.88);
       signSprite.setDepth((sx + sy) * 100 + 44);
       this.farmPlotSignSprites.set(plot.id, signSprite);
+      this.registerStaticCulled(signSprite, sp.x, sp.y + 16, 'world');
     }
 
     // === 8. STEP 7 & STEP 14: CURATED ZONE LANDMARK PROPS, FISHING PIERS & BRIDGE/PIER LOUNGES ===
     for (const spec of [...STEP7_LANDMARK_PROPS, ...STEP14_SCENIC_PROPS]) {
       const p = MapSystem.tileToWorld(spec.tx, spec.ty);
       const d = (spec.tx + spec.ty) * 100;
-      this.add
+      const specShadow = this.add
         .image(p.x + 1.5, p.y + 16.5, 'shadow_round')
         .setOrigin(0.5, 0.5)
         .setDepth(d + 20)
         .setAlpha(spec.solid ? 0.22 : 0.16)
         .setScale(spec.shadowScale[0], spec.shadowScale[1]);
+      this.registerStaticCulled(specShadow, p.x + 1.5, p.y + 16.5, 'shadow');
 
       const prop = this.add.sprite(p.x, p.y + 16, spec.tex);
       prop.setOrigin(0.5, spec.originY);
       prop.setDepth(d + (spec.solid ? 35 : 25));
+      this.registerStaticCulled(prop, p.x, p.y + 16, 'world');
       if (prop.height >= 64) {
         this.tallLandmarkSprites.push(prop);
       }
@@ -2859,12 +2984,13 @@ export class WorldScene extends Phaser.Scene {
       const { x, y } = MapSystem.tileToWorld(item.tx, item.ty);
       if (item.solid) {
         this.mapSystem.setCollision(item.tx, item.ty, true);
-        this.add
+        const itemShadow = this.add
           .image(x + 3, y + 17, 'shadow_round')
           .setOrigin(0.5, 0.5)
           .setDepth((item.tx + item.ty) * 100 + 20)
           .setAlpha(0.18)
           .setScale(1.26, 0.86);
+        this.registerStaticCulled(itemShadow, x + 3, y + 17, 'shadow');
       }
 
       const img = this.add.image(x, y + 16, item.key);
@@ -2874,6 +3000,9 @@ export class WorldScene extends Phaser.Scene {
       img.setDepth(isWaterSurfaceProp ? (isRiverStone ? -6 : -5) : (item.tx + item.ty) * 100 + item.depthOffset);
       img.setFlipX(item.flipX);
       img.setAlpha(item.alpha);
+      if (item.sway !== 'lily' && item.sway !== 'reed') {
+        this.registerStaticCulled(img, x, y + 16, 'world');
+      }
 
       if (item.key.startsWith('obj_tree')) {
         const treeSprite = img as unknown as Phaser.GameObjects.Sprite;
@@ -3084,16 +3213,37 @@ export class WorldScene extends Phaser.Scene {
         }
       }
 
-      // Update visibility and alpha for depleted state
+      // Update visibility and alpha for depleted state (viewport culling overrides visible when offscreen)
       const shadow = this.resourceShadows.get(key);
+      const camView = this.cameras?.main?.worldView;
+      const hasCam = Boolean(camView && camView.width > 0 && camView.height > 0);
+      const pad = this.qualityProfile.cullingPadPx + 110;
+      const inView =
+        !hasCam ||
+        WorldScene.isPointInPaddedView(
+          sprite.x,
+          sprite.y,
+          camView!.x,
+          camView!.y,
+          camView!.right,
+          camView!.bottom,
+          pad
+        );
       if (isDepleted) {
-        sprite.setVisible(false);
-        shadow?.setVisible(false);
+        if (sprite.visible) sprite.setVisible(false);
+        if (shadow?.visible) shadow.setVisible(false);
       } else {
-        sprite.setVisible(true);
-        shadow?.setVisible(true);
+        const nextSpriteVis = inView;
+        if (sprite.visible !== nextSpriteVis) sprite.setVisible(nextSpriteVis);
+        if (shadow) {
+          const shadowAllowed =
+            this.qualityProfile.shadowMode !== 'minimal' || node.type === 'animal';
+          const nextShadowVis = nextSpriteVis && shadowAllowed;
+          if (shadow.visible !== nextShadowVis) shadow.setVisible(nextShadowVis);
+        }
       }
     }
+    this.forceCullNextFrame = true;
   }
 
   private getBuildingBlockedTileSet(): Set<string> {
@@ -3373,6 +3523,8 @@ export class WorldScene extends Phaser.Scene {
           ? (b.tileX + b.tileY) * 100 + 35
           : isDecorativePathType(b.type)
           ? (b.tileX + b.tileY) * 100 + 8
+          : isSeatableBuildingType(b.type)
+          ? (b.tileX + b.tileY) * 100 + 48
           : depth;
       const rot = BuildingSystem.normalizeRotation(b.rotation);
       const { tex, originY } = this.getBuildingVisualConfig(
@@ -3470,6 +3622,245 @@ export class WorldScene extends Phaser.Scene {
     }
 
     this.refreshMailboxBadges();
+    this.forceCullNextFrame = true;
+  }
+
+  public applyQualityProfile(profile: QualityProfile): void {
+    this.qualityProfile = profile;
+    this.forceCullNextFrame = true;
+    this.lastDynamicLightsInvalidated = true;
+    this.lastLightUpdateAt = -Infinity;
+    this.lastWaterUpdateAt = -Infinity;
+  }
+
+  public handleAppHidden(): void {
+    this.isAppHidden = true;
+  }
+
+  public handleAppVisible(): void {
+    this.isAppHidden = false;
+    this.forceCullNextFrame = true;
+    this.lastDynamicLightsInvalidated = true;
+    this.lastLightUpdateAt = -Infinity;
+    this.lastWaterUpdateAt = -Infinity;
+    this.updateVisibleGroundChunks(true);
+  }
+
+  private spawnTransientParticle(opts: {
+    x: number;
+    y: number;
+    texKey: string;
+    depth: number;
+    vx: number;
+    vy: number;
+    gravityY?: number;
+    lifeSec: number;
+    startScale?: number;
+    endScale?: number;
+    startAlpha?: number;
+    rotSpeed?: number;
+    tint?: number;
+  }): void {
+    if (this.transientParticlePool.length === 0) return;
+    let slot = this.transientParticlePool.find((p) => !p.active);
+    if (!slot) {
+      // Recycle oldest slot smoothly under heavy burst
+      slot = this.transientParticlePool[0];
+      for (let i = 1; i < this.transientParticlePool.length; i++) {
+        if (this.transientParticlePool[i].age > slot.age) {
+          slot = this.transientParticlePool[i];
+        }
+      }
+    }
+    slot.active = true;
+    slot.age = 0;
+    slot.life = Math.max(0.12, opts.lifeSec);
+    slot.vx = opts.vx;
+    slot.vy = opts.vy;
+    slot.gravityY = opts.gravityY ?? 0;
+    slot.rotSpeed = opts.rotSpeed ?? 0;
+    slot.startScale = opts.startScale ?? 1;
+    slot.endScale = opts.endScale ?? 0.55;
+    slot.startAlpha = opts.startAlpha ?? 1;
+
+    slot.sprite.setTexture(opts.texKey);
+    slot.sprite.setPosition(opts.x, opts.y);
+    slot.sprite.setDepth(opts.depth);
+    slot.sprite.setScale(slot.startScale);
+    slot.sprite.setAlpha(slot.startAlpha);
+    slot.sprite.setRotation(0);
+    if (typeof opts.tint === 'number') {
+      slot.sprite.setTint(opts.tint);
+    } else {
+      slot.sprite.clearTint();
+    }
+    slot.sprite.setVisible(true);
+  }
+
+  private updateTransientParticles(dt: number): void {
+    if (this.transientParticlePool.length === 0 || dt <= 0) return;
+    for (const p of this.transientParticlePool) {
+      if (!p.active) continue;
+      p.age += dt;
+      const t = p.age / p.life;
+      if (t >= 1) {
+        p.active = false;
+        p.sprite.setVisible(false);
+        continue;
+      }
+      p.vy += p.gravityY * dt;
+      p.sprite.x += p.vx * dt;
+      p.sprite.y += p.vy * dt;
+      if (p.rotSpeed !== 0) {
+        p.sprite.angle += p.rotSpeed * dt;
+      }
+      const scale = p.startScale + (p.endScale - p.startScale) * t;
+      p.sprite.setScale(scale);
+      p.sprite.setAlpha(Math.max(0, p.startAlpha * (1 - t * t)));
+    }
+  }
+
+  private updateViewportCulling(time: number, force = false): void {
+    const camView = this.cameras?.main?.worldView;
+    if (!camView || camView.width <= 0 || camView.height <= 0) return;
+
+    const camMovedSignificantly =
+      Number.isNaN(this.lastCullViewX) ||
+      Math.abs(camView.x - this.lastCullViewX) > 22 ||
+      Math.abs(camView.y - this.lastCullViewY) > 22 ||
+      Math.abs(camView.width - this.lastCullViewW) > 12 ||
+      Math.abs(camView.height - this.lastCullViewH) > 12;
+
+    if (!force && !camMovedSignificantly && time - this.lastCullAt < this.qualityProfile.cullIntervalMs) {
+      return;
+    }
+
+    this.lastCullAt = time;
+    this.lastCullViewX = camView.x;
+    this.lastCullViewY = camView.y;
+    this.lastCullViewW = camView.width;
+    this.lastCullViewH = camView.height;
+    this.forceCullNextFrame = false;
+
+    const vx = camView.x;
+    const vy = camView.y;
+    const vr = camView.right;
+    const vb = camView.bottom;
+    const propPad = this.qualityProfile.cullingPadPx;
+    const tallPad = propPad + 140;
+    const allowPropShadows = this.qualityProfile.shadowMode === 'full';
+    const allowEssentialShadows = this.qualityProfile.shadowMode !== 'minimal';
+
+    let visibleCount = 0;
+    let activeCount = 0;
+
+    for (const entry of this.staticCulledEntries) {
+      activeCount++;
+      if (entry.category === 'shadow' && !allowPropShadows) {
+        if (entry.obj.visible) entry.obj.setVisible(false);
+        continue;
+      }
+      const inView = WorldScene.isPointInPaddedView(entry.wx, entry.wy, vx, vy, vr, vb, tallPad);
+      if (entry.obj.visible !== inView) {
+        entry.obj.setVisible(inView);
+      }
+      if (inView) visibleCount++;
+    }
+
+    for (const badge of this.farmPlotLabels.values()) {
+      activeCount++;
+      const inView = WorldScene.isPointInPaddedView(badge.x, badge.y, vx, vy, vr, vb, tallPad);
+      if (badge.visible !== inView) badge.setVisible(inView);
+      if (inView) visibleCount++;
+    }
+
+    const nowMs = Date.now();
+    for (const node of this.resourceSystem.nodes) {
+      const sprite = this.resourceSprites.get(node.id);
+      if (!sprite) continue;
+      activeCount++;
+      const isDepleted = Boolean(node.depletedUntil && node.depletedUntil > nowMs);
+      const shadow = this.resourceShadows.get(node.id);
+      if (isDepleted) {
+        if (sprite.visible) sprite.setVisible(false);
+        if (shadow?.visible) shadow.setVisible(false);
+        continue;
+      }
+      const inView = WorldScene.isPointInPaddedView(sprite.x, sprite.y, vx, vy, vr, vb, tallPad);
+      if (sprite.visible !== inView) sprite.setVisible(inView);
+      if (inView) visibleCount++;
+      if (shadow) {
+        const shadowAllowed = allowEssentialShadows || node.type === 'animal';
+        const showShadow = inView && shadowAllowed;
+        if (shadow.visible !== showShadow) shadow.setVisible(showShadow);
+      }
+    }
+
+    for (const [id, sprite] of this.buildingSprites.entries()) {
+      activeCount++;
+      const inView = WorldScene.isPointInPaddedView(sprite.x, sprite.y, vx, vy, vr, vb, tallPad);
+      if (sprite.visible !== inView) sprite.setVisible(inView);
+      if (inView) visibleCount++;
+
+      const signLabel = this.buildingSignLabels.get(id);
+      if (signLabel && signLabel.visible !== inView) signLabel.setVisible(inView);
+      const lampOverlay = this.buildingLampOverlays.get(id);
+      if (lampOverlay && lampOverlay.visible !== inView) lampOverlay.setVisible(inView);
+      const mailBadge = this.buildingMailBadges.get(id);
+      if (mailBadge && mailBadge.visible !== inView) mailBadge.setVisible(inView);
+    }
+
+    for (const entry of this.cropTileVisuals.values()) {
+      activeCount++;
+      const inView = WorldScene.isPointInPaddedView(entry.sprite.x, entry.sprite.y, vx, vy, vr, vb, propPad);
+      if (entry.sprite.visible !== inView) entry.sprite.setVisible(inView);
+      const showWet = inView && Boolean(entry.state.wateredToday);
+      if (entry.wetOverlay.visible !== showWet) entry.wetOverlay.setVisible(showWet);
+      if (entry.sparkle) {
+        const showSparkle = inView && entry.state.stage >= 4;
+        if (entry.sparkle.visible !== showSparkle) entry.sparkle.setVisible(showSparkle);
+      }
+      if (inView) visibleCount++;
+    }
+
+    this.lastVisibleObjectCount = visibleCount;
+    this.lastActiveObjectCount = activeCount;
+  }
+
+  private finishUpdateFrame(delta: number, workStartMs: number): void {
+    if (!this.graphicsController) return;
+    const rawDelta =
+      typeof this.game?.loop?.rawDelta === 'number' && this.game.loop.rawDelta > 0
+        ? this.game.loop.rawDelta
+        : delta;
+    const workDurationMs =
+      workStartMs > 0 && typeof performance !== 'undefined'
+        ? Math.max(0, performance.now() - workStartMs)
+        : 0;
+
+    let activeParticles = 0;
+    for (const p of this.transientParticlePool) {
+      if (p.active) activeParticles++;
+    }
+    for (const w of this.wildlifePool) {
+      if (w.active) activeParticles++;
+    }
+    for (const lf of this.flutterLeafPool) {
+      if (lf.active) activeParticles++;
+    }
+    for (const rp of this.shoreRipplePool) {
+      if (rp.active) activeParticles++;
+    }
+    for (const sp of this.rainSplashPool) {
+      if (sp.active) activeParticles++;
+    }
+
+    this.graphicsController.updateSceneMetrics({
+      activeRenderedObjects: this.lastActiveObjectCount,
+      visibleObjects: this.lastVisibleObjectCount,
+      activeParticles,
+    });
+    this.graphicsController.recordFrameSample(rawDelta, workDurationMs);
   }
 
   /**
@@ -3950,6 +4341,7 @@ export class WorldScene extends Phaser.Scene {
 
       this.fishingState = null;
       this.fishingGraphics?.clear();
+      this.hadLocalFishingDraw = false;
       this.networkSystem.broadcastActionState(this.playerTileX, this.playerTileY, this.playerDirection, 'idle');
       this.onFishingStateChange?.(null);
 
@@ -4230,6 +4622,9 @@ export class WorldScene extends Phaser.Scene {
     this.networkSystem.on('building_dismantled', (evt) => {
       const { buildingId } = evt.payload;
       this.pendingDismantles.delete(buildingId);
+      if (this.localSeatedBenchId === buildingId) {
+        this.standUpFromBench(false);
+      }
       const idx = this.buildingSystem.buildings.findIndex((b) => b.id === buildingId);
       if (idx !== -1) {
         const b = this.buildingSystem.buildings[idx];
@@ -4245,7 +4640,7 @@ export class WorldScene extends Phaser.Scene {
 
     // 6B. Server-authoritative Dismantle Rejection Rollback
     this.networkSystem.on('dismantle_rejected', (evt) => {
-      const { buildingId, building, message, inventorySlots } = evt.payload || {};
+      const { buildingId, building, code, message, inventorySlots } = evt.payload || {};
       const pending = buildingId ? this.pendingDismantles.get(buildingId) : undefined;
       if (buildingId) {
         this.pendingDismantles.delete(buildingId);
@@ -4255,7 +4650,7 @@ export class WorldScene extends Phaser.Scene {
         this.inventorySystem.replaceSlotsFromServer(inventorySlots);
       }
 
-      const restoreSource = pending || building;
+      const restoreSource = code === 'NOT_FOUND' ? undefined : pending || building;
       if (restoreSource) {
         const fp = BuildingSystem.getFootprint(restoreSource.type);
         const restored: PlacedBuilding = {
@@ -4790,20 +5185,44 @@ export class WorldScene extends Phaser.Scene {
           this.walkTowardsTile(tx, ty);
         }
       } else {
-        // Check if player clicked directly on an existing placed building!
-        const clickedBuilding = this.buildingSystem.buildings.find(b =>
-          tx >= b.tileX && tx < b.tileX + b.width && ty >= b.tileY && ty < b.tileY + b.height
+        // Check exact tile footprint first (non-path structures prioritized over path tiles),
+        // then fall back to isometric sprite visual bounds so tall flower pots, lamps, bushes, and benches tap cleanly.
+        const exactMatches = this.buildingSystem.buildings.filter(
+          (b) => tx >= b.tileX && tx < b.tileX + b.width && ty >= b.tileY && ty < b.tileY + b.height
         );
+        let clickedBuilding: PlacedBuilding | undefined =
+          exactMatches.find((b) => !isDecorativePathType(b.type)) || exactMatches[0];
+
+        if (!clickedBuilding) {
+          let bestVisualDepth = -Infinity;
+          for (const b of this.buildingSystem.buildings) {
+            if (isDecorativePathType(b.type)) continue;
+            const spr = this.buildingSprites.get(b.id);
+            if (!spr || !spr.visible) continue;
+            const sw = spr.displayWidth || spr.width || 32;
+            const sh = spr.displayHeight || spr.height || 32;
+            const left = spr.x - sw * spr.originX - 4;
+            const right = left + sw + 8;
+            const top = spr.y - sh * spr.originY - 4;
+            const bottom = spr.y + 4;
+            if (worldPoint.x >= left && worldPoint.x <= right && worldPoint.y >= top && worldPoint.y <= bottom) {
+              if (spr.depth > bestVisualDepth) {
+                bestVisualDepth = spr.depth;
+                clickedBuilding = b;
+              }
+            }
+          }
+        }
+
         if (clickedBuilding) {
           const isPathTile = isDecorativePathType(clickedBuilding.type);
           const isExplicitManageGesture =
             pointer.rightButtonDown() ||
             Boolean((pointer.event as MouseEvent | undefined)?.shiftKey) ||
-            (Math.round(this.playerTileX) === clickedBuilding.tileX &&
-              Math.round(this.playerTileY) === clickedBuilding.tileY);
+            Math.hypot(this.playerTileX - clickedBuilding.tileX, this.playerTileY - clickedBuilding.tileY) <= 0.95;
 
           // For walkable decorative paths, left-click ahead lets the player walk naturally along the path;
-          // right-click, Shift+click, or tapping directly under your own feet opens Move / Rotate / Dismantle.
+          // right-click, Shift+click, or tapping right beside/under your feet opens Move / Rotate / Dismantle.
           if (!isPathTile || isExplicitManageGesture) {
             const dist = Math.hypot(
               this.playerTileX - (clickedBuilding.tileX + clickedBuilding.width / 2),
@@ -5270,8 +5689,14 @@ export class WorldScene extends Phaser.Scene {
     this.currentAtmosphereSnapshot = snap;
 
     if (this.atmosphereOverlay) {
-      this.atmosphereOverlay.setFillStyle(snap.tintColor, snap.tintAlpha);
+      const alphaStep = Math.round(snap.tintAlpha * 250);
+      if (snap.tintColor !== this.lastOverlayTintColor || alphaStep !== this.lastOverlayTintAlphaStep) {
+        this.lastOverlayTintColor = snap.tintColor;
+        this.lastOverlayTintAlphaStep = alphaStep;
+        this.atmosphereOverlay.setFillStyle(snap.tintColor, snap.tintAlpha);
+      }
     }
+    this.lastDynamicLightsInvalidated = true;
 
     const hudKey = `${snap.formattedTimeMy}|${snap.phase}|${snap.weather}|${snap.weatherEffectsEnabled}`;
     if (hudKey !== this.lastAtmosphereHudKey) {
@@ -5286,56 +5711,82 @@ export class WorldScene extends Phaser.Scene {
     const snap = this.atmosphereSystem.evaluate();
     this.currentAtmosphereSnapshot = snap;
 
-    // 1. Smooth Day/Night Ambient Screen Tint (balanced so Player, NPCs, Buildings & UI remain clear)
+    // 1. Smooth Day/Night Ambient Screen Tint (dirty-checked to avoid redundant Graphic fills)
     if (this.atmosphereOverlay) {
-      this.atmosphereOverlay.setFillStyle(snap.tintColor, snap.tintAlpha);
-    }
-
-    // 2. Dynamic Town & Placed-Building Lights + Window/Sconce Glows (viewport-culled & synced with building fade)
-    const camView = this.cameras.main.worldView;
-    const viewMinX = camView.x - 180;
-    const viewMaxX = camView.right + 180;
-    const viewMinY = camView.y - 180;
-    const viewMaxY = camView.bottom + 180;
-
-    const updateLightList = (
-      lights: Array<{
-        sprite: Phaser.GameObjects.Image;
-        baseAlpha: number;
-        baseScale: number;
-        flicker: boolean;
-        alwaysWarmMin: number;
-        phase: number;
-        parentBuilding?: Phaser.GameObjects.Sprite;
-      }>
-    ) => {
-      for (const light of lights) {
-        const effectiveLevel = Math.max(light.alwaysWarmMin, snap.lightIntensity);
-        const sx = light.sprite.x;
-        const sy = light.sprite.y;
-        const inView = sx >= viewMinX && sx <= viewMaxX && sy >= viewMinY && sy <= viewMaxY;
-        if (effectiveLevel <= 0.015 || !inView) {
-          if (light.sprite.visible) light.sprite.setVisible(false);
-          continue;
-        }
-        if (!light.sprite.visible) light.sprite.setVisible(true);
-        const flickerMul = light.flicker
-          ? 0.92 + 0.08 * Math.sin(time * 0.0065 + light.phase) * Math.cos(time * 0.011 + light.phase * 0.5)
-          : 0.96 + 0.04 * Math.sin(time * 0.002 + light.phase);
-        const occlusionMul = light.parentBuilding ? light.parentBuilding.alpha : 1;
-        light.sprite.setAlpha(Math.min(1, light.baseAlpha * effectiveLevel * flickerMul * occlusionMul));
-        if (light.flicker) {
-          light.sprite.setScale(light.baseScale * (0.97 + 0.04 * Math.sin(time * 0.008 + light.phase)));
-        }
+      const alphaStep = Math.round(snap.tintAlpha * 250);
+      if (snap.tintColor !== this.lastOverlayTintColor || alphaStep !== this.lastOverlayTintAlphaStep) {
+        this.lastOverlayTintColor = snap.tintColor;
+        this.lastOverlayTintAlphaStep = alphaStep;
+        this.atmosphereOverlay.setFillStyle(snap.tintColor, snap.tintAlpha);
       }
-    };
-
-    updateLightList(this.townLights);
-    for (const entries of this.placedBuildingLights.values()) {
-      updateLightList(entries);
     }
 
-    // 3. Optional Lightweight Rain Streaks & Ground/Water Splashes
+    // 2. Dynamic Town & Placed-Building Lights + Window/Sconce Glows (adaptive throttle & viewport-culled)
+    const camView = this.cameras.main.worldView;
+    const lightPad = this.qualityProfile.cullingPadPx + 60;
+    const viewMinX = camView.x - lightPad;
+    const viewMaxX = camView.right + lightPad;
+    const viewMinY = camView.y - lightPad;
+    const viewMaxY = camView.bottom + lightPad;
+
+    const lightMode = this.qualityProfile.dynamicLightMode;
+    const lightDue =
+      this.lastDynamicLightsInvalidated ||
+      this.qualityProfile.lightUpdateIntervalMs <= 0 ||
+      time - this.lastLightUpdateAt >= this.qualityProfile.lightUpdateIntervalMs;
+
+    if (lightDue) {
+      this.lastLightUpdateAt = time;
+      this.lastDynamicLightsInvalidated = false;
+
+      const updateLightList = (
+        lights: Array<{
+          sprite: Phaser.GameObjects.Image;
+          baseAlpha: number;
+          baseScale: number;
+          flicker: boolean;
+          alwaysWarmMin: number;
+          phase: number;
+          parentBuilding?: Phaser.GameObjects.Sprite;
+        }>
+      ) => {
+        for (const light of lights) {
+          if (!this.qualityProfile.waterReflectionsEnabled && light.sprite.texture?.key === 'fx_water_warm_reflection') {
+            if (light.sprite.visible) light.sprite.setVisible(false);
+            continue;
+          }
+          const effectiveLevel = Math.max(light.alwaysWarmMin, snap.lightIntensity);
+          const sx = light.sprite.x;
+          const sy = light.sprite.y;
+          const inView = sx >= viewMinX && sx <= viewMaxX && sy >= viewMinY && sy <= viewMaxY;
+          if (effectiveLevel <= 0.015 || !inView) {
+            if (light.sprite.visible) light.sprite.setVisible(false);
+            continue;
+          }
+          if (!light.sprite.visible) light.sprite.setVisible(true);
+          const flickerMul =
+            lightMode === 'static'
+              ? 1
+              : light.flicker && lightMode === 'full'
+              ? 0.92 + 0.08 * Math.sin(time * 0.0065 + light.phase) * Math.cos(time * 0.011 + light.phase * 0.5)
+              : 0.96 + 0.04 * Math.sin(time * 0.002 + light.phase);
+          const occlusionMul = light.parentBuilding ? light.parentBuilding.alpha : 1;
+          light.sprite.setAlpha(Math.min(1, light.baseAlpha * effectiveLevel * flickerMul * occlusionMul));
+          if (light.flicker && lightMode === 'full') {
+            light.sprite.setScale(light.baseScale * (0.97 + 0.04 * Math.sin(time * 0.008 + light.phase)));
+          } else if (light.sprite.scaleX !== light.baseScale) {
+            light.sprite.setScale(light.baseScale);
+          }
+        }
+      };
+
+      updateLightList(this.townLights);
+      for (const entries of this.placedBuildingLights.values()) {
+        updateLightList(entries);
+      }
+    }
+
+    // 3. Optional Lightweight Rain Streaks & Ground/Water Splashes (scaled by quality tier)
     const rainAlpha = snap.effectiveRainIntensity;
     if (rainAlpha > 0.02) {
       const halfSpanW = (this.scale.width / 2) / 0.72 + 120;
@@ -5344,8 +5795,14 @@ export class WorldScene extends Phaser.Scene {
       const cy = this.scale.height / 2;
       const spanW = halfSpanW * 2;
       const spanH = halfSpanH * 2;
+      const maxDrops = Math.min(this.rainDropPool.length, this.qualityProfile.rainMaxDrops);
 
-      for (const drop of this.rainDropPool) {
+      for (let i = 0; i < this.rainDropPool.length; i++) {
+        const drop = this.rainDropPool[i];
+        if (i >= maxDrops) {
+          if (drop.sprite.visible) drop.sprite.setVisible(false);
+          continue;
+        }
         drop.rx -= (0.28 * drop.speedMul) * dt;
         drop.ry += (1.18 * drop.speedMul) * dt;
         if (drop.ry > 1) {
@@ -5360,9 +5817,18 @@ export class WorldScene extends Phaser.Scene {
       }
 
       // Spawn and animate pooled ground & water surface splashes inside camera view
-      const camView = this.cameras.main.worldView;
-      this.rainSplashSpawnAccum += dt * (22 * rainAlpha);
-      for (const sp of this.rainSplashPool) {
+      const maxSplashes = Math.min(this.rainSplashPool.length, this.qualityProfile.rainMaxSplashes);
+      const splashRate = 22 * (maxSplashes / Math.max(1, this.rainSplashPool.length));
+      this.rainSplashSpawnAccum += dt * (splashRate * rainAlpha);
+      for (let i = 0; i < this.rainSplashPool.length; i++) {
+        const sp = this.rainSplashPool[i];
+        if (i >= maxSplashes) {
+          if (sp.active || sp.sprite.visible) {
+            sp.active = false;
+            sp.sprite.setVisible(false);
+          }
+          continue;
+        }
         if (sp.active) {
           sp.age += dt;
           if (sp.age >= sp.life) {
@@ -5493,6 +5959,29 @@ export class WorldScene extends Phaser.Scene {
         life: 0.55,
       });
     }
+
+    // Reusable pooled transient particles for crop & tool bursts (avoids GC spikes on mobile)
+    this.transientParticlePool = [];
+    for (let i = 0; i < 28; i++) {
+      const sp = this.add
+        .image(0, 0, 'fx_hit_spark')
+        .setOrigin(0.5)
+        .setDepth(24520)
+        .setVisible(false);
+      this.transientParticlePool.push({
+        sprite: sp,
+        active: false,
+        age: 0,
+        life: 0.4,
+        vx: 0,
+        vy: 0,
+        gravityY: 0,
+        rotSpeed: 0,
+        startScale: 1,
+        endScale: 0.5,
+        startAlpha: 1,
+      });
+    }
   }
 
   private spawnFlutterLeaf(wx: number, wy: number, isBlossom: boolean): void {
@@ -5533,7 +6022,7 @@ export class WorldScene extends Phaser.Scene {
     const camView = this.cameras.main.worldView;
     if (camView.width <= 0 || camView.height <= 0) return;
 
-    const pad = 110;
+    const pad = this.qualityProfile.cullingPadPx;
     const minX = camView.x - pad;
     const maxX = camView.right + pad;
     const minY = camView.y - pad;
@@ -5543,28 +6032,33 @@ export class WorldScene extends Phaser.Scene {
     const phase = snap?.phase ?? 'day';
     const rainIntensity = snap?.effectiveRainIntensity ?? 0;
     const windSpeedMul = 1 + rainIntensity * 0.45;
+    const swayMode = this.qualityProfile.swayMode;
+    const allowAmbientFx = this.qualityProfile.ambientParticlesEnabled;
 
     const { x: playerWx, y: playerWy } = MapSystem.tileToWorld(this.playerTileX, this.playerTileY);
 
     // 1. Camera-Culled Flora Breeze & Gentle Pass-by Push
-    for (const fl of this.swayingFlora) {
-      if (fl.wx < minX || fl.wx > maxX || fl.wy < minY || fl.wy > maxY) continue;
+    if (swayMode !== 'off') {
+      for (const fl of this.swayingFlora) {
+        if (!fl.sprite.visible) continue;
+        if (fl.wx < minX || fl.wx > maxX || fl.wy < minY || fl.wy > maxY) continue;
 
-      if (this.isMoving && Math.abs(fl.tileX - this.playerTileX) <= 1 && Math.abs(fl.tileY - this.playerTileY) <= 1) {
-        const dist = Math.hypot(fl.tileX - this.playerTileX, fl.tileY - this.playerTileY);
-        if (dist < 0.92 && fl.pushEnergy < 0.65) {
-          fl.pushEnergy = 1.0;
-          fl.pushDir = fl.wx >= playerWx ? 1 : -1;
+        if (this.isMoving && Math.abs(fl.tileX - this.playerTileX) <= 1 && Math.abs(fl.tileY - this.playerTileY) <= 1) {
+          const dist = Math.hypot(fl.tileX - this.playerTileX, fl.tileY - this.playerTileY);
+          if (dist < 0.92 && fl.pushEnergy < 0.65) {
+            fl.pushEnergy = 1.0;
+            fl.pushDir = fl.wx >= playerWx ? 1 : -1;
+          }
         }
-      }
 
-      if (fl.pushEnergy > 0) {
-        fl.pushEnergy = Math.max(0, fl.pushEnergy - dt * 1.9);
-      }
+        if (fl.pushEnergy > 0) {
+          fl.pushEnergy = Math.max(0, fl.pushEnergy - dt * 1.9);
+        }
 
-      const breeze = Math.sin(time * 0.0022 * windSpeedMul + fl.phase) * fl.amp * windSpeedMul;
-      const pushOffset = fl.pushEnergy * fl.pushDir * 0.16;
-      fl.sprite.setRotation(breeze + pushOffset);
+        const breeze = Math.sin(time * 0.0022 * windSpeedMul + fl.phase) * fl.amp * windSpeedMul;
+        const pushOffset = fl.pushEnergy * fl.pushDir * 0.16;
+        fl.sprite.setRotation(breeze + pushOffset);
+      }
     }
 
     // 2. Camera-Culled Tree Canopy Sway & Pass-by Leaf Rustle (Collision Untouched)
@@ -5573,6 +6067,7 @@ export class WorldScene extends Phaser.Scene {
       if (tb.wx < minX || tb.wx > maxX || tb.wy < minY || tb.wy > maxY) continue;
 
       if (
+        allowAmbientFx &&
         this.isMoving &&
         time >= tb.rustleCooldownUntil &&
         Math.abs(tb.tileX - this.playerTileX) <= 2 &&
@@ -5598,8 +6093,13 @@ export class WorldScene extends Phaser.Scene {
         tb.rustleEnergy = Math.max(0, tb.rustleEnergy - dt * 1.65);
       }
 
-      const windAmp = tb.isTree ? 0.015 : 0.025;
-      const windSway = Math.sin(time * 0.0014 * windSpeedMul + tb.phase) * windAmp * windSpeedMul;
+      if (swayMode === 'off' && tb.rustleEnergy <= 0.01) {
+        if (tb.sprite.rotation !== 0) tb.sprite.setRotation(0);
+        continue;
+      }
+
+      const windAmp = swayMode === 'off' ? 0 : tb.isTree ? 0.015 : 0.025;
+      const windSway = windAmp > 0 ? Math.sin(time * 0.0014 * windSpeedMul + tb.phase) * windAmp * windSpeedMul : 0;
       const rustleWobble = Math.sin(time * 0.024 + tb.phase) * tb.rustleEnergy * (tb.isTree ? 0.045 : 0.075);
       tb.sprite.setRotation(windSway + rustleWobble);
       if (tb.isTree) {
@@ -5613,6 +6113,11 @@ export class WorldScene extends Phaser.Scene {
     // 3. Pooled Fluttering Leaves
     for (const leaf of this.flutterLeafPool) {
       if (!leaf.active) continue;
+      if (!allowAmbientFx) {
+        leaf.active = false;
+        leaf.sprite.setVisible(false);
+        continue;
+      }
       leaf.age += dt;
       if (leaf.age >= leaf.life) {
         leaf.active = false;
@@ -5647,7 +6152,7 @@ export class WorldScene extends Phaser.Scene {
       }
     }
 
-    if (this.isMoving && adjWaterX >= 0 && time >= this.nextShoreRippleTime) {
+    if (allowAmbientFx && this.isMoving && adjWaterX >= 0 && time >= this.nextShoreRippleTime) {
       this.nextShoreRippleTime = time + 420;
       const wp = MapSystem.tileToWorld(adjWaterX, adjWaterY);
       this.spawnShoreRipple(wp.x, wp.y, adjWaterX, adjWaterY);
@@ -5655,6 +6160,11 @@ export class WorldScene extends Phaser.Scene {
 
     for (const rp of this.shoreRipplePool) {
       if (!rp.active) continue;
+      if (!allowAmbientFx) {
+        rp.active = false;
+        rp.sprite.setVisible(false);
+        continue;
+      }
       rp.age += dt;
       if (rp.age >= rp.life) {
         rp.active = false;
@@ -5666,11 +6176,26 @@ export class WorldScene extends Phaser.Scene {
       rp.sprite.setAlpha((1 - p) * 0.56);
     }
 
-    // 5. Biome & Time-Aware Pooled Ambient Wildlife (Zero Collisions)
+    // 5. Biome & Time-Aware Pooled Ambient Wildlife (Zero Collisions, scaled by quality tier)
     const wildlifePad = 210;
-    let spawnQuotaThisFrame = 2;
+    const wScale = this.qualityProfile.wildlifeScale;
+    const kindLimits: Record<WildlifeKind, number> = {
+      butterfly: Math.max(1, Math.round(WILDLIFE_POOL_CONFIG.MAX_BUTTERFLIES * wScale)),
+      dragonfly: Math.max(1, Math.round(WILDLIFE_POOL_CONFIG.MAX_DRAGONFLIES * wScale)),
+      firefly: Math.max(1, Math.round(WILDLIFE_POOL_CONFIG.MAX_FIREFLIES * wScale)),
+      bird: Math.max(1, Math.round(WILDLIFE_POOL_CONFIG.MAX_BIRDS * wScale)),
+    };
+    const kindSeen: Record<WildlifeKind, number> = {
+      butterfly: 0,
+      dragonfly: 0,
+      firefly: 0,
+      bird: 0,
+    };
+
+    let spawnQuotaThisFrame = wScale >= 0.9 ? 2 : 1;
     for (const w of this.wildlifePool) {
-      if (!AmbientLifeSystem.shouldBeActive(w.kind, phase, rainIntensity)) {
+      const slotIdxInKind = kindSeen[w.kind]++;
+      if (slotIdxInKind >= kindLimits[w.kind] || !AmbientLifeSystem.shouldBeActive(w.kind, phase, rainIntensity)) {
         if (w.active || w.sprite.visible) {
           w.active = false;
           w.sprite.setVisible(false);
@@ -6019,6 +6544,21 @@ export class WorldScene extends Phaser.Scene {
         : undefined
       : undefined;
 
+    const ownedBuildingAtTile = !this.movingBuildingId
+      ? this.buildingSystem.buildings.find(
+          (b) =>
+            tx >= b.tileX &&
+            tx < b.tileX + b.width &&
+            ty >= b.tileY &&
+            ty < b.tileY + b.height &&
+            this.buildingSystem.isPersonalBuilding(
+              b,
+              this.networkSystem.localPlayerId || undefined,
+              this.playerProfile.name
+            )
+        ) || null
+      : null;
+
     if (this.onPlacementStatusChange) {
       this.onPlacementStatusChange({
         active: true,
@@ -6031,8 +6571,10 @@ export class WorldScene extends Phaser.Scene {
         reason: !hasItemOrMoving ? insufficientReason : check.reason,
         stockLabel,
         comboHint,
+        ownedBuildingAtTile,
       });
     }
+    this.emitBuildTargetScreenAnchor(ghostX, ghostY);
   }
 
   public confirmPlacementFromUI(tx?: number, ty?: number): void {
@@ -6431,7 +6973,7 @@ export class WorldScene extends Phaser.Scene {
     }
   }
 
-  private sitOnNearbyBench(bench: LakesideDoubleBenchDef): void {
+  private sitOnNearbyBench(bench: TwoSeaterBenchDef): void {
     const localId = this.networkSystem.localPlayerId || '__local__';
     const existingSeats = this.networkSystem.benchSeats.get(bench.id) || [null, null];
     let seatIdx: 0 | 1 | null = null;
@@ -6666,6 +7208,13 @@ export class WorldScene extends Phaser.Scene {
     if (this.nearbyFarmPlot && this.onSelectFarmPlot) {
       SoundSynth.playRustle();
       this.onSelectFarmPlot(this.nearbyFarmPlot);
+      return;
+    }
+
+    // 9. Non-solid placed decorations & walkable decorative paths fallback ([E] to move/remove)
+    if (this.nearbyNonSolidDecor && this.onSelectPlacedBuilding) {
+      SoundSynth.playRustle();
+      this.onSelectPlacedBuilding(this.nearbyNonSolidDecor);
     }
   }
 
@@ -6811,25 +7360,26 @@ export class WorldScene extends Phaser.Scene {
         : 'fx_hit_spark';
     const baseDepth = (tileX + tileY) * 100 + 68;
 
-    for (let i = 0; i < 4; i++) {
-      const angle = -Math.PI * 0.85 + (i / 3) * Math.PI * 0.7 + (Math.random() - 0.5) * 0.35;
+    const particleCount = Math.max(1, Math.min(4, this.qualityProfile.toolParticleCap));
+    for (let i = 0; i < particleCount; i++) {
+      const angle =
+        -Math.PI * 0.85 +
+        (i / Math.max(1, particleCount - 1)) * Math.PI * 0.7 +
+        (Math.random() - 0.5) * 0.35;
       const dist = 10 + Math.random() * 10;
-      const fx = this.add.image(x + (Math.random() - 0.5) * 6, y + 4, texKey);
-      fx.setDepth(baseDepth);
-      fx.setScale(0.85 + Math.random() * 0.25);
-
-      this.tweens.add({
-        targets: fx,
-        x: fx.x + Math.cos(angle) * dist,
-        y: fx.y + Math.sin(angle) * dist + 7,
-        angle: (Math.random() - 0.5) * 140,
-        alpha: 0,
-        scale: 0.45,
-        duration: 320 + Math.floor(Math.random() * 90),
-        ease: 'Quad.easeOut',
-        onComplete: () => {
-          fx.destroy();
-        },
+      const lifeSec = 0.32 + Math.random() * 0.09;
+      this.spawnTransientParticle({
+        x: x + (Math.random() - 0.5) * 6,
+        y: y + 4,
+        texKey,
+        depth: baseDepth,
+        vx: (Math.cos(angle) * dist) / lifeSec,
+        vy: (Math.sin(angle) * dist + 7) / lifeSec,
+        lifeSec,
+        startScale: 0.85 + Math.random() * 0.25,
+        endScale: 0.45,
+        startAlpha: 1,
+        rotSpeed: (Math.random() - 0.5) * 360,
       });
     }
 
@@ -7034,6 +7584,7 @@ export class WorldScene extends Phaser.Scene {
     if (!this.fishingState) return;
     this.fishingState = null;
     this.fishingGraphics?.clear();
+    this.hadLocalFishingDraw = false;
     this.networkSystem.broadcastActionState(this.playerTileX, this.playerTileY, this.playerDirection, 'idle');
     this.onFishingStateChange?.(null);
     if (!silent) {
@@ -7336,7 +7887,8 @@ export class WorldScene extends Phaser.Scene {
       }
     }
 
-    if (hasCam && time >= this.nextFishJumpAt && activeCount < 2) {
+    const maxJumpers = this.qualityProfile.jumpingFishMax;
+    if (hasCam && maxJumpers > 0 && time >= this.nextFishJumpAt && activeCount < maxJumpers) {
       this.nextFishJumpAt = time + 1900 + Math.random() * 1700;
       const slot = this.jumpingFishPool.find((j) => !j.active);
       if (!slot) return;
@@ -7371,9 +7923,16 @@ export class WorldScene extends Phaser.Scene {
   }
 
   private updateAnimatedWaterEnvironment(time: number, snap: AtmosphereSnapshot | null = null): void {
+    const waterMode = this.qualityProfile.waterAnimationMode;
+    const waterIntervalMs = waterMode === 'full' ? 0 : waterMode === 'reduced' ? 65 : 160;
+    if (waterIntervalMs > 0 && time - this.lastWaterUpdateAt < waterIntervalMs) {
+      return;
+    }
+    this.lastWaterUpdateAt = time;
+
     const camView = this.cameras.main.worldView;
     const hasCam = camView.width > 0 && camView.height > 0;
-    const pad = 130;
+    const pad = this.qualityProfile.cullingPadPx + 20;
     const minX = camView.x - pad;
     const maxX = camView.right + pad;
     const minY = camView.y - pad;
@@ -7385,8 +7944,18 @@ export class WorldScene extends Phaser.Scene {
     const shimmerMul = (0.44 + 0.56 * sunlightFactor) * (1 - rainIntensity * 0.32);
     const reflectionTint = phase === 'evening' ? 0xfdba74 : phase === 'night' ? 0xbae6fd : 0xffffff;
     const expectedGlintKey = phase === 'night' ? 'fx_water_moon_glint' : 'fx_water_sun_glint';
+    const allowReflections = this.qualityProfile.waterReflectionsEnabled;
 
     for (const item of this.animatedWaterProps) {
+      if (!allowReflections && (item.kind === 'glint' || item.kind === 'reflection')) {
+        if (item.sprite.visible) item.sprite.setVisible(false);
+        continue;
+      }
+      if (waterMode === 'minimal' && (item.kind === 'swirl' || item.kind === 'shimmer')) {
+        if (item.sprite.visible) item.sprite.setVisible(false);
+        continue;
+      }
+
       if (hasCam) {
         const sx = item.baseX;
         const sy = item.baseY;
@@ -7395,6 +7964,10 @@ export class WorldScene extends Phaser.Scene {
           continue;
         }
         if (!item.sprite.visible) item.sprite.setVisible(true);
+      }
+
+      if (waterMode === 'minimal' && (item.kind === 'lily' || item.kind === 'reed')) {
+        continue;
       }
 
       if (item.kind === 'flow') {
@@ -7443,15 +8016,19 @@ export class WorldScene extends Phaser.Scene {
   }
 
   public update(time: number, delta: number): void {
+    if (this.isAppHidden) return;
+    const workStartMs = typeof performance !== 'undefined' ? performance.now() : 0;
     const dt = Math.min(0.05, Math.max(0, delta) / 1000);
 
-    // 0. Step 5 World Atmosphere & Weather + Step 6 Camera-Culled Flora, Wildlife & Water + Ground Chunks + Step 60 Wildlife & Mushrooms
+    // 0. Step 5 World Atmosphere & Weather + Step 6 Camera-Culled Flora, Wildlife & Water + Ground Chunks + Step 73 Culling/Pool
     this.updateVisibleGroundChunks();
+    this.updateViewportCulling(time, this.forceCullNextFrame);
     this.updateAtmosphereAndWeather(time, dt);
     this.updateAnimatedFish(time, delta);
     this.updateJumpingFish(time, dt);
     this.updateAnimatedWaterEnvironment(time, this.currentAtmosphereSnapshot);
     this.updateStep6EnvironmentAndWildlife(time, dt, delta);
+    this.updateTransientParticles(dt);
     this.updateServerWildlifeVisuals(time, dt);
     this.updateNightMushroomVisuals(time);
     this.updateCropVisualAnimations(time);
@@ -7542,6 +8119,7 @@ export class WorldScene extends Phaser.Scene {
           this.finishGathering();
         }
         this.updateCameraPresentation(dt);
+        this.finishUpdateFrame(delta, workStartMs);
         return;
       }
     }
@@ -7773,14 +8351,17 @@ export class WorldScene extends Phaser.Scene {
     let pScreenX: number;
     let pScreenY: number;
     let playerDepth: number;
-    const seatedBench = this.localSeatedBenchId ? getLakesideBenchById(this.localSeatedBenchId) : undefined;
+    const seatedBench = this.localSeatedBenchId
+      ? resolveBenchDef(this.localSeatedBenchId, this.buildingSystem.buildings)
+      : undefined;
 
     if (seatedBench) {
       const benchWorld = MapSystem.tileToWorld(seatedBench.tileX, seatedBench.tileY);
       const seatOffset = seatedBench.seatOffsets[this.localSeatedSeatIndex ?? 0];
       pScreenX = benchWorld.x + seatOffset.dx;
       pScreenY = benchWorld.y + seatOffset.dy;
-      playerDepth = (seatedBench.tileX + seatedBench.tileY) * 100 + 53;
+      const seatDepthBump = seatOffset.dy >= 0 ? 1 : 0;
+      playerDepth = (seatedBench.tileX + seatedBench.tileY) * 100 + 54 + seatDepthBump;
       this.playerDirection = seatedBench.facing;
       this.playerSprite.setPosition(pScreenX, pScreenY + 16);
       this.playerSprite.setDepth(playerDepth);
@@ -7883,8 +8464,9 @@ export class WorldScene extends Phaser.Scene {
     this.updateCameraPresentation(dt);
 
     // 3B. Render local player fishing rod & bobber
-    this.fishingGraphics.clear();
     if (this.fishingState) {
+      this.fishingGraphics.clear();
+      this.hadLocalFishingDraw = true;
       const targetPos = MapSystem.tileToWorld(this.fishingState.node.tileX, this.fishingState.node.tileY);
       const fishDepthSum = Math.max(
         this.playerTileX + this.playerTileY,
@@ -7901,12 +8483,22 @@ export class WorldScene extends Phaser.Scene {
         time,
         this.fishingState.phase === 'bite'
       );
+    } else if (this.hadLocalFishingDraw) {
+      this.fishingGraphics.clear();
+      this.hadLocalFishingDraw = false;
     }
 
-    // 3.5 Smoothly Interpolate Remote Players, Independent Animation States, Shadows & Remote Fishing
-    this.remoteFishingGraphics.clear();
+    // 3.5 Smoothly Interpolate Remote Players, Independent Animation States, Shadows & Remote Fishing (Viewport-Culled Visuals)
+    if (this.hadRemoteFishingDraw) {
+      this.remoteFishingGraphics.clear();
+      this.hadRemoteFishingDraw = false;
+    }
     let maxRemoteFishDepthSum = -1;
     const remoteLerp = 1 - Math.exp(-12 * dt);
+    const camView = this.cameras.main.worldView;
+    const hasCamView = camView.width > 0 && camView.height > 0;
+    const entityCullPad = this.qualityProfile.cullingPadPx + 80;
+
     for (const [id, peer] of this.networkSystem.remotePlayers) {
       const entry = this.getOrCreateRemoteSprite(id, peer);
       const prevTileX = peer.tileX;
@@ -7931,14 +8523,52 @@ export class WorldScene extends Phaser.Scene {
       const isPeerMoving = peer.isMoving || stepDist > 0.0025 || remainingDist > 0.04;
 
       const { x: rx, y: ry } = MapSystem.tileToWorld(peer.tileX, peer.tileY);
-      const rBench = peer.seatedBenchId ? getLakesideBenchById(peer.seatedBenchId) : undefined;
+      const rBench = peer.seatedBenchId
+        ? resolveBenchDef(peer.seatedBenchId, this.buildingSystem.buildings)
+        : undefined;
+      const rShadow = this.remotePlayerShadows.get(id);
+
+      let targetScreenX = rx;
+      let targetScreenY = ry + 16;
+      if (rBench) {
+        const bw = MapSystem.tileToWorld(rBench.tileX, rBench.tileY);
+        const sOffset = rBench.seatOffsets[peer.seatedSeatIndex ?? 0];
+        targetScreenX = bw.x + sOffset.dx;
+        targetScreenY = bw.y + sOffset.dy + 16;
+      }
+
+      const remoteInView =
+        !hasCamView ||
+        WorldScene.isPointInPaddedView(
+          targetScreenX,
+          targetScreenY,
+          camView.x,
+          camView.y,
+          camView.right,
+          camView.bottom,
+          entityCullPad
+        );
+
+      if (!remoteInView) {
+        if (entry.sprite.visible) entry.sprite.setVisible(false);
+        if (entry.toolSprite.visible) entry.toolSprite.setVisible(false);
+        if (entry.nameText.visible) entry.nameText.setVisible(false);
+        if (rShadow?.visible) rShadow.setVisible(false);
+        this.syncLayerTransformsToBase(entry.clothingLayers, entry.sprite, (peer.tileX + peer.tileY) * 100 + 52);
+        continue;
+      }
+
+      if (!entry.sprite.visible) entry.sprite.setVisible(true);
+      if (!entry.nameText.visible) entry.nameText.setVisible(true);
+      if (rShadow && !rShadow.visible) rShadow.setVisible(true);
 
       if (rBench) {
         const bw = MapSystem.tileToWorld(rBench.tileX, rBench.tileY);
         const sOffset = rBench.seatOffsets[peer.seatedSeatIndex ?? 0];
         const sx = bw.x + sOffset.dx;
         const sy = bw.y + sOffset.dy;
-        const rSeatedDepth = (rBench.tileX + rBench.tileY) * 100 + 53;
+        const rSeatDepthBump = sOffset.dy >= 0 ? 1 : 0;
+        const rSeatedDepth = (rBench.tileX + rBench.tileY) * 100 + 54 + rSeatDepthBump;
 
         entry.gatherElapsedMs = 0;
         entry.lastGatherStrike = 0;
@@ -7952,7 +8582,6 @@ export class WorldScene extends Phaser.Scene {
 
         this.syncLayerTransformsToBase(entry.clothingLayers, entry.sprite, rSeatedDepth);
 
-        const rShadow = this.remotePlayerShadows.get(id);
         if (rShadow) {
           rShadow.setPosition(sx + 1.5, sy + 16.5);
           rShadow.setDepth((rBench.tileX + rBench.tileY) * 100 + 21);
@@ -8029,6 +8658,7 @@ export class WorldScene extends Phaser.Scene {
         const dirDy = peer.direction === 'down' ? 1.2 : peer.direction === 'up' ? -1.2 : 0;
         maxRemoteFishDepthSum = Math.max(maxRemoteFishDepthSum, peer.tileX + peer.tileY + Math.max(0, dirDx + dirDy));
         const bobTarget = MapSystem.tileToWorld(peer.tileX + dirDx, peer.tileY + dirDy);
+        this.hadRemoteFishingDraw = true;
         this.drawFishingRodVisual(
           this.remoteFishingGraphics,
           rx,
@@ -8057,7 +8687,6 @@ export class WorldScene extends Phaser.Scene {
         (peer.tileX + peer.tileY) * 100 + 52
       );
 
-      const rShadow = this.remotePlayerShadows.get(id);
       if (rShadow) {
         rShadow.setPosition(rx + 1.5, ry + 16.5);
         rShadow.setDepth((peer.tileX + peer.tileY) * 100 + 21);
@@ -8069,8 +8698,29 @@ export class WorldScene extends Phaser.Scene {
       this.remoteFishingGraphics.setDepth(maxRemoteFishDepthSum * 100 + 62);
     }
 
-    // 3.8 Animate Village NPCs with staggered, independent Idle Breathing & Short Post-Patrol Walk Cycles
+    // 3.8 Animate Village NPCs with staggered, independent Idle Breathing & Short Post-Patrol Walk Cycles (Viewport-Culled)
     for (const npc of this.townNpcs) {
+      const npcInView =
+        !hasCamView ||
+        WorldScene.isPointInPaddedView(
+          npc.baseX,
+          npc.baseY,
+          camView.x,
+          camView.y,
+          camView.right,
+          camView.bottom,
+          entityCullPad
+        );
+      if (!npcInView) {
+        if (npc.sprite.visible) npc.sprite.setVisible(false);
+        if (npc.shadow.visible) npc.shadow.setVisible(false);
+        if (npc.nameText.visible) npc.nameText.setVisible(false);
+        continue;
+      }
+      if (!npc.sprite.visible) npc.sprite.setVisible(true);
+      if (!npc.shadow.visible) npc.shadow.setVisible(true);
+      if (!npc.nameText.visible) npc.nameText.setVisible(true);
+
       const localMs = (time + npc.offsetMs) % npc.cyclePeriodMs;
       const tNorm = localMs / npc.cyclePeriodMs;
 
@@ -8130,6 +8780,7 @@ export class WorldScene extends Phaser.Scene {
     this.checkNearbyInteractions();
     this.updateMerchantGuide();
     this.emitPlayerWaterPromptAnchorIfNeeded(pScreenX, pScreenY);
+    this.emitUnifiedScreenAnchorsIfNeeded(pScreenX, pScreenY);
 
     // 5. Notify React of player position ONLY on tile/zone change (eliminates 60fps React re-render storm!)
     const intX = Math.round(this.playerTileX);
@@ -8157,6 +8808,8 @@ export class WorldScene extends Phaser.Scene {
         this.onMovementCheckpoint(true);
       }
     }
+
+    this.finishUpdateFrame(delta, workStartMs);
   }
 
   private updateBuildingOcclusion(playerFootX: number, playerFootY: number, playerDepth: number, dt: number): void {
@@ -8313,9 +8966,11 @@ export class WorldScene extends Phaser.Scene {
     this.isNearCampfire = false;
     this.nearbyStorageChest = null;
     this.nearbyPlacedBuilding = null;
+    this.nearbyNonSolidDecor = null;
     this.nearbyGateBuilding = null;
     let closestGateDist = Number.POSITIVE_INFINITY;
     let closestPlacedDist = Number.POSITIVE_INFINITY;
+    let closestNonSolidDist = Number.POSITIVE_INFINITY;
     for (const b of this.buildingSystem.buildings) {
       const centerX = b.tileX + b.width / 2;
       const centerY = b.tileY + b.height / 2;
@@ -8335,7 +8990,8 @@ export class WorldScene extends Phaser.Scene {
           this.nearbyGateBuilding = b;
         }
         const bSpec = getModularBuildingSpec(b.type);
-        const allowAutoWalkPrompt = !(bSpec.isNonSolid && bSpec.isInteractive === false);
+        const allowAutoWalkPrompt =
+          !isSeatableBuildingType(b.type) && !(bSpec.isNonSolid && bSpec.isInteractive === false);
         if ((isMine || b.type === 'wooden_mailbox') && allowAutoWalkPrompt && dist < closestPlacedDist) {
           closestPlacedDist = dist;
           this.nearbyPlacedBuilding = b;
@@ -8344,13 +9000,16 @@ export class WorldScene extends Phaser.Scene {
           } else {
             this.nearbyStorageChest = null;
           }
+        } else if (isMine && bSpec.isNonSolid && bSpec.isInteractive === false && dist <= 1.28 && dist < closestNonSolidDist) {
+          closestNonSolidDist = dist;
+          this.nearbyNonSolidDecor = b;
         }
       }
     }
 
-    // E. Nearby Resource Node, Lakeside 2-Seater Bench, Zone Signposts, Farming Plots & Step 60 Wildlife/Mushrooms
+    // E. Nearby Resource Node, All 2-Seater Fixed/Placed Benches, Zone Signposts, Farming Plots & Step 60 Wildlife/Mushrooms
     const nearbyNode = this.resourceSystem.getNearbyNode(ptx, pty, 1.65);
-    const nearestBenchHit = getNearestLakesideBench(ptx, pty, 1.85);
+    const nearestBenchHit = findNearestBench(ptx, pty, this.buildingSystem.buildings, 1.9);
     this.nearbyDoubleBench = nearestBenchHit ? nearestBenchHit.bench : null;
     this.nearbySignpost =
       ZONE_SIGNPOSTS.find((s) => Math.hypot(ptx - s.tileX, pty - s.tileY) <= 1.85) || null;
@@ -8687,6 +9346,16 @@ export class WorldScene extends Phaser.Scene {
         actionKey: 'E',
         targetId: `farm_plot_${this.nearbyFarmPlot.id}_${owner ? owner.ownerId : 'free'}`,
       });
+    } else if (this.nearbyNonSolidDecor) {
+      const b = this.nearbyNonSolidDecor;
+      const bSpec = getModularBuildingSpec(b.type);
+      this.emitInteractionPrompt({
+        type: 'decor_manage',
+        title: bSpec.shortName || bSpec.title,
+        subtitle: 'ရွှေ့ / ဖျက်သိမ်းရန်',
+        actionKey: 'E',
+        targetId: `decor_${b.id}`,
+      });
     } else {
       this.emitInteractionPrompt(null);
     }
@@ -8918,18 +9587,35 @@ export class WorldScene extends Phaser.Scene {
 
   private updateNightMushroomVisuals(time: number): void {
     const isNight = Boolean(this.currentAtmosphereSnapshot?.isNight);
+    const camView = this.cameras?.main?.worldView;
+    const hasCam = Boolean(camView && camView.width > 0 && camView.height > 0);
+    const pad = this.qualityProfile.cullingPadPx + 60;
+    const allowShadows = this.qualityProfile.shadowMode !== 'minimal';
+    const staticLight = this.qualityProfile.dynamicLightMode === 'static';
+
     for (const entry of this.nightMushroomVisuals.values()) {
-      const visible = isNight && entry.node.active;
+      const inView =
+        !hasCam ||
+        WorldScene.isPointInPaddedView(
+          entry.sprite.x,
+          entry.sprite.y,
+          camView!.x,
+          camView!.y,
+          camView!.right,
+          camView!.bottom,
+          pad
+        );
+      const visible = isNight && entry.node.active && inView;
       if (!visible) {
         if (entry.sprite.visible) entry.sprite.setVisible(false);
         if (entry.shadow.visible) entry.shadow.setVisible(false);
         if (entry.glow.visible) entry.glow.setVisible(false);
         continue;
       }
-      entry.sprite.setVisible(true);
-      entry.shadow.setVisible(true);
-      entry.glow.setVisible(true);
-      const pulse = 0.28 + 0.14 * Math.sin(time * 0.004 + entry.node.tileX);
+      if (!entry.sprite.visible) entry.sprite.setVisible(true);
+      if (entry.shadow.visible !== allowShadows) entry.shadow.setVisible(allowShadows);
+      if (!entry.glow.visible) entry.glow.setVisible(true);
+      const pulse = staticLight ? 0.3 : 0.28 + 0.14 * Math.sin(time * 0.004 + entry.node.tileX);
       entry.glow.setAlpha(pulse);
     }
   }
@@ -9119,14 +9805,16 @@ export class WorldScene extends Phaser.Scene {
   }
 
   private updateCropVisualAnimations(time: number): void {
+    const swayOff = this.qualityProfile.swayMode === 'off';
     const rainIntensity = this.currentAtmosphereSnapshot?.effectiveRainIntensity ?? 0;
     const windMul = 1 + rainIntensity * 0.45;
     for (const entry of this.cropTileVisuals.values()) {
+      if (!entry.sprite.visible) continue;
       const stage = entry.state.stage;
       const swayProfile = getCropSwayProfile(entry.state.cropId);
       const baseRotAmp = swayProfile.rotAmpByStage[stage] ?? 0;
 
-      if (stage >= 1) {
+      if (stage >= 1 && !swayOff) {
         const wave = Math.sin(time * 0.0024 * windMul * swayProfile.speedMul + entry.phase);
         const sway = wave * baseRotAmp * windMul;
         entry.sprite.setRotation(sway);
@@ -9134,8 +9822,6 @@ export class WorldScene extends Phaser.Scene {
         if (swayProfile.kind === 'ground_gourd') {
           const breath = Math.sin(time * 0.0020 * swayProfile.speedMul + entry.phase) * swayProfile.breathScaleAmp;
           entry.sprite.setScale(1 + breath * 0.5, 1 - breath * 0.45);
-        } else if (entry.sprite.scaleX === 1 && entry.sprite.scaleY === 1) {
-          // Leave tween-driven scale transitions untouched
         }
       } else {
         if (entry.sprite.rotation !== 0) entry.sprite.setRotation(0);
@@ -9143,11 +9829,17 @@ export class WorldScene extends Phaser.Scene {
 
       if (entry.sparkle && stage >= 4) {
         const wp = MapSystem.tileToWorld(entry.state.tx, entry.state.ty);
-        const bob = Math.sin(time * 0.005 + entry.phase) * 2.5;
-        entry.sparkle.setPosition(wp.x + 8, wp.y - 9 + bob);
-        const pulse = 0.78 + 0.28 * Math.sin(time * 0.007 + entry.phase);
-        entry.sparkle.setScale(pulse);
-        entry.sparkle.setAlpha(0.65 + 0.35 * Math.sin(time * 0.006 + entry.phase));
+        if (swayOff) {
+          entry.sparkle.setPosition(wp.x + 8, wp.y - 9);
+          entry.sparkle.setScale(0.85);
+          entry.sparkle.setAlpha(0.8);
+        } else {
+          const bob = Math.sin(time * 0.005 + entry.phase) * 2.5;
+          entry.sparkle.setPosition(wp.x + 8, wp.y - 9 + bob);
+          const pulse = 0.78 + 0.28 * Math.sin(time * 0.007 + entry.phase);
+          entry.sparkle.setScale(pulse);
+          entry.sparkle.setAlpha(0.65 + 0.35 * Math.sin(time * 0.006 + entry.phase));
+        }
       }
     }
   }
@@ -9406,6 +10098,85 @@ export class WorldScene extends Phaser.Scene {
         viewportWidth: vw,
         viewportHeight: vh,
       });
+    }
+  }
+
+  private emitBuildTargetScreenAnchor(worldX: number, worldY: number): void {
+    if (!this.onBuildTargetScreenAnchorChange) return;
+    if (!this.buildModeType || this.isUiOverlayOpen) {
+      if (this.lastBuildTargetAnchorKey !== 'none') {
+        this.lastBuildTargetAnchorKey = 'none';
+        this.onBuildTargetScreenAnchorChange(null);
+      }
+      return;
+    }
+    const cam = this.cameras?.main;
+    if (!cam) return;
+    const z = cam.zoom && cam.zoom > 0 ? cam.zoom : 1;
+    const vw = this.scale?.width || (typeof window !== 'undefined' ? window.innerWidth : 1280);
+    const vh = this.scale?.height || (typeof window !== 'undefined' ? window.innerHeight : 720);
+    const screenX = Math.round((worldX - cam.worldView.x) * z);
+    const screenY = Math.round((worldY - cam.worldView.y) * z);
+    const key = `${Math.round(screenX / 4)}|${Math.round(screenY / 4)}|${Math.round(vw)}|${Math.round(vh)}`;
+    if (key !== this.lastBuildTargetAnchorKey) {
+      this.lastBuildTargetAnchorKey = key;
+      this.onBuildTargetScreenAnchorChange({
+        x: screenX,
+        y: screenY,
+        viewportWidth: vw,
+        viewportHeight: vh,
+      });
+    }
+  }
+
+  private emitUnifiedScreenAnchorsIfNeeded(pScreenX: number, pScreenY: number): void {
+    const cam = this.cameras?.main;
+    if (!cam) return;
+    const z = cam.zoom && cam.zoom > 0 ? cam.zoom : 1;
+    const vw = this.scale?.width || (typeof window !== 'undefined' ? window.innerWidth : 1280);
+    const vh = this.scale?.height || (typeof window !== 'undefined' ? window.innerHeight : 720);
+
+    if (this.onPlayerScreenAnchorChange) {
+      const shouldProjectPlayer =
+        !this.isUiOverlayOpen &&
+        (Boolean(this.buildModeType) || Boolean(this.lastEmittedTargetId) || Boolean(this.activeSeedItemId));
+      if (!shouldProjectPlayer) {
+        if (this.lastPlayerScreenAnchorKey !== 'none') {
+          this.lastPlayerScreenAnchorKey = 'none';
+          this.onPlayerScreenAnchorChange(null);
+        }
+      } else {
+        const screenX = Math.round((pScreenX - cam.worldView.x) * z);
+        const screenY = Math.round((pScreenY - cam.worldView.y) * z);
+        const key = `${Math.round(screenX / 4)}|${Math.round(screenY / 4)}|${Math.round(vw)}|${Math.round(vh)}`;
+        if (key !== this.lastPlayerScreenAnchorKey) {
+          this.lastPlayerScreenAnchorKey = key;
+          this.onPlayerScreenAnchorChange({
+            x: screenX,
+            y: screenY,
+            viewportWidth: vw,
+            viewportHeight: vh,
+          });
+        }
+      }
+    }
+
+    if (this.onBuildTargetScreenAnchorChange) {
+      if (!this.buildModeType || this.isUiOverlayOpen) {
+        if (this.lastBuildTargetAnchorKey !== 'none') {
+          this.lastBuildTargetAnchorKey = 'none';
+          this.onBuildTargetScreenAnchorChange(null);
+        }
+      } else {
+        const fp = BuildingSystem.getFootprint(this.buildModeType);
+        const { x: ghostX, y: ghostY } = this.getFootprintWorldPos(
+          this.selectedPlacementTile.tx,
+          this.selectedPlacementTile.ty,
+          fp.width,
+          fp.height
+        );
+        this.emitBuildTargetScreenAnchor(ghostX, ghostY);
+      }
     }
   }
 
@@ -9778,176 +10549,181 @@ export class WorldScene extends Phaser.Scene {
   ): void {
     const wp = MapSystem.tileToWorld(tx, ty);
     const depth = (tx + ty) * 100 + 68;
+    const maxBursts = Math.max(1, this.qualityProfile.cropParticleCap);
 
     if (kind === 'plant') {
-      for (let i = 0; i < 5; i++) {
-        const angle = -Math.PI * 0.9 + (i / 4) * Math.PI * 0.8 + (Math.random() - 0.5) * 0.25;
+      const count = Math.min(5, maxBursts);
+      for (let i = 0; i < count; i++) {
+        const angle = -Math.PI * 0.9 + (i / Math.max(1, count - 1)) * Math.PI * 0.8 + (Math.random() - 0.5) * 0.25;
         const dist = 8 + Math.random() * 10;
-        const clod = this.add.image(wp.x + (Math.random() - 0.5) * 8, wp.y + 12, 'fx_soil_clod');
-        clod.setDepth(depth);
-        this.tweens.add({
-          targets: clod,
-          x: clod.x + Math.cos(angle) * dist,
-          y: clod.y + Math.sin(angle) * dist + 5,
-          alpha: 0,
-          angle: (Math.random() - 0.5) * 180,
-          duration: 340,
-          ease: 'Quad.easeOut',
-          onComplete: () => clod.destroy(),
+        const lifeSec = 0.34;
+        this.spawnTransientParticle({
+          x: wp.x + (Math.random() - 0.5) * 8,
+          y: wp.y + 12,
+          texKey: 'fx_soil_clod',
+          depth,
+          vx: (Math.cos(angle) * dist) / lifeSec,
+          vy: (Math.sin(angle) * dist + 5) / lifeSec,
+          lifeSec,
+          startScale: 1,
+          endScale: 0.75,
+          startAlpha: 1,
+          rotSpeed: (Math.random() - 0.5) * 320,
         });
       }
       return;
     }
 
     if (kind === 'water') {
-      const ripple = this.add
-        .image(wp.x, wp.y + 15, 'fx_water_rain_ripple')
-        .setDepth(depth - 40)
-        .setScale(0.45)
-        .setAlpha(0.85);
-      this.tweens.add({
-        targets: ripple,
-        scaleX: 1.25,
-        scaleY: 1.25,
-        alpha: 0,
-        duration: 420,
-        ease: 'Quad.easeOut',
-        onComplete: () => ripple.destroy(),
+      this.spawnTransientParticle({
+        x: wp.x,
+        y: wp.y + 15,
+        texKey: 'fx_water_rain_ripple',
+        depth: depth - 40,
+        vx: 0,
+        vy: 0,
+        lifeSec: 0.42,
+        startScale: 0.45,
+        endScale: 1.25,
+        startAlpha: 0.85,
       });
 
-      for (let i = 0; i < 6; i++) {
-        const drop = this.add
-          .image(wp.x + (Math.random() - 0.5) * 18, wp.y - 6 - Math.random() * 8, 'fx_rain_splash')
-          .setTint(0x38bdf8)
-          .setDepth(depth)
-          .setScale(0.75);
-        this.tweens.add({
-          targets: drop,
-          y: wp.y + 14 + Math.random() * 4,
-          alpha: 0,
-          scale: 0.4,
-          duration: 320 + i * 28,
-          ease: 'Quad.easeIn',
-          onComplete: () => drop.destroy(),
+      const dropCount = Math.min(6, maxBursts);
+      for (let i = 0; i < dropCount; i++) {
+        const startY = wp.y - 6 - Math.random() * 8;
+        const lifeSec = 0.32 + i * 0.028;
+        this.spawnTransientParticle({
+          x: wp.x + (Math.random() - 0.5) * 18,
+          y: startY,
+          texKey: 'fx_rain_splash',
+          depth,
+          vx: 0,
+          vy: (wp.y + 14 + Math.random() * 4 - startY) / lifeSec,
+          lifeSec,
+          startScale: 0.75,
+          endScale: 0.4,
+          startAlpha: 0.95,
+          tint: 0x38bdf8,
         });
       }
       return;
     }
 
-    // Species/Category-matched harvest effect (purely visual, separate from authoritative server state)
+    // Species/Category-matched harvest effect (purely visual, pooled for mobile smoothness)
     const fxProfile = getCropHarvestEffectProfile(cropId || 'wheat');
     this.localCombatTool = fxProfile.kind === 'tuber_dig' ? 'pickaxe' : 'scythe';
     this.localCombatSwingStartedAt = this.time.now;
     this.localCombatSwingUntil = this.time.now + 340;
 
     if (fxProfile.showCutStubble) {
-      const stubble = this.add
-        .image(wp.x, wp.y + 12, 'fx_harvest_stubble')
-        .setOrigin(0.5)
-        .setDepth(depth - 36)
-        .setAlpha(0.92);
-      this.tweens.add({
-        targets: stubble,
-        alpha: 0,
-        scaleY: 0.72,
-        duration: 620,
-        ease: 'Quad.easeOut',
-        onComplete: () => stubble.destroy(),
+      this.spawnTransientParticle({
+        x: wp.x,
+        y: wp.y + 12,
+        texKey: 'fx_harvest_stubble',
+        depth: depth - 36,
+        vx: 0,
+        vy: 0,
+        lifeSec: 0.58,
+        startScale: 1,
+        endScale: 0.78,
+        startAlpha: 0.92,
       });
     }
 
+    const burstCount = Math.min(fxProfile.burstCount, maxBursts);
+
     if (fxProfile.kind === 'tuber_dig') {
-      // Digging soil clods + popping golden potato tubers
-      for (let i = 0; i < fxProfile.burstCount; i++) {
+      for (let i = 0; i < burstCount; i++) {
         const isTuber = i % 2 === 0;
-        const tex = isTuber ? 'fx_harvest_tuber' : 'fx_soil_clod';
-        const angle = -Math.PI * 0.88 + (i / Math.max(1, fxProfile.burstCount - 1)) * Math.PI * 0.76;
+        const texKey = isTuber ? 'fx_harvest_tuber' : 'fx_soil_clod';
+        const angle = -Math.PI * 0.88 + (i / Math.max(1, burstCount - 1)) * Math.PI * 0.76;
         const dist = 10 + Math.random() * 12;
-        const sp = this.add.image(wp.x + (Math.random() - 0.5) * 6, wp.y + 10, tex).setDepth(depth);
-        this.tweens.add({
-          targets: sp,
-          x: wp.x + Math.cos(angle) * dist,
-          y: wp.y - (isTuber ? 12 : 4) + Math.sin(angle) * 6,
-          alpha: 0,
-          scale: isTuber ? 1.1 : 0.75,
-          angle: (Math.random() - 0.5) * 160,
-          duration: isTuber ? 480 : 360,
-          ease: 'Back.easeOut',
-          onComplete: () => sp.destroy(),
+        const lifeSec = isTuber ? 0.48 : 0.36;
+        const startY = wp.y + 10;
+        this.spawnTransientParticle({
+          x: wp.x + (Math.random() - 0.5) * 6,
+          y: startY,
+          texKey,
+          depth,
+          vx: (Math.cos(angle) * dist) / lifeSec,
+          vy: ((isTuber ? -22 : -14) + Math.sin(angle) * 6) / lifeSec,
+          lifeSec,
+          startScale: 0.9,
+          endScale: isTuber ? 1.1 : 0.75,
+          startAlpha: 1,
+          rotSpeed: (Math.random() - 0.5) * 280,
         });
       }
       return;
     }
 
     if (fxProfile.kind === 'flower_clip') {
-      // Soft colorful flower petals fluttering outward + sparkle
-      for (let i = 0; i < fxProfile.burstCount; i++) {
+      for (let i = 0; i < burstCount; i++) {
         const isSparkle = i === 0 || i === 4;
-        const sp = this.add
-          .image(wp.x + (Math.random() - 0.5) * 10, wp.y - 2, isSparkle ? 'fx_harvest_sparkle' : 'fx_harvest_petal')
-          .setDepth(depth);
-        if (!isSparkle) {
-          sp.setTint(fxProfile.particleColorHex);
-        }
-        const angle = (i / fxProfile.burstCount) * Math.PI * 2;
+        const angle = (i / Math.max(1, burstCount)) * Math.PI * 2;
         const dist = 12 + Math.random() * 12;
-        this.tweens.add({
-          targets: sp,
-          x: wp.x + Math.cos(angle) * dist,
-          y: wp.y + Math.sin(angle) * dist * 0.55 + 6,
-          alpha: 0,
-          scale: isSparkle ? 0.65 : 0.8,
-          angle: (Math.random() - 0.5) * 240,
-          duration: 540,
-          ease: 'Sine.easeOut',
-          onComplete: () => sp.destroy(),
+        const lifeSec = 0.54;
+        this.spawnTransientParticle({
+          x: wp.x + (Math.random() - 0.5) * 10,
+          y: wp.y - 2,
+          texKey: isSparkle ? 'fx_harvest_sparkle' : 'fx_harvest_petal',
+          depth,
+          vx: (Math.cos(angle) * dist) / lifeSec,
+          vy: (Math.sin(angle) * dist * 0.55 + 8) / lifeSec,
+          lifeSec,
+          startScale: 1,
+          endScale: isSparkle ? 0.65 : 0.8,
+          startAlpha: 1,
+          rotSpeed: (Math.random() - 0.5) * 320,
+          tint: isSparkle ? undefined : fxProfile.particleColorHex,
         });
       }
       return;
     }
 
     if (fxProfile.kind === 'grain_reap') {
-      // Sweeping golden chaff + clipped grass stalks
-      for (let i = 0; i < fxProfile.burstCount; i++) {
-        const tex = i % 3 === 0 ? 'fx_harvest_sparkle' : i % 2 === 0 ? 'fx_harvest_chaff' : 'fx_chip_grass';
-        const angle = -Math.PI * 0.85 + (i / Math.max(1, fxProfile.burstCount - 1)) * Math.PI * 0.7;
+      for (let i = 0; i < burstCount; i++) {
+        const texKey = i % 3 === 0 ? 'fx_harvest_sparkle' : i % 2 === 0 ? 'fx_harvest_chaff' : 'fx_chip_grass';
+        const angle = -Math.PI * 0.85 + (i / Math.max(1, burstCount - 1)) * Math.PI * 0.7;
         const dist = 12 + Math.random() * 14;
-        const sp = this.add.image(wp.x, wp.y + 3, tex).setDepth(depth);
-        this.tweens.add({
-          targets: sp,
-          x: wp.x + Math.cos(angle) * dist,
-          y: wp.y + Math.sin(angle) * dist * 0.7 - 5,
-          alpha: 0,
-          scale: 0.6,
-          angle: (Math.random() - 0.5) * 200,
-          duration: 460,
-          ease: 'Cubic.easeOut',
-          onComplete: () => sp.destroy(),
+        const lifeSec = 0.46;
+        this.spawnTransientParticle({
+          x: wp.x,
+          y: wp.y + 3,
+          texKey,
+          depth,
+          vx: (Math.cos(angle) * dist) / lifeSec,
+          vy: (Math.sin(angle) * dist * 0.7 - 8) / lifeSec,
+          lifeSec,
+          startScale: 1,
+          endScale: 0.6,
+          startAlpha: 1,
+          rotSpeed: (Math.random() - 0.5) * 320,
         });
       }
       return;
     }
 
     // vine_pick / bush_pick / gourd_lift: species-colored produce sparkles + foliage burst
-    for (let i = 0; i < fxProfile.burstCount; i++) {
-      const angle = (i / fxProfile.burstCount) * Math.PI * 2;
+    for (let i = 0; i < burstCount; i++) {
+      const angle = (i / Math.max(1, burstCount)) * Math.PI * 2;
       const dist = 11 + Math.random() * 12;
       const isTintPetal = i % 2 === 1;
-      const tex = i === 0 || i === 4 ? 'fx_harvest_sparkle' : isTintPetal ? 'fx_harvest_petal' : 'fx_chip_grass';
-      const sp = this.add.image(wp.x, wp.y + 4, tex).setDepth(depth);
-      if (isTintPetal) {
-        sp.setTint(fxProfile.particleColorHex);
-      }
-      this.tweens.add({
-        targets: sp,
-        x: wp.x + Math.cos(angle) * dist,
-        y: wp.y + Math.sin(angle) * dist * 0.65 - 6,
-        alpha: 0,
-        scale: 0.65,
-        angle: (Math.random() - 0.5) * 160,
-        duration: 440,
-        ease: 'Cubic.easeOut',
-        onComplete: () => sp.destroy(),
+      const texKey = i === 0 || i === 4 ? 'fx_harvest_sparkle' : isTintPetal ? 'fx_harvest_petal' : 'fx_chip_grass';
+      const lifeSec = 0.44;
+      this.spawnTransientParticle({
+        x: wp.x,
+        y: wp.y + 4,
+        texKey,
+        depth,
+        vx: (Math.cos(angle) * dist) / lifeSec,
+        vy: (Math.sin(angle) * dist * 0.65 - 10) / lifeSec,
+        lifeSec,
+        startScale: 1,
+        endScale: 0.65,
+        startAlpha: 1,
+        rotSpeed: (Math.random() - 0.5) * 280,
+        tint: isTintPetal ? fxProfile.particleColorHex : undefined,
       });
     }
   }

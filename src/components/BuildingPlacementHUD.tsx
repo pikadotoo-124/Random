@@ -4,11 +4,15 @@
  */
 
 import React from 'react';
-import { Check, X, Move, AlertCircle, MapPin, RotateCw, Sparkles } from 'lucide-react';
+import { Check, X, Move, AlertCircle, MapPin, RotateCw, Sparkles, Wrench } from 'lucide-react';
 import { getModularBuildingSpec } from '../game/data/BuildingCatalog';
+import {
+  computeNonBlockingBuildHudLayout,
+  type PlayerScreenAnchor,
+} from '../game/farming/waterPromptPosition';
 import { isFenceBuildingType } from '../game/systems/FenceTopology';
 import { isDecorativePathType } from '../game/systems/PathTopology';
-import { BuildingType, FenceRotation } from '../game/types';
+import { BuildingType, FenceRotation, PlacedBuilding } from '../game/types';
 import { UI_THEME } from './uiTheme';
 
 interface BuildingPlacementHUDProps {
@@ -21,6 +25,11 @@ interface BuildingPlacementHUDProps {
   reason?: string;
   stockLabel?: string;
   comboHint?: string;
+  playerScreenAnchor?: PlayerScreenAnchor | null;
+  targetTileScreenAnchor?: PlayerScreenAnchor | null;
+  isTouchMode?: boolean;
+  ownedBuildingAtTile?: PlacedBuilding | null;
+  onManageExisting?: (building: PlacedBuilding) => void;
   onRotate?: () => void;
   onConfirm: () => void;
   onCancel: () => void;
@@ -36,6 +45,11 @@ export const BuildingPlacementHUD: React.FC<BuildingPlacementHUDProps> = ({
   reason,
   stockLabel,
   comboHint,
+  playerScreenAnchor = null,
+  targetTileScreenAnchor = null,
+  isTouchMode = false,
+  ownedBuildingAtTile = null,
+  onManageExisting,
   onRotate,
   onConfirm,
   onCancel,
@@ -47,24 +61,15 @@ export const BuildingPlacementHUD: React.FC<BuildingPlacementHUDProps> = ({
     icon: spec?.icon || '🏗️',
   };
 
-  const getRotationLabel = (rot: FenceRotation) => {
-    switch (rot) {
-      case 0:
-        return '↖↘ တန်းလျက် (ပုံမှန်)';
-      case 1:
-        return '↗↙ ၉၀° လှည့်';
-      case 2:
-        return '↖↘ တိုင်ကြီး';
-      case 3:
-        return '↗↙ တိုင်ကြီး (၉၀°)';
-      default:
-        return '↖↘ တန်းလျက်';
-    }
-  };
-
   const isFence = isFenceBuildingType(buildingType);
   const isPath = isDecorativePathType(buildingType);
   const supportsRotate = isFence || isPath;
+
+  const layout = computeNonBlockingBuildHudLayout(
+    playerScreenAnchor,
+    targetTileScreenAnchor,
+    { isMobile: isTouchMode }
+  );
 
   const stopProp = (e: React.SyntheticEvent) => {
     e.stopPropagation();
@@ -74,115 +79,129 @@ export const BuildingPlacementHUD: React.FC<BuildingPlacementHUDProps> = ({
     <div
       onTouchStart={stopProp}
       onPointerDown={stopProp}
-      className="fixed bottom-3 right-3 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:bottom-5 z-40 w-[calc(100vw-8.5rem)] sm:w-[95%] max-w-md select-none pointer-events-auto"
       style={{
-        paddingBottom: 'env(safe-area-inset-bottom)',
-        paddingRight: 'env(safe-area-inset-right)',
+        left: `${layout.left}px`,
+        top: `${layout.top}px`,
+        width: `${layout.width}px`,
       }}
+      className="fixed z-40 select-none pointer-events-auto transition-[left,top] duration-150 ease-out"
     >
-      <div className="rc-panel-enter bg-[#1b1814]/96 backdrop-blur-md border border-[#4a4134] rounded-2xl shadow-2xl p-3 sm:p-4 text-stone-200 space-y-2.5">
-        {/* Header */}
-        <div className="flex items-center justify-between gap-2 border-b border-[#3a3329] pb-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="text-xl sm:text-2xl shrink-0">{info.icon}</span>
+      <div className="rc-panel-enter rounded-xl border border-[#c49a6c]/65 bg-gradient-to-b from-[#3d2817]/95 via-[#312012]/95 to-[#24160b]/95 shadow-[0_10px_28px_rgba(12,7,3,0.72),inset_0_1px_0_rgba(254,243,199,0.2)] p-2.5 text-[#fef3c7] backdrop-blur-sm space-y-1.5">
+        {/* Compact Header */}
+        <div className="flex items-center justify-between gap-1.5 border-b border-[#b08350]/35 pb-1.5">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="text-base leading-none shrink-0">{info.icon}</span>
             <div className="min-w-0">
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <h3 className="text-xs sm:text-sm font-bold text-white leading-snug truncate">
-                  {isMoving ? `ရွှေ့ပြောင်း: ${info.name}` : info.name}
+              <div className="flex items-center gap-1 min-w-0">
+                <h3 className="text-[11px] sm:text-xs font-bold text-[#fef3c7] leading-tight truncate">
+                  {isMoving ? `ရွှေ့: ${info.name}` : info.name}
                 </h3>
-                <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-[#28221b] border border-[#453b2f] text-stone-300 font-mono">
+                <span className="text-[9px] px-1 py-0.5 rounded bg-[#22150a]/90 border border-[#b08350]/45 text-[#e6d2b5] font-mono shrink-0">
                   {info.size}
                 </span>
-                {supportsRotate && (
-                  <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/30 text-amber-300">
-                    {isPath
-                      ? rotation % 2 === 0
-                        ? '↖↘ လမ်းကြောင်း'
-                        : '↗↙ ၉၀° လှည့်'
-                      : getRotationLabel(rotation)}
-                  </span>
-                )}
-                {isFence && stockLabel && (
-                  <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-emerald-950/60 border border-emerald-700/40 text-emerald-300 font-mono">
-                    {stockLabel}
-                  </span>
-                )}
               </div>
-              <p className="text-[10px] sm:text-[11px] text-[#a89f91] truncate leading-snug">
-                မြေပြင်ကို တို့ထိ၍ နေရာရွေးပြီးမှ &quot;ဆောက်လုပ်မည်&quot; ကို နှိပ်ပါ
-              </p>
+              {(supportsRotate || (isFence && stockLabel)) && (
+                <div className="flex items-center gap-1 mt-0.5 flex-wrap">
+                  {supportsRotate && (
+                    <span className="text-[9px] px-1 py-0.2 rounded bg-amber-500/20 border border-amber-400/35 text-amber-200 leading-tight">
+                      {isPath ? (rotation % 2 === 0 ? '↖↘' : '↗↙') : `R${rotation + 1}`}
+                    </span>
+                  )}
+                  {isFence && stockLabel && (
+                    <span className="text-[9px] px-1 py-0.2 rounded bg-emerald-950/70 border border-emerald-500/40 text-emerald-200 font-mono leading-tight">
+                      {stockLabel}
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
           </div>
 
-          <div className="flex items-center gap-1 px-2 py-1 rounded-lg bg-[#252019] border border-[#3e362c] text-[10px] sm:text-[11px] font-mono text-stone-200 shrink-0">
-            <MapPin size={11} className="text-emerald-400" />
+          <div className="flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[#22150a]/90 border border-[#b08350]/50 text-[10px] font-mono text-[#fde68a] shrink-0">
+            <MapPin size={10} className="text-emerald-300 shrink-0" />
             <span>
               {tileX},{tileY}
             </span>
           </div>
         </div>
 
-        {/* Combo Hint Banner (Lamp onto Fence Corner Post) */}
-        {valid && comboHint && (
-          <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-[11px] sm:text-xs font-semibold border bg-amber-950/60 border-amber-500/50 text-amber-200">
-            <Sparkles size={14} className="text-amber-300 shrink-0" />
-            <span className="leading-snug">{comboHint}</span>
+        {/* Single-line Status Pill */}
+        {valid && comboHint ? (
+          <div className="flex items-center gap-1.5 px-2 py-1 rounded-lg text-[10px] font-semibold border bg-amber-950/70 border-amber-400/50 text-amber-200">
+            <Sparkles size={12} className="text-amber-300 shrink-0" />
+            <span className="leading-tight truncate">{comboHint}</span>
+          </div>
+        ) : (
+          <div
+            className={`flex items-center gap-1.5 px-2 py-1 rounded-lg text-[10px] font-semibold border ${
+              valid
+                ? 'bg-emerald-950/70 border-emerald-500/45 text-emerald-200'
+                : 'bg-rose-950/75 border-rose-500/50 text-rose-200'
+            }`}
+          >
+            {valid ? (
+              <>
+                <Check size={12} className="text-emerald-300 shrink-0" />
+                <span className="leading-tight truncate">ဆောက်လုပ်နိုင်သည်</span>
+              </>
+            ) : (
+              <>
+                <AlertCircle size={12} className="text-rose-300 shrink-0" />
+                <span className="leading-tight truncate">
+                  {reason || 'ဤနေရာတွင် မရပါ'}
+                </span>
+              </>
+            )}
           </div>
         )}
 
-        {/* Validation Status */}
-        <div
-          className={`flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-[11px] sm:text-xs font-medium border ${
-            valid
-              ? 'bg-emerald-950/65 border-emerald-700/65 text-emerald-300'
-              : 'bg-rose-950/65 border-rose-700/65 text-rose-300'
-          }`}
-        >
-          {valid ? (
-            <>
-              <Check size={14} className="text-emerald-400 shrink-0" />
-              <span className="leading-snug">ဆောက်လုပ်နိုင်သော နေရာဖြစ်ပါသည်</span>
-            </>
-          ) : (
-            <>
-              <AlertCircle size={14} className="text-rose-400 shrink-0" />
-              <span className="leading-snug">{reason || 'ဤနေရာတွင် ဆောက်လုပ်၍မရပါ'}</span>
-            </>
-          )}
-        </div>
-
-        {/* Action Buttons */}
-        <div className="flex items-center justify-end gap-2 pt-0.5 flex-wrap">
+        {/* Action Row */}
+        <div className="flex items-center justify-end gap-1.5 pt-0.5">
           {supportsRotate && onRotate && (
             <button
               type="button"
               onClick={onRotate}
-              className="px-3 py-2 min-h-[40px] rounded-xl text-xs font-bold bg-amber-500/18 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 transition flex items-center gap-1.5 cursor-pointer active:scale-95"
+              title="လှည့်မည် [R]"
+              aria-label="လှည့်မည်"
+              className="px-2 py-1.5 min-h-[34px] rounded-lg text-[11px] font-bold bg-[#22150a]/90 hover:bg-[#4e341e] text-[#fde68a] border border-[#b08350]/55 transition flex items-center gap-1 cursor-pointer active:scale-95 shrink-0"
             >
-              <RotateCw size={14} />
-              <span>လှည့်မည် [R]</span>
+              <RotateCw size={12} />
+              {!isTouchMode && <span className="font-mono text-[10px]">R</span>}
+            </button>
+          )}
+
+          {ownedBuildingAtTile && onManageExisting && (
+            <button
+              type="button"
+              onClick={() => onManageExisting(ownedBuildingAtTile)}
+              title="ရှိပြီးသားပစ္စည်းကို စီမံ/ဖျက်မည်"
+              className="px-2 py-1.5 min-h-[34px] rounded-lg text-[10px] font-bold bg-amber-900/75 hover:bg-amber-800/85 text-amber-100 border border-amber-400/50 transition flex items-center gap-1 cursor-pointer active:scale-95 shrink-0"
+            >
+              <Wrench size={11} />
+              <span>စီမံ/ဖျက်</span>
             </button>
           )}
 
           <button
             type="button"
             onClick={onCancel}
-            className="px-3 py-2 min-h-[40px] rounded-xl text-xs font-semibold bg-[#27221b] border border-[#453b2f] hover:bg-[#342d24] text-stone-200 transition flex items-center gap-1.5 cursor-pointer active:scale-95"
+            aria-label="ပယ်ဖျက်"
+            className="px-2.5 py-1.5 min-h-[34px] rounded-lg text-[11px] font-semibold bg-[#22150a]/90 border border-[#b08350]/50 hover:bg-[#4e341e] text-[#f5e6cf] transition flex items-center gap-1 cursor-pointer active:scale-95 shrink-0"
           >
-            <X size={14} />
-            <span>ပယ်ဖျက်</span>
+            <X size={12} />
+            <span>ပိတ်</span>
           </button>
 
           <button
             type="button"
             onClick={onConfirm}
             disabled={!valid}
-            className={`px-4 py-2 min-h-[40px] rounded-xl text-xs font-bold flex items-center gap-1.5 ${
+            className={`px-3 py-1.5 min-h-[34px] rounded-lg text-[11px] font-bold flex items-center gap-1 shrink-0 ${
               valid ? UI_THEME.primaryGreenBtn : UI_THEME.disabledBtn
             }`}
           >
-            {isMoving ? <Move size={14} /> : <Check size={14} />}
-            <span>{isMoving ? 'ရွှေ့မည်' : 'ဆောက်လုပ်မည်'}</span>
+            {isMoving ? <Move size={12} /> : <Check size={12} />}
+            <span>{isMoving ? 'ရွှေ့' : 'ဆောက်'}</span>
           </button>
         </div>
       </div>
