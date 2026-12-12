@@ -8,6 +8,7 @@ import {
   ChatMessage,
   ClientMessage,
   ConnectionStatus,
+  OwnerPlayerActivityRecord,
   PlayerPresenceState,
   ServerMessage,
   WorldSyncState,
@@ -31,6 +32,7 @@ import {
   WorldClockSnapshot,
   normalizeVoicePrivacySettings,
 } from '../types';
+import { DailyRewardClientState } from '../rewards/dailyLoginReward';
 import { ClothingSystem } from './ClothingSystem';
 
 export interface RemotePlayer {
@@ -114,7 +116,11 @@ export type NetworkEventType =
   | 'mailbox_inbox'
   | 'mailbox_send_result'
   | 'mailbox_claim_result'
-  | 'mailbox_notification';
+  | 'mailbox_notification'
+  | 'player_jumped'
+  | 'owner_player_activity'
+  | 'daily_reward_state'
+  | 'daily_reward_claim_result';
 
 export interface NetworkEvent {
   type: NetworkEventType;
@@ -145,6 +151,8 @@ export class NetworkSystem {
   public activeAnnouncement: ActiveAnnouncement | null = null;
   public unclaimedMailboxCount = 0;
   public voicePrivacy: VoicePrivacySettings = normalizeVoicePrivacySettings(undefined);
+  public ownerPlayerActivity: OwnerPlayerActivityRecord[] = [];
+  public dailyRewardState: DailyRewardClientState | null = null;
 
   private listeners = new Map<NetworkEventType, ((event: NetworkEvent) => void)[]>();
   private reconnectAttempts = 0;
@@ -357,6 +365,10 @@ export class NetworkSystem {
         if (state.voicePrivacy) {
           this.voicePrivacy = normalizeVoicePrivacySettings(state.voicePrivacy);
         }
+        this.ownerPlayerActivity = Array.isArray(state.ownerPlayerActivity)
+          ? [...state.ownerPlayerActivity]
+          : [];
+        this.dailyRewardState = state.dailyReward ?? null;
 
         // Hydrate remote players
         this.remotePlayers.clear();
@@ -484,6 +496,13 @@ export class NetworkSystem {
         }
 
         this.emit('player_moved', msg.payload);
+        break;
+      }
+
+      case 's:player_jumped': {
+        const { playerId, startedAt, durationMs } = msg.payload || {};
+        if (!playerId || playerId === this.localPlayerId) return;
+        this.emit('player_jumped', { playerId, startedAt, durationMs });
         break;
       }
 
@@ -873,6 +892,30 @@ export class NetworkSystem {
         break;
       }
 
+      case 's:owner_player_activity': {
+        const list = Array.isArray(msg.payload?.players) ? [...msg.payload.players] : [];
+        this.ownerPlayerActivity = list;
+        this.emit('owner_player_activity', {
+          players: list,
+          updatedAt: msg.payload?.updatedAt ?? Date.now(),
+        });
+        break;
+      }
+
+      case 's:daily_reward_state': {
+        this.dailyRewardState = msg.payload ?? null;
+        this.emit('daily_reward_state', msg.payload);
+        break;
+      }
+
+      case 's:daily_reward_claim_result': {
+        if (msg.payload?.state) {
+          this.dailyRewardState = msg.payload.state;
+        }
+        this.emit('daily_reward_claim_result', msg.payload);
+        break;
+      }
+
       case 's:error': {
         if (msg.payload.code === 'AUTH_FAILED') {
           this.setStatus('auth_error');
@@ -1054,6 +1097,54 @@ export class NetworkSystem {
         actionTool,
       },
     });
+  }
+
+  /**
+   * Notify peers when local player jumps (non-persistent transient visual event).
+   */
+  public triggerJump(startedAt: number = Date.now()): void {
+    if (!this.socket || this.socket.readyState !== WebSocket.OPEN) return;
+    this.send({
+      type: 'c:player_jump',
+      payload: { startedAt },
+    });
+  }
+
+  /**
+   * Request latest owner-only player last-seen/activity snapshot (enforced strictly server-side).
+   */
+  public requestOwnerPlayerActivity(): void {
+    if (!this.socket || this.socket.readyState !== WebSocket.OPEN) return;
+    this.send({
+      type: 'c:get_owner_player_activity',
+      payload: {},
+    });
+  }
+
+  /**
+   * Request latest server-authoritative 7-day daily reward progress (Myanmar Time UTC+06:30).
+   */
+  public requestDailyRewardState(): void {
+    if (!this.socket || this.socket.readyState !== WebSocket.OPEN) return;
+    this.send({
+      type: 'c:daily_reward_get',
+      payload: {},
+    });
+  }
+
+  /**
+   * Claim today's authoritative 7-day daily login reward. Server computes day & gold amount.
+   */
+  public claimDailyReward(txId?: string): string {
+    const cleanTxId =
+      typeof txId === 'string' && txId.trim().length > 0
+        ? txId.trim()
+        : `daily_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    this.send({
+      type: 'c:daily_reward_claim',
+      payload: { txId: cleanTxId },
+    });
+    return cleanTxId;
   }
 
   /**
@@ -2319,5 +2410,6 @@ export class NetworkSystem {
     this.nightMushrooms = [];
     this.hasSyncedRoomOnce = false;
     this.lastRoomState = null;
+    this.ownerPlayerActivity = [];
   }
 }

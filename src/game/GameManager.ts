@@ -47,6 +47,7 @@ import {
   VoicePrivacySettings,
   normalizeVoicePrivacySettings,
 } from './types';
+import { DailyRewardClaimResult, DailyRewardClientState } from './rewards/dailyLoginReward';
 
 export interface SelectiveWateringHudState {
   active: boolean;
@@ -89,6 +90,7 @@ export class GameManager {
   public onMailboxCountChanged?: (count: number) => void;
   public onMailboxNotification?: (payload: { unclaimedCount: number; latestParcel?: MailboxParcel }) => void;
   public onOpenMailbox?: (building: PlacedBuilding) => void;
+  public onDailyRewardChanged?: (state: DailyRewardClientState | null) => void;
   public onGraphicsProfileChanged?: (profile: QualityProfile, pref: GraphicsQualityPreference) => void;
   public graphicsController: AdaptiveGraphicsController;
 
@@ -277,6 +279,7 @@ export class GameManager {
         this.onVoicePrivacyChanged?.(cleanPrivacy);
       }
       this.onMailboxCountChanged?.(this.networkSystem.unclaimedMailboxCount);
+      this.onDailyRewardChanged?.(syncState.dailyReward ?? this.networkSystem.dailyRewardState);
       this.worldScene?.refreshMailboxBadges();
     });
 
@@ -454,6 +457,24 @@ export class GameManager {
       void this.saveCurrentState(false);
     });
 
+    this.networkSystem.on('daily_reward_state', (evt) => {
+      this.onDailyRewardChanged?.((evt.payload as DailyRewardClientState | null) ?? null);
+    });
+
+    this.networkSystem.on('daily_reward_claim_result', (evt) => {
+      const res = evt.payload as DailyRewardClaimResult | undefined;
+      if (!res) return;
+      if (typeof res.goldBalance === 'number' && Number.isFinite(res.goldBalance)) {
+        this.applyAuthoritativeSnapshot({ gold: res.goldBalance });
+      }
+      if (res.state) {
+        this.onDailyRewardChanged?.(res.state);
+      }
+      if (res.ok) {
+        void this.saveCurrentState(false);
+      }
+    });
+
     this.networkSystem.on('mailbox_inbox', () => {
       this.onMailboxCountChanged?.(this.networkSystem.unclaimedMailboxCount);
       this.worldScene?.refreshMailboxBadges();
@@ -619,6 +640,10 @@ export class GameManager {
     }
   }
 
+  public triggerJump(): boolean {
+    return this.worldScene ? this.worldScene.triggerJump() : false;
+  }
+
   public triggerFishingCatch(): void {
     if (this.worldScene) {
       this.worldScene.triggerFishingCatch();
@@ -698,6 +723,10 @@ export class GameManager {
     if (this.worldScene) {
       this.worldScene.confirmPlacementFromUI(tx, ty);
     }
+  }
+
+  public unpinBuildPlacement(): void {
+    this.worldScene?.unpinBuildPlacement();
   }
 
   public dismantleBuilding(buildingId: string): boolean {

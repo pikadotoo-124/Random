@@ -4,10 +4,12 @@
  */
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { ArrowUp } from 'lucide-react';
 
 interface MobileControlsProps {
   onJoystickMove: (x: number, y: number) => void;
   onInteract: () => void;
+  onJump?: () => void;
   hasNearbyInteraction?: boolean;
   isBuildMode?: boolean;
   isModalOpen?: boolean;
@@ -27,6 +29,7 @@ function detectTouchOrMobileViewport(): boolean {
 export const MobileControls: React.FC<MobileControlsProps> = ({
   onJoystickMove,
   onInteract,
+  onJump,
   hasNearbyInteraction = false,
   isBuildMode = false,
   isModalOpen = false,
@@ -34,6 +37,7 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
   const joystickBaseRef = useRef<HTMLDivElement>(null);
   const knobRef = useRef<HTMLDivElement>(null);
   const activeInputRef = useRef<{ kind: 'pointer' | 'touch'; id: number } | null>(null);
+  const lastJumpPressAtRef = useRef<number>(0);
 
   const [showControls, setShowControls] = useState<boolean>(detectTouchOrMobileViewport);
   const [isCompactLandscape, setIsCompactLandscape] = useState<boolean>(
@@ -206,6 +210,14 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
     e.stopPropagation();
   };
 
+  const triggerJumpImmediate = () => {
+    if (!onJump) return;
+    const now = Date.now();
+    if (now - lastJumpPressAtRef.current < 160) return;
+    lastJumpPressAtRef.current = now;
+    onJump();
+  };
+
   return (
     <div
       className="fixed inset-x-0 bottom-0 pointer-events-none z-30 flex items-end justify-between select-none"
@@ -257,17 +269,51 @@ export const MobileControls: React.FC<MobileControlsProps> = ({
         />
       </div>
 
-      {/* Bottom-Right: Dedicated [E] Action Button (clear of screen edge & joystick) */}
+      {/* Bottom-Right: Dedicated Jump & [E] Action Buttons (clear separation, zero canvas leak) */}
       {!isBuildMode && (
         <div
           onTouchStart={stopCanvasLeak}
           onPointerDown={stopCanvasLeak}
-          className="pointer-events-auto flex items-end touch-none"
+          className="pointer-events-auto flex items-end gap-3 touch-none"
         >
+          {onJump && (
+            <button
+              type="button"
+              aria-label="ခုန်မည်"
+              title="ခုန်မည် [Space]"
+              style={{ touchAction: 'none' }}
+              onTouchStart={(e) => {
+                e.stopPropagation();
+                triggerJumpImmediate();
+              }}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                if (e.button !== undefined && e.button !== 0 && e.pointerType === 'mouse') return;
+                triggerJumpImmediate();
+              }}
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                // Support keyboard activation (e.detail === 0) or environments without pointerdown
+                if (e.detail === 0 || Date.now() - lastJumpPressAtRef.current > 240) {
+                  triggerJumpImmediate();
+                }
+              }}
+              className={`rounded-full font-extrabold border-2 shadow-xl shadow-black/60 flex flex-col items-center justify-center active:scale-90 transition cursor-pointer touch-none select-none bg-gradient-to-b from-[#4a331d]/95 to-[#271a0e]/95 text-[#fef3c7] border-[#d4a96d]/85 hover:border-[#fde68a] ${
+                isCompactLandscape ? 'w-12 h-12 text-xs' : 'w-14 h-14 text-sm'
+              }`}
+            >
+              <ArrowUp size={isCompactLandscape ? 16 : 18} className="leading-none text-[#fde68a]" />
+              <span className="text-[9px] font-bold tracking-tight mt-0.5 leading-none">ခုန်</span>
+            </button>
+          )}
+
           <button
             type="button"
             aria-label="လုပ်ဆောင်မည်"
             title="လုပ်ဆောင်မည် [E]"
+            onTouchStart={(e) => e.stopPropagation()}
+            onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation();
               onInteract();

@@ -110,6 +110,13 @@ import {
 } from '../admin/adminService';
 import { VoiceSignalingService, VoiceTargetedDelivery } from '../voice/voiceSignalingService';
 import { MailboxService } from '../mailbox/mailboxService';
+import { DailyLoginRewardService } from '../rewards/dailyLoginRewardService';
+import {
+  buildOwnerPlayerActivityList,
+  markKnownPlayerDisconnected,
+  touchKnownPlayerSessionActivity,
+} from '../player/ownerPlayerActivityService';
+import { JUMP_DURATION_MS, validateServerJumpRequest } from '../../src/game/player/jumpController';
 
 // Ambient declarations for Cloudflare Workers / Durable Objects environment
 declare class WebSocketPair {
@@ -170,6 +177,8 @@ export class GameRoomDO {
   private maxPlayers = 10;
   private players = new Map<string, PlayerPresenceState>();
   private sockets = new Map<any, string>(); // WebSocket -> playerId
+  private socketIsOwner = new Map<any, boolean>();
+  private lastJumpAt = new Map<string, number>();
   private depletedResources = new Map<string, number>(); // nodeId -> respawnAt
   private placedBuildings: PlacedBuilding[] = [];
   private benchSeats = new Map<string, [string | null, string | null]>();
@@ -206,12 +215,14 @@ export class GameRoomDO {
   private voiceSignaling = new VoiceSignalingService();
   private playerVoicePrivacy = new Map<string, VoicePrivacySettings>();
   private mailboxService: MailboxService;
+  private dailyRewardService: DailyLoginRewardService;
 
   constructor(state: DurableObjectState, env: Env | StagingEnv, testHooks?: GameRoomDOTestHooks) {
     this.state = state;
     this.env = env;
     this.testHooks = testHooks;
     this.mailboxService = new MailboxService(this.state.storage, this.farmLedger);
+    this.dailyRewardService = new DailyLoginRewardService(this.state.storage, this.farmLedger);
 
     // Load persisted world buildings, launch metadata, ban list, known players, farm plots, gold, inventories, clothing, and announcement
     this.state.blockConcurrencyWhile(async () => {
@@ -428,6 +439,7 @@ export class GameRoomDO {
       if (pid === targetUid) {
         disconnected = true;
         this.sockets.delete(socket);
+        this.socketIsOwner.delete(socket);
         if (finalMessage) {
           try {
             socket.send(JSON.stringify(finalMessage));
@@ -438,10 +450,15 @@ export class GameRoomDO {
         } catch {}
       }
     }
+    const prevPlayer = this.players.get(targetUid);
+    this.lastJumpAt.delete(targetUid);
     this.releasePlayerBenchSeat(targetUid, true);
     this.deliverVoiceMessages(this.voiceSignaling.handlePlayerDisconnect(targetUid));
     if (this.players.delete(targetUid)) {
       disconnected = true;
+      if (markKnownPlayerDisconnected(this.knownPlayers, targetUid, prevPlayer, Date.now())) {
+        void this.persistKnownPlayers();
+      }
       this.broadcast({
         type: 's:player_left',
         payload: {
@@ -449,8 +466,32 @@ export class GameRoomDO {
           playerCount: this.players.size,
         },
       });
+      this.broadcastOwnerActivityUpdate();
     }
     return disconnected;
+  }
+
+  private broadcastOwnerActivityUpdate(excludeWs?: any): void {
+    const list = buildOwnerPlayerActivityList({
+      onlinePlayers: this.players,
+      knownPlayers: this.knownPlayers,
+      isVerifiedOwner: true,
+    });
+    if (!list) return;
+    const payload = JSON.stringify({
+      type: 's:owner_player_activity',
+      payload: {
+        players: list,
+        updatedAt: Date.now(),
+      },
+    } satisfies ServerMessage);
+    for (const [sock] of this.sockets.entries()) {
+      if (sock !== excludeWs && this.socketIsOwner.get(sock) === true) {
+        try {
+          sock.send(payload);
+        } catch {}
+      }
+    }
   }
 
   private async verifyAuthenticatedUser(
@@ -2180,6 +2221,7 @@ export class GameRoomDO {
               s.close(1000, 'Replaced by new session');
             } catch (e) {}
             this.sockets.delete(s);
+            this.socketIsOwner.delete(s);
           }
         }
         if (replacedExistingSession) {
@@ -2230,6 +2272,7 @@ export class GameRoomDO {
 
         this.players.set(verifiedUid, newPlayer);
         this.sockets.set(ws, verifiedUid);
+        this.socketIsOwner.set(ws, isOwnerUser);
 
         const knownChanged = upsertKnownPlayerRecord(this.knownPlayers, {
           uid: verifiedUid,
@@ -2256,6 +2299,15 @@ export class GameRoomDO {
           this.placedBuildings
         );
         const unclaimedMailboxCount = await this.mailboxService.getUnclaimedCount(verifiedUid);
+        const dailyReward = await this.dailyRewardService.getClientState(verifiedUid, joinNow);
+        const ownerPlayerActivity = isOwnerUser
+          ? buildOwnerPlayerActivityList({
+              onlinePlayers: this.players,
+              knownPlayers: this.knownPlayers,
+              isVerifiedOwner: true,
+              now: joinNow,
+            }) ?? undefined
+          : undefined;
         const syncState: WorldSyncState = {
           roomName: this.roomName,
           maxPlayers: this.maxPlayers,
@@ -2284,6 +2336,8 @@ export class GameRoomDO {
           activeAnnouncement: this.activeAnnouncement,
           voicePrivacy: resolvedVoicePrivacy,
           unclaimedMailboxCount,
+          dailyReward,
+          ...(ownerPlayerActivity ? { ownerPlayerActivity } : {}),
         };
 
         const stateMsg: ServerMessage = {
@@ -2301,6 +2355,7 @@ export class GameRoomDO {
           },
         };
         this.broadcast(joinMsg, ws);
+        this.broadcastOwnerActivityUpdate(ws);
         break;
       }
 
@@ -2323,7 +2378,9 @@ export class GameRoomDO {
         player.movementState = action === 'fishing' ? 'fishing' : msg.payload.isMoving ? 'walking' : 'idle';
         player.animationState = action === 'fishing' ? 'fishing' : action === 'gathering' ? 'gathering' : action === 'building' ? 'building' : 'none';
         player.actionTool = actionTool;
-        player.lastUpdate = Date.now();
+        const moveNow = Date.now();
+        player.lastUpdate = moveNow;
+        touchKnownPlayerSessionActivity(this.knownPlayers, playerId, moveNow);
 
         if (player.seatedBenchId) {
           const bench = resolveBenchDef(player.seatedBenchId, this.placedBuildings);
@@ -2350,6 +2407,36 @@ export class GameRoomDO {
           },
         };
         this.broadcast(moveMsg, ws);
+        break;
+      }
+
+      case 'c:player_jump': {
+        const playerId = this.sockets.get(ws);
+        if (!playerId) return;
+        const player = this.players.get(playerId);
+        if (!player) return;
+        const nowMs = Date.now();
+        const check = validateServerJumpRequest({
+          lastJumpAt: this.lastJumpAt.get(playerId),
+          nowMs,
+          isSeated: Boolean(player.seatedBenchId),
+          animationState: player.animationState,
+          movementState: player.movementState,
+        });
+        if (!check.allowed) return;
+        this.lastJumpAt.set(playerId, nowMs);
+        player.lastUpdate = nowMs;
+        this.broadcast(
+          {
+            type: 's:player_jumped',
+            payload: {
+              playerId,
+              startedAt: nowMs,
+              durationMs: JUMP_DURATION_MS,
+            },
+          },
+          ws
+        );
         break;
       }
 
@@ -4033,6 +4120,7 @@ export class GameRoomDO {
               lastNameChangedAt: renameRes.lastNameChangedAt ?? null,
             },
           });
+          this.broadcastOwnerActivityUpdate();
         }
         break;
       }
@@ -4280,6 +4368,89 @@ export class GameRoomDO {
         );
         break;
       }
+
+      case 'c:get_owner_player_activity': {
+        const playerId = this.sockets.get(ws);
+        if (!playerId) return;
+        if (this.socketIsOwner.get(ws) !== true) {
+          ws.send(
+            JSON.stringify({
+              type: 's:error',
+              payload: {
+                code: 'FORBIDDEN_OWNER_ONLY',
+                message: 'Owner permission required.',
+              },
+            })
+          );
+          return;
+        }
+        const list =
+          buildOwnerPlayerActivityList({
+            onlinePlayers: this.players,
+            knownPlayers: this.knownPlayers,
+            isVerifiedOwner: true,
+            now: Date.now(),
+          }) || [];
+        ws.send(
+          JSON.stringify({
+            type: 's:owner_player_activity',
+            payload: {
+              players: list,
+              updatedAt: Date.now(),
+            },
+          })
+        );
+        break;
+      }
+
+      case 'c:daily_reward_get': {
+        const playerId = this.sockets.get(ws);
+        if (!playerId) return;
+        const state = await this.dailyRewardService.getClientState(playerId, Date.now());
+        ws.send(
+          JSON.stringify({
+            type: 's:daily_reward_state',
+            payload: state,
+          })
+        );
+        break;
+      }
+
+      case 'c:daily_reward_claim': {
+        const playerId = this.sockets.get(ws);
+        if (!playerId) return;
+        const rate = this.rateLimiter.check(`daily_reward_claim:${playerId}`, 20, 60000);
+        if (!rate.allowed) {
+          const state = await this.dailyRewardService.getClientState(playerId, Date.now());
+          ws.send(
+            JSON.stringify({
+              type: 's:daily_reward_claim_result',
+              payload: {
+                ok: false,
+                txId: typeof msg.payload?.txId === 'string' ? msg.payload.txId : undefined,
+                goldBalance: this.farmLedger.getPlayerGold(playerId),
+                state,
+                code: 'RATE_LIMITED',
+                reason: 'ခဏစောင့်ပြီးမှ ထပ်မံထုတ်ယူပါ။',
+              },
+            })
+          );
+          return;
+        }
+        const res = await this.dailyRewardService.claimDailyReward({
+          uid: playerId,
+          txId: msg.payload?.txId,
+          nowMs: Date.now(),
+          persistEconomy: (economy) => this.persistEconomyStorage(economy),
+        });
+        ws.send(
+          JSON.stringify({
+            type: 's:daily_reward_claim_result',
+            payload: res,
+          })
+        );
+        break;
+      }
     }
   }
 
@@ -4361,13 +4532,19 @@ export class GameRoomDO {
 
   private handleClientDisconnect(ws: any): void {
     const playerId = this.sockets.get(ws);
+    this.socketIsOwner.delete(ws);
     if (!playerId) return;
 
+    const prevPlayer = this.players.get(playerId);
     this.sockets.delete(ws);
+    this.lastJumpAt.delete(playerId);
     this.fishingTracker.clearPlayer(playerId);
     this.releasePlayerBenchSeat(playerId, true);
     this.deliverVoiceMessages(this.voiceSignaling.handlePlayerDisconnect(playerId));
     this.players.delete(playerId);
+    if (markKnownPlayerDisconnected(this.knownPlayers, playerId, prevPlayer, Date.now())) {
+      void this.persistKnownPlayers();
+    }
 
     const leaveMsg: ServerMessage = {
       type: 's:player_left',
@@ -4377,6 +4554,7 @@ export class GameRoomDO {
       },
     };
     this.broadcast(leaveMsg);
+    this.broadcastOwnerActivityUpdate();
   }
 
   private checkResourceRespawns(): void {

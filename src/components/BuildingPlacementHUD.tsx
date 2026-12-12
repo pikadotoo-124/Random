@@ -29,6 +29,8 @@ interface BuildingPlacementHUDProps {
   targetTileScreenAnchor?: PlayerScreenAnchor | null;
   isTouchMode?: boolean;
   ownedBuildingAtTile?: PlacedBuilding | null;
+  isPinned?: boolean;
+  onUnpin?: () => void;
   onManageExisting?: (building: PlacedBuilding) => void;
   onRotate?: () => void;
   onConfirm: () => void;
@@ -49,6 +51,8 @@ export const BuildingPlacementHUD: React.FC<BuildingPlacementHUDProps> = ({
   targetTileScreenAnchor = null,
   isTouchMode = false,
   ownedBuildingAtTile = null,
+  isPinned = false,
+  onUnpin,
   onManageExisting,
   onRotate,
   onConfirm,
@@ -79,6 +83,7 @@ export const BuildingPlacementHUD: React.FC<BuildingPlacementHUDProps> = ({
     <div
       onTouchStart={stopProp}
       onPointerDown={stopProp}
+      onPointerMove={stopProp}
       style={{
         left: `${layout.left}px`,
         top: `${layout.top}px`,
@@ -117,12 +122,26 @@ export const BuildingPlacementHUD: React.FC<BuildingPlacementHUDProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[#22150a]/90 border border-[#b08350]/50 text-[10px] font-mono text-[#fde68a] shrink-0">
-            <MapPin size={10} className="text-emerald-300 shrink-0" />
-            <span>
-              {tileX},{tileY}
-            </span>
-          </div>
+          {isPinned && !isTouchMode && onUnpin ? (
+            <button
+              type="button"
+              onClick={onUnpin}
+              title="မောက်စ်ဖြင့် နေရာလွတ်ပြန်ရွှေ့ရန် (Unlock hover)"
+              className="flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-950/85 hover:bg-amber-900/90 border border-amber-400/60 text-[10px] font-mono text-amber-200 shrink-0 cursor-pointer transition"
+            >
+              <MapPin size={10} className="text-amber-300 shrink-0" />
+              <span>
+                {tileX},{tileY}
+              </span>
+            </button>
+          ) : (
+            <div className="flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[#22150a]/90 border border-[#b08350]/50 text-[10px] font-mono text-[#fde68a] shrink-0">
+              <MapPin size={10} className="text-emerald-300 shrink-0" />
+              <span>
+                {tileX},{tileY}
+              </span>
+            </div>
+          )}
         </div>
 
         {/* Single-line Status Pill */}

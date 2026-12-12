@@ -115,6 +115,13 @@ import {
 } from './server/admin/adminService';
 import { VoiceSignalingService, VoiceTargetedDelivery } from './server/voice/voiceSignalingService';
 import { MailboxService } from './server/mailbox/mailboxService';
+import { DailyLoginRewardService } from './server/rewards/dailyLoginRewardService';
+import {
+  buildOwnerPlayerActivityList,
+  markKnownPlayerDisconnected,
+  touchKnownPlayerSessionActivity,
+} from './server/player/ownerPlayerActivityService';
+import { JUMP_DURATION_MS, validateServerJumpRequest } from './src/game/player/jumpController';
 
 dotenv.config();
 
@@ -183,6 +190,8 @@ export async function createServer(options?: {
   const maxPlayers = 10;
   const players = new Map<string, PlayerPresenceState>();
   const sockets = new Map<WebSocket, string>(); // ws -> playerId
+  const socketIsOwner = new Map<WebSocket, boolean>();
+  const lastJumpAt = new Map<string, number>();
   const depletedResources = new Map<string, number>(); // nodeId -> respawnAt
   const placedBuildings: PlacedBuilding[] = [];
   const benchSeats = new Map<string, [string | null, string | null]>();
@@ -225,6 +234,7 @@ export async function createServer(options?: {
   const voiceSignaling = new VoiceSignalingService();
   const playerVoicePrivacy = new Map<string, VoicePrivacySettings>();
   const mailboxService = new MailboxService(localSaveStorage, farmLedger);
+  const dailyRewardService = new DailyLoginRewardService(localSaveStorage, farmLedger);
   const startedAtMs = Date.now();
   const startedAtIso = new Date().toISOString();
 
@@ -331,6 +341,29 @@ export async function createServer(options?: {
     }
   }
 
+  function broadcastOwnerActivityUpdate(excludeWs?: WebSocket): void {
+    const list = buildOwnerPlayerActivityList({
+      onlinePlayers: players,
+      knownPlayers,
+      isVerifiedOwner: true,
+    });
+    if (!list) return;
+    const payload = JSON.stringify({
+      type: 's:owner_player_activity',
+      payload: {
+        players: list,
+        updatedAt: Date.now(),
+      },
+    } satisfies ServerMessage);
+    for (const [sock] of sockets.entries()) {
+      if (sock !== excludeWs && socketIsOwner.get(sock) === true && sock.readyState === WebSocket.OPEN) {
+        try {
+          sock.send(payload);
+        } catch {}
+      }
+    }
+  }
+
   function disconnectPlayerSockets(
     targetUid: string,
     closeCode: number,
@@ -342,6 +375,7 @@ export async function createServer(options?: {
       if (pid === targetUid) {
         disconnected = true;
         sockets.delete(socket);
+        socketIsOwner.delete(socket);
         if (finalMessage && socket.readyState === WebSocket.OPEN) {
           try {
             socket.send(JSON.stringify(finalMessage));
@@ -352,10 +386,13 @@ export async function createServer(options?: {
         } catch {}
       }
     }
+    const prevPlayer = players.get(targetUid);
+    lastJumpAt.delete(targetUid);
     releasePlayerBenchSeat(targetUid, true);
     deliverVoiceMessages(voiceSignaling.handlePlayerDisconnect(targetUid));
     if (players.delete(targetUid)) {
       disconnected = true;
+      markKnownPlayerDisconnected(knownPlayers, targetUid, prevPlayer, Date.now());
       broadcast({
         type: 's:player_left',
         payload: {
@@ -363,6 +400,7 @@ export async function createServer(options?: {
           playerCount: players.size,
         },
       });
+      broadcastOwnerActivityUpdate();
     }
     return disconnected;
   }
@@ -714,6 +752,7 @@ export async function createServer(options?: {
                   s.close(1000, 'Replaced by new session');
                 } catch (e) {}
                 sockets.delete(s);
+                socketIsOwner.delete(s);
               }
             }
             if (replacedExistingSession) {
@@ -764,6 +803,7 @@ export async function createServer(options?: {
 
             players.set(verifiedUid, newPlayer);
             sockets.set(ws, verifiedUid);
+            socketIsOwner.set(ws, isOwnerUser);
 
             upsertKnownPlayerRecord(knownPlayers, {
               uid: verifiedUid,
@@ -787,6 +827,15 @@ export async function createServer(options?: {
               placedBuildings
             );
             const unclaimedMailboxCount = await mailboxService.getUnclaimedCount(verifiedUid);
+            const dailyReward = await dailyRewardService.getClientState(verifiedUid, joinNow);
+            const ownerPlayerActivity = isOwnerUser
+              ? buildOwnerPlayerActivityList({
+                  onlinePlayers: players,
+                  knownPlayers,
+                  isVerifiedOwner: true,
+                  now: joinNow,
+                }) ?? undefined
+              : undefined;
             const syncState: WorldSyncState = {
               roomName,
               maxPlayers,
@@ -815,6 +864,8 @@ export async function createServer(options?: {
               activeAnnouncement,
               voicePrivacy: resolvedVoicePrivacy,
               unclaimedMailboxCount,
+              dailyReward,
+              ...(ownerPlayerActivity ? { ownerPlayerActivity } : {}),
             };
 
             ws.send(JSON.stringify({
@@ -830,6 +881,7 @@ export async function createServer(options?: {
                 playerCount: players.size,
               },
             }, ws);
+            broadcastOwnerActivityUpdate(ws);
             break;
           }
 
@@ -850,7 +902,9 @@ export async function createServer(options?: {
             player.movementState = action === 'fishing' ? 'fishing' : msg.payload.isMoving ? 'walking' : 'idle';
             player.animationState = action === 'fishing' ? 'fishing' : action === 'gathering' ? 'gathering' : action === 'building' ? 'building' : 'none';
             player.actionTool = actionTool;
-            player.lastUpdate = Date.now();
+            const moveNow = Date.now();
+            player.lastUpdate = moveNow;
+            touchKnownPlayerSessionActivity(knownPlayers, playerId, moveNow);
 
             if (player.seatedBenchId) {
               const bench = resolveBenchDef(player.seatedBenchId, placedBuildings);
@@ -873,6 +927,33 @@ export async function createServer(options?: {
                 isMoving: msg.payload.isMoving,
                 action,
                 actionTool,
+              },
+            }, ws);
+            break;
+          }
+
+          case 'c:player_jump': {
+            const playerId = sockets.get(ws);
+            if (!playerId) return;
+            const player = players.get(playerId);
+            if (!player) return;
+            const nowMs = Date.now();
+            const check = validateServerJumpRequest({
+              lastJumpAt: lastJumpAt.get(playerId),
+              nowMs,
+              isSeated: Boolean(player.seatedBenchId),
+              animationState: player.animationState,
+              movementState: player.movementState,
+            });
+            if (!check.allowed) return;
+            lastJumpAt.set(playerId, nowMs);
+            player.lastUpdate = nowMs;
+            broadcast({
+              type: 's:player_jumped',
+              payload: {
+                playerId,
+                startedAt: nowMs,
+                durationMs: JUMP_DURATION_MS,
               },
             }, ws);
             break;
@@ -2377,6 +2458,7 @@ export async function createServer(options?: {
                   lastNameChangedAt: renameRes.lastNameChangedAt ?? null,
                 },
               });
+              broadcastOwnerActivityUpdate();
             }
             break;
           }
@@ -2614,6 +2696,78 @@ export async function createServer(options?: {
             }));
             break;
           }
+
+          case 'c:get_owner_player_activity': {
+            const playerId = sockets.get(ws);
+            if (!playerId) return;
+            if (socketIsOwner.get(ws) !== true) {
+              ws.send(JSON.stringify({
+                type: 's:error',
+                payload: {
+                  code: 'FORBIDDEN_OWNER_ONLY',
+                  message: 'Owner permission required.',
+                },
+              }));
+              return;
+            }
+            const list = buildOwnerPlayerActivityList({
+              onlinePlayers: players,
+              knownPlayers,
+              isVerifiedOwner: true,
+              now: Date.now(),
+            }) || [];
+            ws.send(JSON.stringify({
+              type: 's:owner_player_activity',
+              payload: {
+                players: list,
+                updatedAt: Date.now(),
+              },
+            }));
+            break;
+          }
+
+          case 'c:daily_reward_get': {
+            const playerId = sockets.get(ws);
+            if (!playerId) return;
+            const state = await dailyRewardService.getClientState(playerId, Date.now());
+            ws.send(JSON.stringify({
+              type: 's:daily_reward_state',
+              payload: state,
+            }));
+            break;
+          }
+
+          case 'c:daily_reward_claim': {
+            const playerId = sockets.get(ws);
+            if (!playerId) return;
+            const rate = rateLimiter.check(`daily_reward_claim:${playerId}`, 20, 60000);
+            if (!rate.allowed) {
+              const state = await dailyRewardService.getClientState(playerId, Date.now());
+              ws.send(JSON.stringify({
+                type: 's:daily_reward_claim_result',
+                payload: {
+                  ok: false,
+                  txId: typeof msg.payload?.txId === 'string' ? msg.payload.txId : undefined,
+                  goldBalance: farmLedger.getPlayerGold(playerId),
+                  state,
+                  code: 'RATE_LIMITED',
+                  reason: 'ခဏစောင့်ပြီးမှ ထပ်မံထုတ်ယူပါ။',
+                },
+              }));
+              return;
+            }
+            const res = await dailyRewardService.claimDailyReward({
+              uid: playerId,
+              txId: msg.payload?.txId,
+              nowMs: Date.now(),
+              persistEconomy: options?.persistEconomy,
+            });
+            ws.send(JSON.stringify({
+              type: 's:daily_reward_claim_result',
+              payload: res,
+            }));
+            break;
+          }
         }
       } catch (err: any) {
         console.error('Server WebSocket error:', err);
@@ -2623,13 +2777,17 @@ export async function createServer(options?: {
 
     const handleDisconnect = () => {
       const playerId = sockets.get(ws);
+      socketIsOwner.delete(ws);
       if (!playerId) return;
 
+      const prevPlayer = players.get(playerId);
       sockets.delete(ws);
+      lastJumpAt.delete(playerId);
       fishingTracker.clearPlayer(playerId);
       releasePlayerBenchSeat(playerId, true);
       deliverVoiceMessages(voiceSignaling.handlePlayerDisconnect(playerId));
       players.delete(playerId);
+      markKnownPlayerDisconnected(knownPlayers, playerId, prevPlayer, Date.now());
 
       broadcast({
         type: 's:player_left',
@@ -2638,6 +2796,7 @@ export async function createServer(options?: {
           playerCount: players.size,
         },
       });
+      broadcastOwnerActivityUpdate();
     };
 
     ws.on('close', handleDisconnect);

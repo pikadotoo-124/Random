@@ -3434,4 +3434,97 @@ export class FarmPlotServerLedger {
       }
     }
   }
+
+  /**
+   * Atomically credits authoritative Gold to a verified player ledger entry with
+   * strict mutual-exclusion locking and automatic rollback if persistence fails.
+   */
+  public async creditAuthoritativeGoldAtomic(params: {
+    uid: string;
+    amount: number;
+    persist?: (economy: EconomyPersistPayload) => Promise<void>;
+  }): Promise<{
+    ok: boolean;
+    balance: number;
+    previousBalance: number;
+    code?:
+      | 'INVALID_PLAYER'
+      | 'LEDGER_UNVERIFIED'
+      | 'TRADE_IN_PROGRESS'
+      | 'INVALID_AMOUNT'
+      | 'PERSIST_FAILED';
+    reason?: string;
+  }> {
+    const uid = typeof params.uid === 'string' ? params.uid.trim() : '';
+    const amount = Math.floor(Number(params.amount));
+    if (!uid) {
+      return {
+        ok: false,
+        balance: 0,
+        previousBalance: 0,
+        code: 'INVALID_PLAYER',
+        reason: 'ကစားသမား အထောက်အထား မမှန်ကန်ပါ',
+      };
+    }
+    if (!Number.isFinite(amount) || amount <= 0) {
+      const cur = this.getPlayerGold(uid);
+      return {
+        ok: false,
+        balance: cur,
+        previousBalance: cur,
+        code: 'INVALID_AMOUNT',
+        reason: 'Gold ပမာဏ မမှန်ကန်ပါ',
+      };
+    }
+    if (!this.verifiedGoldUids.has(uid) || !this.playerGold.has(uid)) {
+      const cur = this.getPlayerGold(uid);
+      return {
+        ok: false,
+        balance: cur,
+        previousBalance: cur,
+        code: 'LEDGER_UNVERIFIED',
+        reason: 'Gold စာရင်း အတည်ပြုနေဆဲ ဖြစ်ပါသည်',
+      };
+    }
+    if (this.inFlightEconomyPlayers.has(uid) || this.inFlightBuyers.has(uid)) {
+      const cur = this.getPlayerGold(uid);
+      return {
+        ok: false,
+        balance: cur,
+        previousBalance: cur,
+        code: 'TRADE_IN_PROGRESS',
+        reason: 'စာရင်းလုပ်ဆောင်နေဆဲ ဖြစ်ပါသည် (ခဏစောင့်ပါ)',
+      };
+    }
+
+    this.inFlightEconomyPlayers.add(uid);
+    const prevGold = this.playerGold.get(uid) ?? 0;
+    const nextGold = Math.max(0, Math.min(MAX_GOLD_BALANCE, prevGold + amount));
+    this.playerGold.set(uid, nextGold);
+
+    try {
+      if (params.persist) {
+        try {
+          await params.persist(this.getEconomyPersistPayload());
+        } catch {
+          this.playerGold.set(uid, prevGold);
+          return {
+            ok: false,
+            balance: prevGold,
+            previousBalance: prevGold,
+            code: 'PERSIST_FAILED',
+            reason: 'Gold သိမ်းဆည်းရာတွင် အမှားဖြစ်ပေါ်ခဲ့ပါသည်',
+          };
+        }
+      }
+      return {
+        ok: true,
+        balance: nextGold,
+        previousBalance: prevGold,
+      };
+    } finally {
+      this.inFlightEconomyPlayers.delete(uid);
+    }
+  }
 }
+

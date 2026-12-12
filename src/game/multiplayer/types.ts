@@ -24,6 +24,7 @@ import {
   WildlifeStateSnapshot,
   WorldClockSnapshot,
 } from '../types';
+import { DailyRewardClaimResult, DailyRewardClientState } from '../rewards/dailyLoginReward';
 
 export interface PlayerPresenceState {
   playerId: string; // Firebase UID
@@ -60,6 +61,15 @@ export interface ActiveAnnouncement {
   updatedAt: number;
 }
 
+export interface OwnerPlayerActivityRecord {
+  uid: string;
+  playerName: string;
+  gender: 'male' | 'female';
+  isOnline: boolean;
+  lastSeenAt: number;
+  isOwner?: boolean;
+}
+
 export interface WorldSyncState {
   roomName: string;
   maxPlayers: number;
@@ -85,6 +95,8 @@ export interface WorldSyncState {
   activeAnnouncement?: ActiveAnnouncement | null;
   voicePrivacy?: VoicePrivacySettings;
   unclaimedMailboxCount?: number;
+  ownerPlayerActivity?: OwnerPlayerActivityRecord[];
+  dailyReward?: DailyRewardClientState;
 }
 
 export type ConnectionStatus =
@@ -381,6 +393,26 @@ export type ClientMessage =
       payload: {
         txId?: string;
         parcelId: string;
+      };
+    }
+  | {
+      type: 'c:player_jump';
+      payload?: {
+        startedAt?: number;
+      };
+    }
+  | {
+      type: 'c:get_owner_player_activity';
+      payload?: Record<string, never>;
+    }
+  | {
+      type: 'c:daily_reward_get';
+      payload?: Record<string, never>;
+    }
+  | {
+      type: 'c:daily_reward_claim';
+      payload?: {
+        txId?: string;
       };
     };
 
@@ -940,4 +972,27 @@ export type ServerMessage =
         unclaimedCount: number;
         latestParcel?: MailboxParcel;
       };
+    }
+  | {
+      type: 's:player_jumped';
+      payload: {
+        playerId: string;
+        startedAt: number;
+        durationMs: number;
+      };
+    }
+  | {
+      type: 's:owner_player_activity';
+      payload: {
+        players: OwnerPlayerActivityRecord[];
+        updatedAt: number;
+      };
+    }
+  | {
+      type: 's:daily_reward_state';
+      payload: DailyRewardClientState;
+    }
+  | {
+      type: 's:daily_reward_claim_result';
+      payload: DailyRewardClaimResult;
     };

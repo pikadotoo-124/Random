@@ -60,6 +60,23 @@ import {
 } from '../farming/waterBucketState';
 import type { PlayerScreenAnchor } from '../farming/waterPromptPosition';
 import { getModularBuildingSpec } from '../data/BuildingCatalog';
+import {
+  BuildPlacementInputState,
+  createInitialBuildPlacementInputState,
+  handleBuildModePlacementConfirmed,
+  handleBuildModePointerDown,
+  handleBuildModePointerMove,
+  handleBuildModePointerUp,
+  handleBuildModeUnpin,
+  isTouchPointerInput,
+} from '../systems/buildPlacementController';
+import {
+  JUMP_COOLDOWN_MS,
+  JUMP_DURATION_MS,
+  canTriggerLocalJump,
+  resolveJumpSpriteFramePose,
+  sampleJumpVisualState,
+} from '../player/jumpController';
 import { findAttachableCornerPost } from '../systems/LandOwnershipSystem';
 import {
   computeNearbyPlotWaterPrompt,
@@ -209,6 +226,10 @@ export class WorldScene extends Phaser.Scene {
   private keyM!: Phaser.Input.Keyboard.Key;
   private keyR!: Phaser.Input.Keyboard.Key;
   private keyEnter!: Phaser.Input.Keyboard.Key;
+  private keySpace!: Phaser.Input.Keyboard.Key;
+  private localJumpStartedAt = 0;
+  private localJumpDurationMs = JUMP_DURATION_MS;
+  private localJumpCooldownUntil = 0;
 
   // External joystick vector from mobile UI
   public joystickVector = { x: 0, y: 0 };
@@ -221,6 +242,7 @@ export class WorldScene extends Phaser.Scene {
   public isPlacementPinned = false;
   public placementCooldown = 0;
   public selectedPlacementTile = { tx: 30, ty: 30 };
+  private buildInputState: BuildPlacementInputState = createInitialBuildPlacementInputState({ tx: 30, ty: 30 });
   public lastPlacementCheck: { valid: boolean; reason?: string } = { valid: false };
   public buildGhostSprite: Phaser.GameObjects.Sprite | null = null;
   public buildGridHighlights: Phaser.GameObjects.Sprite[] = [];
@@ -364,6 +386,8 @@ export class WorldScene extends Phaser.Scene {
       phaseOffset: number;
       gatherElapsedMs: number;
       lastGatherStrike: number;
+      jumpStartedAt: number;
+      jumpDurationMs: number;
     }
   > = new Map();
   private townNpcs: Array<{
@@ -964,6 +988,7 @@ export class WorldScene extends Phaser.Scene {
     stockLabel?: string;
     comboHint?: string;
     ownedBuildingAtTile?: PlacedBuilding | null;
+    isPinned?: boolean;
   }) => void;
   public onPlacementNotice?: (message: string, tone?: 'info' | 'warning' | 'error') => void;
   public onSelectPlacedBuilding?: (building: PlacedBuilding) => void;
@@ -4202,6 +4227,8 @@ export class WorldScene extends Phaser.Scene {
         phaseOffset: (Math.abs(hash) % 100) * 0.03,
         gatherElapsedMs: 0,
         lastGatherStrike: 0,
+        jumpStartedAt: 0,
+        jumpDurationMs: JUMP_DURATION_MS,
       };
       this.remotePlayerSprites.set(id, entry);
     }
@@ -4270,6 +4297,21 @@ export class WorldScene extends Phaser.Scene {
           WorldScene.formatPlayerNameplateText(playerName, peer?.equippedTitle)
         );
       }
+    });
+
+    // 1D. Remote Player Jump Sync
+    this.networkSystem.on('player_jumped', (evt) => {
+      const { playerId, durationMs } = evt.payload || {};
+      if (!playerId || playerId === this.networkSystem.localPlayerId) return;
+      const peer = this.networkSystem.remotePlayers.get(playerId);
+      if (!peer) return;
+      const entry = this.getOrCreateRemoteSprite(playerId, peer);
+      if (peer.seatedBenchId) return;
+      entry.jumpStartedAt = Date.now();
+      entry.jumpDurationMs =
+        typeof durationMs === 'number' && Number.isFinite(durationMs) && durationMs > 120
+          ? durationMs
+          : JUMP_DURATION_MS;
     });
 
     // 2. Remote Player Left
@@ -5022,6 +5064,7 @@ export class WorldScene extends Phaser.Scene {
       this.keyM = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.M, false);
       this.keyR = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.R, false);
       this.keyEnter = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.ENTER, false);
+      this.keySpace = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE, false);
       this.input.keyboard.clearCaptures();
       this.syncKeyboardInputEnabled();
 
@@ -5093,6 +5136,13 @@ export class WorldScene extends Phaser.Scene {
         if (this.buildModeType) {
           this.confirmPlacementFromUI();
         }
+      });
+
+      // Space: Standalone Jump action (independent of [E] interact)
+      this.keySpace.on('down', (_key: Phaser.Input.Keyboard.Key, evt?: KeyboardEvent) => {
+        if (evt?.repeat) return;
+        if (this.isShortcutBlocked()) return;
+        this.triggerJump();
       });
 
       // Keyboard Zoom shortcuts: + / = (zoom in), - / _ (zoom out), 0 (reset zoom)
@@ -5167,13 +5217,24 @@ export class WorldScene extends Phaser.Scene {
       }
 
       if (this.buildModeType) {
-        // Cooldown check to prevent accidental click-through from UI modals
-        if (Date.now() < this.placementCooldown) return;
-
-        // Pin preview cleanly at clicked/tapped tile so player can inspect, rotate, or press Confirm
-        this.isPlacementPinned = true;
-        this.selectedPlacementTile = { tx, ty };
-        this.updateBuildPreview(tx, ty);
+        const downRes = handleBuildModePointerDown(this.buildInputState, {
+          buildModeActive: true,
+          isUiOverlayOpen: this.isUiOverlayOpen,
+          isPinching: this.isPinching,
+          nowMs: Date.now(),
+          placementCooldownUntil: this.placementCooldown,
+          tx,
+          ty,
+          screenX: pointer.x,
+          screenY: pointer.y,
+        });
+        this.buildInputState = downRes.nextState;
+        this.isPlacementPinned = downRes.nextState.isPlacementPinned;
+        this.selectedPlacementTile = { ...downRes.nextState.selectedTile };
+        if (downRes.shouldUpdatePreview) {
+          this.updateBuildPreview(downRes.nextState.selectedTile.tx, downRes.nextState.selectedTile.ty);
+        }
+        return;
       } else if (this.activeSeedItemId) {
         if (Date.now() < this.placementCooldown) return;
         this.seedTargetTile = { tx, ty };
@@ -5343,16 +5404,38 @@ export class WorldScene extends Phaser.Scene {
         }
       }
 
-      if (this.buildModeType && !this.isPlacementPinned && !pointer.wasTouch) {
-        this.selectedPlacementTile = { tx, ty };
-        this.updateBuildPreview(tx, ty);
-      } else if (this.activeSeedItemId && !pointer.wasTouch) {
+      const isTouchPtr = isTouchPointerInput(pointer);
+      if (this.buildModeType) {
+        const moveRes = handleBuildModePointerMove(this.buildInputState, {
+          buildModeActive: true,
+          isUiOverlayOpen: this.isUiOverlayOpen,
+          isPinching: this.isPinching,
+          nowMs: Date.now(),
+          pinchCooldownUntil: this.pinchCooldownUntil,
+          placementCooldownUntil: this.placementCooldown,
+          isPointerDown: pointer.isDown,
+          isTouchPointer: isTouchPtr,
+          tx,
+          ty,
+          screenX: pointer.x,
+          screenY: pointer.y,
+        });
+        this.buildInputState = moveRes.nextState;
+        this.isPlacementPinned = moveRes.nextState.isPlacementPinned;
+        this.selectedPlacementTile = { ...moveRes.nextState.selectedTile };
+        if (moveRes.shouldUpdatePreview) {
+          this.updateBuildPreview(moveRes.nextState.selectedTile.tx, moveRes.nextState.selectedTile.ty);
+        }
+      } else if (this.activeSeedItemId && !isTouchPtr) {
         this.seedTargetTile = { tx, ty };
         this.updateSeedPreview(tx, ty);
       }
     });
 
     this.input.on('pointerup', (pointer: Phaser.Input.Pointer) => {
+      this.buildInputState = handleBuildModePointerUp(this.buildInputState);
+      this.isPlacementPinned = this.buildInputState.isPlacementPinned;
+
       if (this.isPinching && (!this.input.pointer1.isDown || !this.input.pointer2.isDown)) {
         this.isPinching = false;
         this.pinchCooldownUntil = Date.now() + 220;
@@ -6316,6 +6399,13 @@ export class WorldScene extends Phaser.Scene {
     this.updateBuildPreview(this.selectedPlacementTile.tx, this.selectedPlacementTile.ty);
   }
 
+  public unpinBuildPlacement(): void {
+    if (!this.buildModeType) return;
+    this.buildInputState = handleBuildModeUnpin(this.buildInputState);
+    this.isPlacementPinned = false;
+    this.updateBuildPreview(this.selectedPlacementTile.tx, this.selectedPlacementTile.ty);
+  }
+
   public setBuildMode(type: BuildingType | null, movingBuildingId?: string): void {
     if (type) {
       this.stowWaterBucket();
@@ -6330,14 +6420,21 @@ export class WorldScene extends Phaser.Scene {
     this.movingBuildingId = movingBuildingId || null;
     this.hasManualBuildRotation = false;
     this.isPlacementPinned = false;
+    this.buildInputState = createInitialBuildPlacementInputState(this.selectedPlacementTile);
     this.placementCooldown = Date.now() + 260;
 
     if (!type) {
       this.buildRotation = 0;
+      this.selectedPlacementTile = { tx: 30, ty: 30 };
+      this.buildInputState = createInitialBuildPlacementInputState({ tx: 30, ty: 30 });
       for (const h of this.buildGridHighlights) h.setVisible(false);
       if (this.buildGhostSprite) this.buildGhostSprite.setVisible(false);
       if (this.buildableZoneGraphics && !this.activeSeedItemId) {
         this.buildableZoneGraphics.setVisible(false);
+      }
+      if (this.lastBuildTargetAnchorKey !== 'none') {
+        this.lastBuildTargetAnchorKey = 'none';
+        this.onBuildTargetScreenAnchorChange?.(null);
       }
       if (this.onPlacementStatusChange) {
         this.onPlacementStatusChange({
@@ -6349,6 +6446,7 @@ export class WorldScene extends Phaser.Scene {
           rotation: 0,
           valid: false,
           comboHint: undefined,
+          isPinned: false,
         });
       }
     } else {
@@ -6384,6 +6482,7 @@ export class WorldScene extends Phaser.Scene {
       }
 
       this.selectedPlacementTile = { tx: initTx, ty: initTy };
+      this.buildInputState = createInitialBuildPlacementInputState({ tx: initTx, ty: initTy });
       this.updateBuildPreview(initTx, initTy);
     }
   }
@@ -6392,6 +6491,10 @@ export class WorldScene extends Phaser.Scene {
     if (!this.buildModeType || !this.buildGhostSprite) return;
 
     this.selectedPlacementTile = { tx, ty };
+    this.buildInputState = {
+      ...this.buildInputState,
+      selectedTile: { tx, ty },
+    };
 
     const hoverFarmPlot = getFarmPlotAtTile(tx, ty);
     const hoverFarmRole = hoverFarmPlot ? getFarmPlotTileZoneRole(hoverFarmPlot, tx, ty) : 'outside';
@@ -6572,6 +6675,7 @@ export class WorldScene extends Phaser.Scene {
         stockLabel,
         comboHint,
         ownedBuildingAtTile,
+        isPinned: this.isPlacementPinned,
       });
     }
     this.emitBuildTargetScreenAnchor(ghostX, ghostY);
@@ -6793,7 +6897,10 @@ export class WorldScene extends Phaser.Scene {
           );
           const nextTx = nextTile ? nextTile.tileX : tx;
           const nextTy = nextTile ? nextTile.tileY : ty;
-          this.isPlacementPinned = true;
+          this.buildInputState = handleBuildModePlacementConfirmed(this.buildInputState, {
+            nextAutoTile: { tx: nextTx, ty: nextTy },
+          });
+          this.isPlacementPinned = this.buildInputState.isPlacementPinned;
           this.updateBuildPreview(nextTx, nextTy);
         }
       } else if (isDecorativePathType(this.buildModeType)) {
@@ -6827,13 +6934,17 @@ export class WorldScene extends Phaser.Scene {
           );
           const nextTx = nextTile ? nextTile.tileX : tx;
           const nextTy = nextTile ? nextTile.tileY : ty;
-          this.isPlacementPinned = true;
+          this.buildInputState = handleBuildModePlacementConfirmed(this.buildInputState, {
+            nextAutoTile: { tx: nextTx, ty: nextTy },
+          });
+          this.isPlacementPinned = this.buildInputState.isPlacementPinned;
           this.updateBuildPreview(nextTx, nextTy);
         }
       } else if (!this.inventorySystem.hasItem(this.buildModeType, 1)) {
         this.setBuildMode(null);
       } else {
-        this.isPlacementPinned = false;
+        this.buildInputState = handleBuildModePlacementConfirmed(this.buildInputState);
+        this.isPlacementPinned = this.buildInputState.isPlacementPinned;
         this.updateBuildPreview(tx, ty);
       }
     } else {
@@ -6993,6 +7104,7 @@ export class WorldScene extends Phaser.Scene {
     }
 
     this.stowWaterBucket();
+    this.localJumpStartedAt = 0;
     this.smoothMoveX = 0;
     this.smoothMoveY = 0;
     this.isMoving = false;
@@ -7045,6 +7157,30 @@ export class WorldScene extends Phaser.Scene {
       this.networkSystem.standFromBench();
       this.networkSystem.broadcastActionState(this.playerTileX, this.playerTileY, this.playerDirection, 'idle');
     }
+  }
+
+  public triggerJump(): boolean {
+    const nowMs = Date.now();
+    const isAlreadyJumping =
+      this.localJumpStartedAt > 0 && nowMs - this.localJumpStartedAt < this.localJumpDurationMs;
+    const inCooldown = nowMs < this.localJumpCooldownUntil;
+    const allowed = canTriggerLocalJump({
+      isUiOverlayOpen: this.isUiOverlayOpen,
+      isDomTextInputFocused: WorldScene.isDomTextInputFocused(),
+      isSeated: Boolean(this.localSeatedBenchId),
+      isGathering: this.isGathering,
+      isFishing: Boolean(this.fishingState),
+      isAlreadyJumping,
+      inCooldown,
+    });
+    if (!allowed) return false;
+
+    this.localJumpStartedAt = nowMs;
+    this.localJumpDurationMs = JUMP_DURATION_MS;
+    this.localJumpCooldownUntil = nowMs + JUMP_DURATION_MS + JUMP_COOLDOWN_MS;
+    SoundSynth.playRustle();
+    this.networkSystem.triggerJump(nowMs);
+    return true;
   }
 
   public triggerInteraction(): void {
@@ -7276,6 +7412,7 @@ export class WorldScene extends Phaser.Scene {
 
     const actionTool = WorldScene.getToolForResourceNode(node.type);
     this.stowWaterBucket();
+    this.localJumpStartedAt = 0;
     this.isGathering = true;
     this.currentGatheringNode = node;
     this.gatherActionTool = actionTool;
@@ -7475,6 +7612,7 @@ export class WorldScene extends Phaser.Scene {
     }
 
     this.stowWaterBucket();
+    this.localJumpStartedAt = 0;
     const sessionId = `fish_${Date.now()}_${++this.fishingSessionSeq}`;
     this.fishingState = {
       sessionId,
@@ -8042,6 +8180,9 @@ export class WorldScene extends Phaser.Scene {
       if (this.cursors.right.isDown || this.keyD.isDown) keyX += 1;
       if (this.cursors.up.isDown || this.keyW.isDown) keyY -= 1;
       if (this.cursors.down.isDown || this.keyS.isDown) keyY += 1;
+      if (this.keySpace && Phaser.Input.Keyboard.JustDown(this.keySpace)) {
+        this.triggerJump();
+      }
     }
 
     const keyNorm = WorldScene.normalizeMovementInput(keyX, keyY, false);
@@ -8383,13 +8524,24 @@ export class WorldScene extends Phaser.Scene {
       pScreenX = wp.x;
       pScreenY = wp.y;
       playerDepth = (this.playerTileX + this.playerTileY) * 100 + 52;
+      const nowEpochMs = Date.now();
+      const jumpSample = sampleJumpVisualState(
+        this.localJumpStartedAt,
+        this.localJumpDurationMs,
+        nowEpochMs
+      );
+      if (!jumpSample.isJumping && this.localJumpStartedAt > 0) {
+        this.localJumpStartedAt = 0;
+      }
+      const elevatedY = pScreenY - jumpSample.elevationPx;
+
       if (time < this.localCombatSwingUntil && !this.isGathering && !this.fishingState) {
         this.localCombatSwingActive = true;
         this.applyToolSwingVisual(
           this.playerSprite,
           this.playerToolSprite,
           pScreenX,
-          pScreenY + 16,
+          elevatedY + 16,
           playerDepth,
           this.playerDirection,
           this.localCombatTool,
@@ -8408,10 +8560,23 @@ export class WorldScene extends Phaser.Scene {
           }
         }
         this.playerToolSprite?.setVisible(false);
-        this.playerSprite.setPosition(pScreenX, pScreenY + 16);
+        this.playerSprite.setPosition(pScreenX, elevatedY + 16);
         this.playerSprite.setDepth(playerDepth);
         this.playerSprite.setAngle(0);
-        this.playerSprite.setScale(0.5, 0.5);
+        this.playerSprite.setScale(
+          jumpSample.isJumping ? jumpSample.scaleX : 0.5,
+          jumpSample.isJumping ? jumpSample.scaleY : 0.5
+        );
+        if (jumpSample.isJumping) {
+          this.playerSprite.setFrame(
+            resolveJumpSpriteFramePose({
+              dirRowOffset: rowOffset,
+              isMoving: this.isMoving,
+              walkStep: this.playerLastStep,
+              jumpSample,
+            })
+          );
+        }
       }
       this.syncLayerTransformsToBase(this.playerClothingLayerSlots, this.playerSprite, playerDepth);
 
@@ -8434,7 +8599,7 @@ export class WorldScene extends Phaser.Scene {
           const walkBob = this.isMoving ? Math.sin(time * 0.018) * 1.4 : Math.sin(time * 0.004) * 0.45;
           const dirOffset = this.playerDirection === 'left' ? -13 : 13;
           const bx = pScreenX + dirOffset;
-          const by = pScreenY + 2 + walkBob;
+          const by = elevatedY + 2 + walkBob;
           const tiltAngle = this.waterBucketState.phase === 'watering' ? (this.playerDirection === 'left' ? -12 : 12) : 0;
           this.playerWaterBadgeSprite.setPosition(bx, by);
           this.playerWaterBadgeSprite.setAngle(tiltAngle);
@@ -8450,11 +8615,16 @@ export class WorldScene extends Phaser.Scene {
         const isPlayerStride = (this.isMoving && this.playerLastStep !== 0) || this.playerSettleMs > 30;
         this.playerShadow.setPosition(pScreenX + 1.5, pScreenY + 16.5);
         this.playerShadow.setDepth((this.playerTileX + this.playerTileY) * 100 + 21);
-        this.playerShadow.setScale(isPlayerStride ? 0.89 : 0.96, isPlayerStride ? 0.67 : 0.72);
-        this.playerShadow.setAlpha(isPlayerStride ? 0.44 : 0.5);
+        if (jumpSample.isJumping) {
+          this.playerShadow.setScale(jumpSample.shadowScaleX, jumpSample.shadowScaleY);
+          this.playerShadow.setAlpha(jumpSample.shadowAlpha);
+        } else {
+          this.playerShadow.setScale(isPlayerStride ? 0.89 : 0.96, isPlayerStride ? 0.67 : 0.72);
+          this.playerShadow.setAlpha(isPlayerStride ? 0.44 : 0.5);
+        }
       }
 
-      this.playerNameText.setPosition(Math.round(pScreenX), Math.round(pScreenY - 32));
+      this.playerNameText.setPosition(Math.round(pScreenX), Math.round(elevatedY - 32));
     }
 
     // 3A. Roof, Tall Tree Canopy & Tall Landmark Occlusion Peek-Through
@@ -8570,6 +8740,7 @@ export class WorldScene extends Phaser.Scene {
         const rSeatDepthBump = sOffset.dy >= 0 ? 1 : 0;
         const rSeatedDepth = (rBench.tileX + rBench.tileY) * 100 + 54 + rSeatDepthBump;
 
+        entry.jumpStartedAt = 0;
         entry.gatherElapsedMs = 0;
         entry.lastGatherStrike = 0;
         entry.toolSprite.setVisible(false);
@@ -8591,9 +8762,16 @@ export class WorldScene extends Phaser.Scene {
         continue;
       }
 
-      entry.sprite.setPosition(rx, ry + 16);
+      const rNowMs = Date.now();
+      const rJump = sampleJumpVisualState(entry.jumpStartedAt, entry.jumpDurationMs, rNowMs);
+      if (!rJump.isJumping && entry.jumpStartedAt > 0) {
+        entry.jumpStartedAt = 0;
+      }
+      const rElevatedY = ry - rJump.elevationPx;
+
+      entry.sprite.setPosition(rx, rElevatedY + 16);
       entry.sprite.setDepth((peer.tileX + peer.tileY) * 100 + 52);
-      entry.nameText.setPosition(Math.round(rx), Math.round(ry - 30));
+      entry.nameText.setPosition(Math.round(rx), Math.round(rElevatedY - 30));
 
       const rRow = this.getDirectionRowOffset(peer.direction);
       let rStrideActive = false;
@@ -8603,7 +8781,7 @@ export class WorldScene extends Phaser.Scene {
         entry.lastGatherStrike = 0;
         entry.toolSprite.setVisible(false);
         entry.sprite.setAngle(0);
-        entry.sprite.setScale(0.5, 0.5);
+        entry.sprite.setScale(rJump.isJumping ? rJump.scaleX : 0.5, rJump.isJumping ? rJump.scaleY : 0.5);
 
         const effSpeed = Math.max(
           dt > 0 ? stepDist / dt : 0,
@@ -8614,15 +8792,29 @@ export class WorldScene extends Phaser.Scene {
         entry.lastStep = rWalkStep;
         entry.settleMs = rWalkStep !== 0 ? 85 : 0;
         rStrideActive = rWalkStep !== 0;
-        entry.sprite.setFrame(rRow + rWalkStep);
+        entry.sprite.setFrame(
+          resolveJumpSpriteFramePose({
+            dirRowOffset: rRow,
+            isMoving: true,
+            walkStep: rWalkStep,
+            jumpSample: rJump,
+          })
+        );
       } else if (entry.settleMs > 0) {
         entry.gatherElapsedMs = 0;
         entry.toolSprite.setVisible(false);
         entry.sprite.setAngle(0);
-        entry.sprite.setScale(0.5, 0.5);
+        entry.sprite.setScale(rJump.isJumping ? rJump.scaleX : 0.5, rJump.isJumping ? rJump.scaleY : 0.5);
         entry.settleMs = Math.max(0, entry.settleMs - delta);
         rStrideActive = entry.settleMs > 30;
-        entry.sprite.setFrame(rRow + (rStrideActive ? entry.lastStep : 0));
+        entry.sprite.setFrame(
+          resolveJumpSpriteFramePose({
+            dirRowOffset: rRow,
+            isMoving: rStrideActive,
+            walkStep: rStrideActive ? entry.lastStep : 0,
+            jumpSample: rJump,
+          })
+        );
       } else if (peer.action === 'gathering') {
         entry.lastStep = 0;
         entry.animCycle = 0;
@@ -8633,7 +8825,7 @@ export class WorldScene extends Phaser.Scene {
           entry.sprite,
           entry.toolSprite,
           rx,
-          ry + 16,
+          rElevatedY + 16,
           rDepth,
           peer.direction,
           rTool,
@@ -8650,7 +8842,7 @@ export class WorldScene extends Phaser.Scene {
         entry.lastGatherStrike = 0;
         entry.toolSprite.setVisible(false);
         entry.sprite.setAngle(0);
-        entry.sprite.setScale(0.5, 0.5);
+        entry.sprite.setScale(rJump.isJumping ? rJump.scaleX : 0.5, rJump.isJumping ? rJump.scaleY : 0.5);
         entry.lastStep = 0;
         entry.animCycle = 0;
         entry.sprite.setFrame(rRow);
@@ -8674,7 +8866,7 @@ export class WorldScene extends Phaser.Scene {
         entry.lastGatherStrike = 0;
         entry.toolSprite.setVisible(false);
         entry.sprite.setAngle(0);
-        entry.sprite.setScale(0.5, 0.5);
+        entry.sprite.setScale(rJump.isJumping ? rJump.scaleX : 0.5, rJump.isJumping ? rJump.scaleY : 0.5);
         entry.lastStep = 0;
         entry.animCycle = 0;
         const rBreathStep = Math.floor((time + entry.phaseOffset * 1000) / 880) % 2 === 0 ? 0 : 3;
@@ -8690,8 +8882,13 @@ export class WorldScene extends Phaser.Scene {
       if (rShadow) {
         rShadow.setPosition(rx + 1.5, ry + 16.5);
         rShadow.setDepth((peer.tileX + peer.tileY) * 100 + 21);
-        rShadow.setScale(rStrideActive ? 0.89 : 0.95, rStrideActive ? 0.67 : 0.72);
-        rShadow.setAlpha(rStrideActive ? 0.43 : 0.48);
+        if (rJump.isJumping) {
+          rShadow.setScale(rJump.shadowScaleX, rJump.shadowScaleY);
+          rShadow.setAlpha(rJump.shadowAlpha);
+        } else {
+          rShadow.setScale(rStrideActive ? 0.89 : 0.95, rStrideActive ? 0.67 : 0.72);
+          rShadow.setAlpha(rStrideActive ? 0.43 : 0.48);
+        }
       }
     }
     if (maxRemoteFishDepthSum >= 0) {

@@ -8,6 +8,7 @@ import {
   Backpack,
   ChevronLeft,
   ChevronRight,
+  Gift,
   Hammer,
   Map as MapIcon,
   MessageSquare,
@@ -18,6 +19,7 @@ import {
   UtensilsCrossed,
 } from 'lucide-react';
 import { ConnectionStatus } from '../game/multiplayer/types';
+import { DailyRewardClientState } from '../game/rewards/dailyLoginReward';
 import { AtmosphereSnapshot } from '../game/systems/WorldAtmosphereSystem';
 import { PlayerProfile } from '../game/types';
 import { CharacterOutfitPreviewCanvas } from './ClothingPreviewCanvas';
@@ -27,7 +29,17 @@ interface TopNavHUDProps {
   playerProfile: PlayerProfile;
   coins: number;
   onOpenModal: (
-    modal: 'profile' | 'inventory' | 'food' | 'building' | 'map' | 'shop' | 'shop_info' | 'settings' | 'admin'
+    modal:
+      | 'profile'
+      | 'inventory'
+      | 'food'
+      | 'building'
+      | 'map'
+      | 'shop'
+      | 'shop_info'
+      | 'settings'
+      | 'admin'
+      | 'daily_reward'
   ) => void;
   onZoomIn: () => void;
   onZoomOut: () => void;
@@ -37,6 +49,7 @@ interface TopNavHUDProps {
   isChatOpen?: boolean;
   unreadChatCount?: number;
   onToggleChat?: () => void;
+  dailyRewardState?: DailyRewardClientState | null;
   atmosphere?: AtmosphereSnapshot | null;
   isVerifiedOwner?: boolean;
   isHudExpanded: boolean;
@@ -71,6 +84,7 @@ export const TopNavHUD: React.FC<TopNavHUDProps> = ({
   isChatOpen = false,
   unreadChatCount = 0,
   onToggleChat,
+  dailyRewardState = null,
   atmosphere = null,
   isVerifiedOwner = false,
   isHudExpanded,
@@ -220,6 +234,30 @@ export const TopNavHUD: React.FC<TopNavHUDProps> = ({
                   <span className="absolute -top-1 -right-1 min-w-[14px] h-[14px] px-1 bg-rose-500 text-white text-[9px] font-bold rounded-full flex items-center justify-center tabular-nums">
                     {unreadChatCount > 9 ? '9+' : unreadChatCount}
                   </span>
+                )}
+              </button>
+            )}
+
+            {dailyRewardState && !dailyRewardState.isCompleted && dailyRewardState.shouldShowIcon && (
+              <button
+                type="button"
+                onClick={() => onOpenModal('daily_reward')}
+                aria-label="၇ ရက်တာ နေ့စဉ်ဆုလာဘ်"
+                title="နေ့စဉ် ဝင်ရောက်ဆုလာဘ် (Daily Rewards)"
+                data-testid="daily-reward-hud-btn"
+                className={`relative w-8 h-8 flex items-center justify-center rounded-lg text-xs font-semibold transition cursor-pointer ${
+                  dailyRewardState.canClaimToday
+                    ? 'bg-amber-500/18 text-amber-300 border border-amber-500/40 hover:bg-amber-500/28'
+                    : 'text-amber-300/85 hover:text-amber-200 hover:bg-[#2a241c]'
+                }`}
+              >
+                <Gift size={15} className="shrink-0" />
+                {dailyRewardState.canClaimToday && (
+                  <span
+                    data-testid="daily-reward-red-dot"
+                    aria-hidden="true"
+                    className="absolute top-1 right-1 w-2 h-2 rounded-full bg-rose-500 ring-1 ring-[#181511]"
+                  />
                 )}
               </button>
             )}

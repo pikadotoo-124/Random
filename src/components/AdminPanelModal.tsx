@@ -33,6 +33,7 @@ import {
   unbanPlayerByUid,
 } from '../firebase/adminService';
 import { ActiveAnnouncement, ConnectionStatus } from '../game/multiplayer/types';
+import { formatPlayerLastSeenLabel } from '../game/multiplayer/playerActivity';
 import { UI_THEME } from './uiTheme';
 
 interface AdminPanelModalProps {
@@ -420,7 +421,7 @@ export const AdminPanelModal: React.FC<AdminPanelModalProps> = ({
                                 player.online ? 'bg-emerald-400' : 'bg-stone-500'
                               }`}
                             />
-                            {player.online ? 'အွန်လိုင်း' : 'အော့ဖ်လိုင်း'}
+                            {player.online ? 'Online now' : `Last seen: ${formatPlayerLastSeenLabel(false, player.lastSeenAt)}`}
                           </span>
 
                           <span className="font-bold text-xs sm:text-sm text-white truncate">

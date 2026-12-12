@@ -13,6 +13,7 @@ import { BuildingManageModal } from './components/BuildingManageModal';
 import { BuildMenuModal } from './components/BuildMenuModal';
 import { CharacterSelectModal } from './components/CharacterSelectModal';
 import { ClothingShopModal } from './components/ClothingShopModal';
+import { DailyRewardModal } from './components/DailyRewardModal';
 import { FarmPlotPurchaseModal } from './components/FarmPlotPurchaseModal';
 import { FoodCraftingModal } from './components/FoodCraftingModal';
 import { InventoryModal } from './components/InventoryModal';
@@ -37,7 +38,16 @@ import { AuthProvider, useAuth } from './firebase/AuthContext';
 import { CloudSaveService } from './firebase/cloudSaveService';
 import { auth } from './firebase/config';
 import { GameManager, SelectiveWateringHudState } from './game/GameManager';
-import { ActiveAnnouncement, ChatMessage, ConnectionStatus } from './game/multiplayer/types';
+import {
+  ActiveAnnouncement,
+  ChatMessage,
+  ConnectionStatus,
+  OwnerPlayerActivityRecord,
+} from './game/multiplayer/types';
+import type {
+  DailyRewardClaimResult,
+  DailyRewardClientState,
+} from './game/rewards/dailyLoginReward';
 import type { FishingHudState } from './game/scenes/WorldScene';
 import type { NearbyPlotWaterPrompt } from './game/systems/FarmPlotOwnershipSystem';
 import { RemotePlayer } from './game/systems/NetworkSystem';
@@ -166,6 +176,7 @@ function GamePlay() {
     | 'storage'
     | 'settings'
     | 'admin'
+    | 'daily_reward'
     | null
   >(null);
   const [buildMenuCategory, setBuildMenuCategory] = useState<BuildMenuCategoryId>('houses');
@@ -177,6 +188,12 @@ function GamePlay() {
   const [unclaimedMailboxCount, setUnclaimedMailboxCount] = useState<number>(0);
   const [mailboxToast, setMailboxToast] = useState<{ title: string; subtitle?: string } | null>(null);
   const mailboxToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [dailyRewardState, setDailyRewardState] = useState<DailyRewardClientState | null>(null);
+  const [isClaimingDailyReward, setIsClaimingDailyReward] = useState<boolean>(false);
+  const [dailyRewardFeedback, setDailyRewardFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
   const [selectedFarmPlot, setSelectedFarmPlot] = useState<FarmPlotDefinition | null>(null);
   const [farmPlotOwners, setFarmPlotOwners] = useState<FarmPlotOwnersMap>({});
   const [farmPlotWaterState, setFarmPlotWaterState] = useState<FarmPlotWaterStateMap>({});
@@ -209,6 +226,7 @@ function GamePlay() {
     stockLabel?: string;
     comboHint?: string;
     ownedBuildingAtTile?: PlacedBuilding | null;
+    isPinned?: boolean;
   } | null>(null);
   const [placementNotice, setPlacementNotice] = useState<{
     message: string;
@@ -222,6 +240,7 @@ function GamePlay() {
   const [economyLedgersVerified, setEconomyLedgersVerified] = useState<boolean>(false);
   const [onlineCount, setOnlineCount] = useState<number>(1);
   const [onlinePlayers, setOnlinePlayers] = useState<RemotePlayer[]>([]);
+  const [ownerPlayerActivity, setOwnerPlayerActivity] = useState<OwnerPlayerActivityRecord[]>([]);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [roomFullNotice, setRoomFullNotice] = useState<boolean>(false);
   const [isChatOpen, setIsChatOpen] = useState<boolean>(false);
@@ -485,6 +504,12 @@ function GamePlay() {
       setSelectedManageBuilding(null);
       setSelectedMailboxBuilding(building);
     };
+    gm.onDailyRewardChanged = (nextState) => {
+      setDailyRewardState(nextState);
+      if (nextState?.isCompleted) {
+        setActiveModal((prev) => (prev === 'daily_reward' ? null : prev));
+      }
+    };
     gm.onGraphicsProfileChanged = (nextProfile, nextPref) => {
       setGraphicsQualityPref(nextPref);
       setActiveGraphicsLevel(nextProfile.level);
@@ -493,6 +518,9 @@ function GamePlay() {
     setActiveGraphicsLevel(gm.getActiveGraphicsLevel());
     setWaterState(gm.getWaterState());
     setUnclaimedMailboxCount(gm.networkSystem.unclaimedMailboxCount);
+    setDailyRewardState(gm.networkSystem.dailyRewardState);
+    setIsClaimingDailyReward(false);
+    setDailyRewardFeedback(null);
     setMailboxToast(null);
     setNearbyWaterPrompt(null);
     setPlayerWaterAnchor(null);
@@ -562,8 +590,10 @@ function GamePlay() {
         setConnectionStatus(status);
         if (status !== 'connected') {
           setEconomyLedgersVerified(false);
+          setIsClaimingDailyReward(false);
           if (status === 'disconnected' || status === 'auth_error' || status === 'room_full') {
             setOnlinePlayers([]);
+            setOwnerPlayerActivity([]);
           }
         } else {
           setOnlinePlayers(gm.networkSystem.getOnlinePlayers());
@@ -578,6 +608,11 @@ function GamePlay() {
       gm.networkSystem.on('room_state', (evt) => {
         const syncState = evt.payload;
         setOnlinePlayers(gm.networkSystem.getOnlinePlayers());
+        setOwnerPlayerActivity(
+          isVerifiedOwner && Array.isArray(syncState?.ownerPlayerActivity)
+            ? [...syncState.ownerPlayerActivity]
+            : []
+        );
         setEconomyLedgersVerified(
           Boolean(syncState?.goldLedgerVerified && syncState?.inventoryVerified)
         );
@@ -647,6 +682,13 @@ function GamePlay() {
       gm.networkSystem.on('player_outfit', () => {
         setOnlinePlayers(gm.networkSystem.getOnlinePlayers());
       }),
+      gm.networkSystem.on('owner_player_activity', (evt) => {
+        setOwnerPlayerActivity(
+          isVerifiedOwner && Array.isArray(evt.payload?.players)
+            ? [...evt.payload.players]
+            : []
+        );
+      }),
       gm.networkSystem.on('player_voice_status', (evt) => {
         setOnlinePlayers(gm.networkSystem.getOnlinePlayers());
         const payload = evt.payload;
@@ -713,6 +755,44 @@ function GamePlay() {
           setPublicProfileData((prev) =>
             prev && prev.targetId === playerId ? { ...prev, displayName: playerName } : prev
           );
+        }
+      }),
+      gm.networkSystem.on('daily_reward_claim_result', (evt) => {
+        const res = evt.payload as DailyRewardClaimResult | undefined;
+        setIsClaimingDailyReward(false);
+        if (!res) return;
+        if (typeof res.goldBalance === 'number' && Number.isFinite(res.goldBalance)) {
+          setCoins(res.goldBalance);
+        }
+        if (res.state) {
+          setDailyRewardState(res.state);
+        }
+        if (res.ok) {
+          const awardedGold = typeof res.goldAwarded === 'number' ? res.goldAwarded : 0;
+          if (res.state?.isCompleted) {
+            setActiveModal((prev) => (prev === 'daily_reward' ? null : prev));
+            setDailyRewardFeedback(null);
+            setPlacementNotice({
+              message: `🎉 7-Day Daily Reward ပြီးဆုံးပါပြီ! (+${awardedGold.toLocaleString()} Gold)`,
+              tone: 'info',
+            });
+            if (placementNoticeTimerRef.current) {
+              clearTimeout(placementNoticeTimerRef.current);
+            }
+            placementNoticeTimerRef.current = setTimeout(() => {
+              setPlacementNotice(null);
+            }, 3800);
+          } else {
+            setDailyRewardFeedback({
+              type: 'success',
+              message: `Day ${res.day} ဆုလာဘ် +${awardedGold.toLocaleString()} Gold ရရှိပါပြီ!`,
+            });
+          }
+        } else {
+          setDailyRewardFeedback({
+            type: 'error',
+            message: res.reason || 'ဆုလာဘ် ထုတ်ယူ၍မရပါ',
+          });
         }
       }),
     ];
@@ -930,6 +1010,10 @@ function GamePlay() {
     gameManagerRef.current?.triggerAction();
   }, [tutorialCompleted]);
 
+  const handleTriggerJump = useCallback(() => {
+    gameManagerRef.current?.triggerJump();
+  }, []);
+
   const handleDismissTutorial = useCallback(() => {
     setTutorialCompleted(true);
     gameManagerRef.current?.markTutorialCompleted();
@@ -972,6 +1056,24 @@ function GamePlay() {
     });
   };
 
+  const handleClaimDailyReward = useCallback(() => {
+    if (isClaimingDailyReward) return;
+    if (!dailyRewardState || dailyRewardState.isCompleted || !dailyRewardState.canClaimToday) {
+      return;
+    }
+    const net = gameManagerRef.current?.networkSystem;
+    if (!net || connectionStatus !== 'connected') {
+      setDailyRewardFeedback({
+        type: 'error',
+        message: 'ဆာဗာနှင့် ချိတ်ဆက်မှု ပြန်လည်စစ်ဆေးပြီးမှ ထုတ်ယူပါ',
+      });
+      return;
+    }
+    setDailyRewardFeedback(null);
+    setIsClaimingDailyReward(true);
+    net.claimDailyReward();
+  }, [isClaimingDailyReward, dailyRewardState, connectionStatus]);
+
   // Keep Phaser shortcut/movement input paused whenever a modal, chat, or dialog is open
   useEffect(() => {
     const isBlocked = Boolean(
@@ -999,12 +1101,42 @@ function GamePlay() {
   ]);
 
   useEffect(() => {
+    if (!isVerifiedOwner) {
+      setOwnerPlayerActivity([]);
+      return;
+    }
+    if (isChatOpen && connectionStatus === 'connected') {
+      gameManagerRef.current?.networkSystem.requestOwnerPlayerActivity();
+    }
+  }, [isVerifiedOwner, isChatOpen, connectionStatus]);
+
+  useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       const targetEl = e.target as HTMLElement | null;
       const tag = targetEl?.tagName?.toLowerCase();
-      if (tag === 'input' || tag === 'textarea' || targetEl?.isContentEditable) {
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || targetEl?.isContentEditable) {
         if (e.key === 'Escape' && isChatOpen) {
           setIsChatOpen(false);
+        }
+        return;
+      }
+
+      const hasBlockingOverlay = Boolean(
+        activeModal ||
+          selectedPublicTarget ||
+          isChatOpen ||
+          selectedManageBuilding ||
+          selectedMailboxBuilding ||
+          selectedFarmPlot ||
+          isWaterConfirmOpen ||
+          roomFullNotice ||
+          kickedNotice
+      );
+
+      if (!hasBlockingOverlay && e.code === 'Space') {
+        e.preventDefault();
+        if (tag === 'button' && typeof targetEl?.blur === 'function') {
+          targetEl.blur();
         }
         return;
       }
@@ -1057,6 +1189,7 @@ function GamePlay() {
     isWaterConfirmOpen,
     selectiveWateringState?.active,
     roomFullNotice,
+    kickedNotice,
   ]);
 
   // Reset Game
@@ -1127,6 +1260,17 @@ function GamePlay() {
             );
             return;
           }
+          if (modal === 'daily_reward') {
+            if (!dailyRewardState || dailyRewardState.isCompleted) {
+              return;
+            }
+            setDailyRewardFeedback(null);
+            if (connectionStatus === 'connected') {
+              gameManagerRef.current?.networkSystem.requestDailyRewardState();
+            }
+            setActiveModal('daily_reward');
+            return;
+          }
           if (modal === 'building') {
             setBuildMenuCategory('houses');
           } else if (modal === 'shop') {
@@ -1142,6 +1286,7 @@ function GamePlay() {
         isChatOpen={isChatOpen}
         unreadChatCount={unreadChatCount}
         onToggleChat={handleToggleChat}
+        dailyRewardState={dailyRewardState}
         atmosphere={atmosphereState}
         isVerifiedOwner={isVerifiedOwner}
         isHudExpanded={isHudExpanded}
@@ -1187,6 +1332,8 @@ function GamePlay() {
         maxPlayers={10}
         onlinePlayers={onlinePlayers}
         connectionStatus={connectionStatus}
+        isVerifiedOwner={isVerifiedOwner}
+        ownerPlayerActivity={isVerifiedOwner ? ownerPlayerActivity : []}
         canInitiateVoiceCall={
           connectionStatus === 'connected' &&
           (voiceCallState.phase === 'idle' || voiceCallState.phase === 'ended')
@@ -1350,10 +1497,11 @@ function GamePlay() {
         onDismissMerchantGuide={() => gameManagerRef.current?.worldScene?.dismissMerchantGuide()}
       />
 
-      {/* 4. Mobile Virtual Joystick & Touch [E] Control */}
+      {/* 4. Mobile Virtual Joystick, Jump & Touch [E] Controls */}
       <MobileControls
         onJoystickMove={handleJoystickMove}
         onInteract={handleTriggerAction}
+        onJump={handleTriggerJump}
         hasNearbyInteraction={Boolean(interactionPrompt || fishingHudState?.active)}
         isBuildMode={isBuildActive}
         isModalOpen={isAnyOverlayOpen}
@@ -1651,6 +1799,21 @@ function GamePlay() {
         />
       )}
 
+      {/* 11A-2. 7-Day Daily Login Reward Modal (Compact Wood/Parchment, disappears after Day 7 completion) */}
+      {activeModal === 'daily_reward' && dailyRewardState && !dailyRewardState.isCompleted && (
+        <DailyRewardModal
+          state={dailyRewardState}
+          coins={coins}
+          isClaiming={isClaimingDailyReward}
+          feedback={dailyRewardFeedback}
+          onClaim={handleClaimDailyReward}
+          onClose={() => {
+            setActiveModal(null);
+            setDailyRewardFeedback(null);
+          }}
+        />
+      )}
+
       {/* 11B. Placement Shortage / Land Ownership Rejection Notice */}
       {placementNotice && (
         <div className="fixed top-20 left-1/2 -translate-x-1/2 z-50 max-w-md w-[92%] pointer-events-none">
@@ -1682,6 +1845,10 @@ function GamePlay() {
           targetTileScreenAnchor={buildTargetScreenAnchor}
           isTouchMode={isTouchMode}
           ownedBuildingAtTile={placementStatus.ownedBuildingAtTile}
+          isPinned={placementStatus.isPinned}
+          onUnpin={() => {
+            gameManagerRef.current?.unpinBuildPlacement();
+          }}
           onManageExisting={(building) => {
             handleCancelBuildMode();
             setSelectedManageBuilding(building);
