@@ -781,6 +781,28 @@ async function runTests(): Promise<void> {
     assertEqual(buyTrade?.payload?.ok, true, 'Smoke: Staging DO shop buy succeeded');
     assertEqual(buyTrade?.payload?.balance, 17, 'Smoke: Staging DO Gold reduced from 25 to 17');
 
+    // Seed lot_a1_e ownership for uid_test_1 before placing fence_wood at (50, 50)
+    await h.storage.put('landParcelOwners', {
+      lot_a1_e: {
+        parcelId: 'lot_a1_e',
+        ownerId: 'uid_test_1',
+        ownerName: 'SmokeTester',
+        purchasedAt: 1000,
+        pricePaid: 450,
+        grantedReason: 'purchased',
+      },
+    });
+    (h.room as any).landParcelService?.hydrateFromStorage({
+      lot_a1_e: {
+        parcelId: 'lot_a1_e',
+        ownerId: 'uid_test_1',
+        ownerName: 'SmokeTester',
+        purchasedAt: 1000,
+        pricePaid: 450,
+        grantedReason: 'purchased',
+      },
+    });
+
     // Place purchased fence_wood on buildable tile (50, 50)
     await (h.room as any).handleClientMessage(ws1.socket, {
       type: 'c:build_request',

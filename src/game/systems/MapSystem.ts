@@ -10,9 +10,13 @@ import {
   LOWER_FOREST_POND_CONFIG,
   MAP_CONFIG,
   SCENIC_FISHING_PIERS,
+  SOUTH_MEADOW_POND_CONFIG,
+  SW_GLADE_POND_CONFIG,
   TOWN_PROTECTED_BOUNDS,
+  WEST_LAGOON_CONFIG,
   ZONES,
 } from '../constants';
+import { isTileInNaturePark, NATURE_PARK_BOUNDS } from '../data/NatureParkConfig';
 import { TileType, ZoneDefinition } from '../types';
 
 export type RiverZoneKind = 'pool' | 'run' | 'riffle' | 'cascade';
@@ -176,8 +180,8 @@ export class MapSystem {
   }
 
   /**
-   * Generates the asymmetrically expanded 152x120 world map (tx: -32..119, ty: 0..119)
-   * preserving every existing coordinate, landmark, farm plot, and Homestead lot unshifted.
+   * Generates the asymmetrically expanded 184x185 world map (tx: -64..119, ty: 0..184)
+   * preserving every existing coordinate, landmark, farm plot, river, and Homestead lot unshifted.
    */
   private generateWorld(): void {
     this.tiles = [];
@@ -353,7 +357,65 @@ export class MapSystem {
       }
     }
 
-    // 4. Towering Mountain Ridges & Cliff Plateaus (Northern & Western Mountain Rim)
+    // 3C. Expansion Lakes & Scenic Ponds (West Sunset Lagoon, SW Glade Pond, South Meadow Pond, Park Pond)
+    const carveOrganicPond = (
+      cx: number,
+      cy: number,
+      rx: number,
+      ry: number,
+      phase: number,
+      withSand = true
+    ) => {
+      const minX = Math.floor(cx - rx - 3);
+      const maxX = Math.ceil(cx + rx + 3);
+      const minY = Math.floor(cy - ry - 3);
+      const maxY = Math.ceil(cy + ry + 3);
+      for (let y = minY; y <= maxY; y++) {
+        for (let x = minX; x <= maxX; x++) {
+          if (!this.isTileInBounds(x, y)) continue;
+          const angle = Math.atan2(y - cy, x - cx);
+          const wobble =
+            Math.sin(angle * 3 + phase) * 0.75 + Math.cos(angle * 4 - phase * 0.6) * 0.45;
+          const normDist = Math.hypot(
+            (x - cx) / Math.max(1.5, rx + wobble),
+            (y - cy) / Math.max(1.5, ry + wobble * 0.65)
+          );
+          if (normDist <= 0.86) {
+            this.setTile(x, y, 'water');
+            this.setCollision(x, y, true);
+            this.setWaterDepth(x, y, Math.max(0.14, Math.min(1, 1 - normDist / 0.86)));
+          } else if (withSand && normDist <= 1.07 && this.getTile(x, y) !== 'water') {
+            this.setTile(x, y, 'sand');
+          }
+        }
+      }
+    };
+
+    carveOrganicPond(
+      WEST_LAGOON_CONFIG.centerX,
+      WEST_LAGOON_CONFIG.centerY,
+      WEST_LAGOON_CONFIG.radiusX,
+      WEST_LAGOON_CONFIG.radiusY,
+      0.8
+    );
+    carveOrganicPond(
+      SW_GLADE_POND_CONFIG.centerX,
+      SW_GLADE_POND_CONFIG.centerY,
+      SW_GLADE_POND_CONFIG.radiusX,
+      SW_GLADE_POND_CONFIG.radiusY,
+      1.7
+    );
+    carveOrganicPond(
+      SOUTH_MEADOW_POND_CONFIG.centerX,
+      SOUTH_MEADOW_POND_CONFIG.centerY,
+      SOUTH_MEADOW_POND_CONFIG.radiusX,
+      SOUTH_MEADOW_POND_CONFIG.radiusY,
+      2.4
+    );
+    // Ornamental Woodland Pond inside South Nature Park East Glade (tx: 79..83, ty: 129..133)
+    carveOrganicPond(81.5, 131, 2.2, 1.75, 0.35, true);
+
+    // 4. Towering Mountain Ridges & Cliff Plateaus (Northern, Western, & Southern Mountain Rims)
     for (let y = 0; y <= 6; y++) {
       for (let x = this.minX; x <= this.maxX; x++) {
         const isPass = (x >= 29 && x <= 32) || (x >= 60 && x <= 63) || (x >= 92 && x <= 95);
@@ -367,13 +429,27 @@ export class MapSystem {
       }
     }
 
-    // Subtle Western Highland Cliff Rim (tx -32..-29, ty 0..108) framing Western Commons
-    for (let y = 0; y <= 108; y++) {
+    // Western Highland Cliff Rim along true west border (tx -64..-61, ty 0..maxY)
+    for (let y = 0; y <= this.maxY; y++) {
       const cliffSpan = Math.floor(2 + Math.sin(y * 0.28) * 1.1 + Math.cos(y * 0.13) * 0.7);
       for (let x = this.minX; x < this.minX + cliffSpan; x++) {
         if (this.getTile(x, y) === 'grass') {
           this.setTile(x, y, 'cliff');
           this.setCollision(x, y, true);
+        }
+      }
+    }
+
+    // Southern Valley Rim framing the expanded southern frontier (ty maxY-3..maxY)
+    for (let y = this.maxY - 3; y <= this.maxY; y++) {
+      for (let x = this.minX; x <= this.maxX; x++) {
+        const isSouthPass = (x >= 29 && x <= 32) || (x >= 69 && x <= 72);
+        if (!isSouthPass) {
+          const ridgeDepth = Math.floor(1 + Math.abs(Math.sin(x * 0.27)) * 2.1);
+          if (this.maxY - y <= ridgeDepth && this.getTile(x, y) === 'grass') {
+            this.setTile(x, y, 'cliff');
+            this.setCollision(x, y, true);
+          }
         }
       }
     }
@@ -433,7 +509,7 @@ export class MapSystem {
         (p) => wx >= p.bounds.minX - 1 && wx <= p.bounds.maxX + 1 && wy >= p.bounds.minY - 1 && wy <= p.bounds.maxY + 1
       );
 
-    for (let wy = 46; wy <= this.maxY; wy++) {
+    for (let wy = 46; wy <= Math.min(this.maxY, 119); wy++) {
       for (let wx = 32; wx <= this.maxX; wx++) {
         if (isInsideProtectedFarmPlot(wx, wy)) continue;
 
@@ -812,6 +888,112 @@ export class MapSystem {
         }
       }
     }
+
+    // 12. West & South Expansion Roads, Scenic Lagoon Loops & South Nature Park (Step 77)
+    // A. West Main Road Continuation (-54..-19, y=30..31) & Sunset Lagoon West Avenue
+    for (let x = -54; x <= -19; x++) {
+      this.carveRoadTile(x, 30, 'main');
+      this.carveRoadTile(x, 31, 'main');
+    }
+    for (let y = 32; y <= 76; y++) {
+      this.carveRoadTile(-54, y, 'trail');
+      this.carveRoadTile(-53, y, 'trail');
+    }
+    // Lagoon shore overlook spur
+    for (let x = -53; x <= -50; x++) {
+      this.carveRoadTile(x, 64, 'trail');
+    }
+    // Reconnect West Lagoon southern road (-53..-22, y=75..76) into Sunset Pier & South Main
+    for (let x = -53; x <= -22; x++) {
+      this.carveRoadTile(x, 75, 'trail');
+    }
+    // Southwest Glade Road & Pond spur
+    for (let y = 76; y <= 142; y++) {
+      this.carveRoadTile(-48, y, 'trail');
+    }
+    for (let x = -48; x <= -44; x++) {
+      this.carveRoadTile(x, 132, 'trail');
+    }
+    for (let x = -48; x <= 48; x++) {
+      this.carveRoadTile(x, 142, 'trail');
+    }
+
+    // B. South Main Road Extension (x=30..31, y=109..176) + South Meadow Pond spur + South Frontier Avenue
+    for (let y = 109; y <= 176; y++) {
+      this.carveRoadTile(30, y, 'main');
+      this.carveRoadTile(31, y, 'main');
+    }
+    for (let x = 27; x <= 29; x++) {
+      this.carveRoadTile(x, 156, 'trail');
+    }
+    for (let x = -36; x <= 104; x++) {
+      this.carveRoadTile(x, 166, 'trail');
+    }
+
+    // C. Compact Organic South Nature Park Woodland Paths & Homestead Connectors (tx: 50..90, ty: 116..142)
+    // West playground woodland trail curving softly from Homestead x=56 into Playground Glade & south clearing
+    for (let y = 112; y <= 125; y++) {
+      this.carveRoadTile(56, y, 'trail');
+    }
+    for (let y = 125; y <= 126; y++) {
+      this.carveRoadTile(57, y, 'trail');
+    }
+    for (let x = 55; x <= 62; x++) {
+      this.carveRoadTile(x, 131, 'trail');
+    }
+    this.carveRoadTile(55, 127, 'trail');
+    this.carveRoadTile(55, 128, 'trail');
+    this.carveRoadTile(55, 129, 'trail');
+    this.carveRoadTile(55, 130, 'trail');
+    for (let y = 132; y <= 137; y++) {
+      this.carveRoadTile(56, y, 'trail');
+    }
+    for (let x = 57; x <= 70; x++) {
+      this.carveRoadTile(x, 137, 'trail');
+    }
+
+    // Central entrance from Homestead (x=70..71) curving organically around lush grassy fountain clearing (no blocky cobble!)
+    for (let y = 112; y <= 122; y++) {
+      this.carveRoadTile(70, y, 'main');
+      this.carveRoadTile(71, y, 'main');
+    }
+    for (let x = 66; x <= 72; x++) {
+      this.carveRoadTile(x, 122, 'trail');
+    }
+    for (let y = 123; y <= 137; y++) {
+      const curveX = y >= 127 && y <= 132 ? 66 : 67;
+      this.carveRoadTile(curveX, y, 'trail');
+    }
+    // Exit south cleanly through Southern Woodland Gate down to South Frontier Avenue (y=166)
+    for (let y = 137; y <= 166; y++) {
+      this.carveRoadTile(70, y, 'main');
+      this.carveRoadTile(71, y, 'main');
+    }
+
+    // East pondside curve entering from Homestead x=84, weaving by Gazebo & Pond Deck back to Central Path
+    for (let y = 112; y <= 124; y++) {
+      this.carveRoadTile(84, y, 'trail');
+    }
+    for (let x = 78; x <= 84; x++) {
+      this.carveRoadTile(x, 125, 'trail');
+    }
+    for (let y = 126; y <= 133; y++) {
+      this.carveRoadTile(77, y, 'trail');
+    }
+    for (let x = 71; x <= 77; x++) {
+      this.carveRoadTile(x, 133, 'trail');
+    }
+    // Gentle West Commons <-> Park footpath connector just south of playground glade
+    this.carveRoadTile(49, 142, 'trail');
+    this.carveRoadTile(50, 142, 'trail');
+    this.carveRoadTile(50, 141, 'trail');
+    this.carveRoadTile(51, 141, 'trail');
+    this.carveRoadTile(52, 141, 'trail');
+    for (let x = 52; x <= 56; x++) {
+      this.carveRoadTile(x, 138, 'trail');
+    }
+    this.carveRoadTile(52, 139, 'trail');
+    this.carveRoadTile(52, 140, 'trail');
   }
 
   /**
@@ -919,6 +1101,13 @@ export class MapSystem {
       ty <= TOWN_PROTECTED_BOUNDS.maxY
     ) {
       return { allowed: false, reason: 'မြို့လယ်ရွာနှင့် အများပြည်သူနေရာတွင် ဆောက်လုပ်ခွင့်မရှိပါ' };
+    }
+
+    if (isTileInNaturePark(tx, ty)) {
+      return {
+        allowed: false,
+        reason: 'တောင်ဘက် သဘာဝဥယျာဉ် (South Nature Park) အများပြည်သူနေရာတွင် ဆောက်လုပ်ခွင့်မရှိပါ',
+      };
     }
 
     if (

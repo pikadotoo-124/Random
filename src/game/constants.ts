@@ -19,17 +19,18 @@ import {
   ZoneDefinition,
 } from './types';
 import { CROP_CATALOG_LIST } from './farming/cropCatalog';
+import { NATURE_PARK_BOUNDS } from './data/NatureParkConfig';
 
 export const MAP_CONFIG = {
-  MIN_X: -32,
+  MIN_X: -64,
   MAX_X: 119,
   MIN_Y: 0,
-  MAX_Y: 119,
-  WIDTH: 152, // tx: -32..119 (Asymmetrical Westward Expansion preserving 0..119)
-  HEIGHT: 120, // ty: 0..119 (Zero expansion south of Silverbrook Creek)
+  MAX_Y: 184,
+  WIDTH: 184, // tx: -64..119 (Westward Expansion preserving -32..119)
+  HEIGHT: 185, // ty: 0..184 (Southward Expansion preserving 0..119 & Silverbrook Creek)
   TILE_WIDTH: 64,
   TILE_HEIGHT: 32,
-  ORIGIN_X: 152 * 32, // Horizontal offset keeping all tiles (-32..119, 0..119) at positive X
+  ORIGIN_X: 256 * 32, // Horizontal offset keeping all tiles (-64..119, 0..184) at positive X
   ORIGIN_Y: 100,
 };
 
@@ -320,6 +321,33 @@ export const LOWER_FOREST_POND_CONFIG = {
   centerY: 98,
   radiusX: 6.2,
   radiusY: 4.4,
+} as const;
+
+export const WEST_LAGOON_CONFIG = {
+  id: 'west_sunset_lagoon',
+  name: 'နေဝင်ဆည်းဆာ ရေအိုင် (West Sunset Lagoon)',
+  centerX: -43,
+  centerY: 64,
+  radiusX: 7.4,
+  radiusY: 5.8,
+} as const;
+
+export const SW_GLADE_POND_CONFIG = {
+  id: 'sw_glade_pond',
+  name: 'အနောက်တောင် ရေကြည်အိုင် (Southwest Glade Pond)',
+  centerX: -38,
+  centerY: 132,
+  radiusX: 5.8,
+  radiusY: 4.4,
+} as const;
+
+export const SOUTH_MEADOW_POND_CONFIG = {
+  id: 'south_meadow_pond',
+  name: 'တောင်ဘက် မြက်ခင်းရေကန် (South Meadow Pond)',
+  centerX: 20,
+  centerY: 156,
+  radiusX: 7.0,
+  radiusY: 5.0,
 } as const;
 
 export interface MushroomCatalogEntry {
@@ -1630,14 +1658,34 @@ export const ZONES: ZoneDefinition[] = [
     color: '#854d0e',
   },
   {
+    id: 'south_nature_park',
+    name: NATURE_PARK_BOUNDS.name,
+    description: 'ကစားကွင်း၊ ဒန်း၊ စီးဆော၊ လျှောစီး၊ ပန်းခြံခုံတန်းများနှင့် အပန်းဖြေမြက်ခင်းပြင် ပါဝင်သော အများပြည်သူ သဘာဝဥယျာဉ်။',
+    minX: NATURE_PARK_BOUNDS.minX,
+    minY: NATURE_PARK_BOUNDS.minY,
+    maxX: NATURE_PARK_BOUNDS.maxX,
+    maxY: NATURE_PARK_BOUNDS.maxY,
+    color: '#10b981',
+  },
+  {
     id: 'west_commons',
-    name: 'အနောက်ဘက် လွင်ပြင် (Western Commons)',
-    description: 'မြို့တော်အနောက်ဘက်နှင့် မှန်ကြည်ရေကန်တစ်ဝိုက်ရှိ စိမ်းလန်းသော တောတန်းနှင့် မြက်ခင်းလွင်ပြင်။',
-    minX: -32,
+    name: 'အနောက်ဘက် လွင်ပြင်နှင့် ကမ်းခြေ (Western Commons & Sunset Shores)',
+    description: 'မြို့တော်အနောက်ဘက်နှင့် နေဝင်ဆည်းဆာရေအိုင်တစ်ဝိုက်ရှိ စိမ်းလန်းသော တောတန်းနှင့် မြက်ခင်းလွင်ပြင်။',
+    minX: -64,
     minY: 0,
     maxX: 9,
-    maxY: 114,
+    maxY: 148,
     color: '#4d7c0f',
+  },
+  {
+    id: 'south_frontier',
+    name: 'တောင်ဘက် မြက်ခင်းနှင့် တောင်ခြေ (Southern Meadowlands)',
+    description: 'သဘာဝဥယျာဉ်တောင်ဘက်ရှိ ကျယ်ပြန့်သော စိမ်းလန်းမြက်ခင်းပြင်နှင့် တောင်ခြေလမ်းများ။',
+    minX: -64,
+    minY: 115,
+    maxX: 119,
+    maxY: 184,
+    color: '#16a34a',
   },
   {
     id: 'gathering_area',
@@ -1762,6 +1810,28 @@ export const ZONE_SIGNPOSTS: ZoneSignpostDef[] = [
     color: '#2dd4bf',
     facing: 'left',
     hint: 'အနောက်ဘက် တောအုပ်လမ်းအတိုင်း တောင်ဘက်တောအုပ်ရေကန်သို့',
+  },
+  {
+    id: 'sign_west_sunset_shores',
+    zoneId: 'west_commons',
+    tileX: -34,
+    tileY: 29,
+    label: '🌅 အနောက်ဘက် နေဝင်ဆည်းဆာရေအိုင် (West Sunset Lagoon)',
+    shortLabel: 'West Lagoon',
+    color: '#38bdf8',
+    facing: 'left',
+    hint: 'အနောက်ဘက်သို့ ဆက်လျှောက်ပါက နေဝင်ဆည်းဆာရေအိုင်နှင့် အနောက်တောင်လွင်ပြင်သို့',
+  },
+  {
+    id: 'sign_south_nature_park',
+    zoneId: 'south_nature_park',
+    tileX: 68,
+    tileY: 115,
+    label: '🌳 တောင်ဘက် သဘာဝဥယျာဉ် (South Nature Park)',
+    shortLabel: 'Nature Park',
+    color: '#34d399',
+    facing: 'right',
+    hint: 'တောင်ဘက်သို့: ကစားကွင်း (ဒန်း/စီးဆော/လျှောစီး)၊ ပန်းခြံနှင့် အပန်းဖြေကန်',
   },
 ];
 

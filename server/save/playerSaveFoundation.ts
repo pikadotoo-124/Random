@@ -1881,7 +1881,7 @@ export function buildHydratedClientBundleFromDO(params: {
 
   const personalBuildings: PlacedBuilding[] = Array.isArray(params.placedBuildings)
     ? params.placedBuildings
-        .filter((b) => b && (b.ownerId === uid || (!b.ownerId && b.placedBy === record.player.name)))
+        .filter((b) => b && typeof b.ownerId === 'string' && b.ownerId.trim() === uid)
         .map((b) => ({
           ...b,
           storage: Array.isArray(b.storage)

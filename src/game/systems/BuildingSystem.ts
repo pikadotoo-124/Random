@@ -4,7 +4,14 @@
  */
 
 import { getModularBuildingSpec } from '../data/BuildingCatalog';
-import { BuildingType, FarmCropTilesMap, FarmPlotOwnersMap, FenceRotation, PlacedBuilding } from '../types';
+import {
+  BuildingType,
+  FarmCropTilesMap,
+  FarmPlotOwnersMap,
+  FenceRotation,
+  LandParcelsMap,
+  PlacedBuilding,
+} from '../types';
 import { isTileInsideFarmPlot } from './FarmPlotOwnershipSystem';
 import {
   isFenceBuildingType,
@@ -23,6 +30,7 @@ import { MapSystem } from './MapSystem';
 export class BuildingSystem {
   public buildings: PlacedBuilding[];
   public farmPlotOwners: FarmPlotOwnersMap = {};
+  public landParcels: LandParcelsMap | null = null;
   public onUpdate?: () => void;
 
   constructor() {
@@ -31,6 +39,10 @@ export class BuildingSystem {
 
   public setFarmPlotOwners(owners: FarmPlotOwnersMap): void {
     this.farmPlotOwners = owners ? { ...owners } : {};
+  }
+
+  public setLandParcels(parcels: LandParcelsMap | null | undefined): void {
+    this.landParcels = parcels ? { ...parcels } : null;
   }
 
   public static getFootprint(type: BuildingType): { width: number; height: number } {
@@ -62,14 +74,11 @@ export class BuildingSystem {
     return mod as FenceRotation;
   }
 
-  public isPersonalBuilding(b: PlacedBuilding, uid?: string, playerName?: string): boolean {
+  public isPersonalBuilding(b: PlacedBuilding, uid?: string, _playerName?: string): boolean {
     if (!uid) return true;
-    if (b.ownerId) {
-      return b.ownerId === uid;
+    if (b.ownerId && b.ownerId.trim().length > 0) {
+      return b.ownerId.trim() === uid.trim();
     }
-    // Legacy save compatibility (before ownerId existed) — never allow strangers to claim
-    if (b.placedBy === uid) return true;
-    if (playerName && b.placedBy === playerName) return true;
     return false;
   }
 
@@ -196,7 +205,12 @@ export class BuildingSystem {
         { id: excludeBuildingId, type, tileX, tileY },
         options.ownerId,
         mapSystem,
-        { excludeBuildingId, farmPlotOwners: this.farmPlotOwners, crops: options.crops }
+        {
+          excludeBuildingId,
+          farmPlotOwners: this.farmPlotOwners,
+          landParcels: this.landParcels ?? undefined,
+          crops: options.crops,
+        }
       );
       if (!ownershipCheck.allowed) {
         return { valid: false, reason: ownershipCheck.reason };

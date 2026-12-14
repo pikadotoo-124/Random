@@ -11,7 +11,24 @@ import {
   ZONE_SIGNPOSTS,
 } from '../constants';
 import { LAKESIDE_DOUBLE_BENCHES } from '../data/LakesideBenches';
-import { BuildingType, FarmCropTilesMap, FarmPlotOwnersMap, PlacedBuilding } from '../types';
+import {
+  NATURE_PARK_BENCHES,
+  NATURE_PARK_PLAYGROUND,
+  NATURE_PARK_PROPS,
+} from '../data/NatureParkConfig';
+import {
+  canOwnerUseLandParcel,
+  getLandParcelsInFootprint,
+  HOMESTEAD_PARCELS,
+  isLegacyProtectedRecord,
+} from '../data/HomesteadParcels';
+import {
+  BuildingType,
+  FarmCropTilesMap,
+  FarmPlotOwnersMap,
+  LandParcelsMap,
+  PlacedBuilding,
+} from '../types';
 import {
   getFarmPlotAtTile,
   isTileInsideFarmPlot,
@@ -43,6 +60,9 @@ export type OwnershipValidationCode =
   | 'UNAUTHORIZED_OWNER'
   | 'FARM_PLOT_UNOWNED'
   | 'FARM_PLOT_NOT_OWNER'
+  | 'LAND_PARCEL_UNOWNED'
+  | 'LAND_PARCEL_NOT_OWNER'
+  | 'LAND_PARCEL_LEGACY_PROTECTED'
   | 'HOUSE_SIGN_NO_HOUSE'
   | 'HOUSE_SIGN_LIMIT_REACHED'
   | 'MAILBOX_LIMIT_REACHED'
@@ -173,11 +193,8 @@ export function canOwnerModifyBuilding(
   requesterUid?: string
 ): boolean {
   if (!requesterUid || requesterUid.trim().length === 0) return false;
-  if (b.ownerId && b.ownerId.trim().length > 0) {
-    return b.ownerId === requesterUid;
-  }
-  // Legacy buildings without ownerId remain read-only/protected against strangers
-  return b.placedBy === requesterUid;
+  if (!b.ownerId || b.ownerId.trim().length === 0) return false;
+  return b.ownerId.trim() === requesterUid.trim();
 }
 
 /**
@@ -233,6 +250,17 @@ export function createAuthoritativeServerMap(): MapSystem {
   for (const bench of LAKESIDE_DOUBLE_BENCHES) {
     map.setProtectedProp(bench.tileX, bench.tileY, true);
   }
+  for (const prop of NATURE_PARK_PROPS) {
+    if (prop.protectedProp) {
+      map.setProtectedProp(prop.tx, prop.ty, true);
+    }
+  }
+  for (const ride of NATURE_PARK_PLAYGROUND) {
+    map.setProtectedProp(ride.tx, ride.ty, true);
+  }
+  for (const parkBench of NATURE_PARK_BENCHES) {
+    map.setProtectedProp(parkBench.tileX, parkBench.tileY, true);
+  }
   for (const farmKey of FARM_LANDMARK_OCCUPIED_TILES) {
     const [fx, fy] = farmKey.split('_').map(Number);
     if (Number.isFinite(fx) && Number.isFinite(fy)) {
@@ -243,6 +271,9 @@ export function createAuthoritativeServerMap(): MapSystem {
     if (plot.signTile) {
       map.setProtectedProp(plot.signTile.x, plot.signTile.y, true);
     }
+  }
+  for (const parcel of HOMESTEAD_PARCELS) {
+    map.setProtectedProp(parcel.signTile.x, parcel.signTile.y, true);
   }
   return map;
 }
@@ -437,7 +468,12 @@ export function validateServerOrClientBuild(
   },
   requesterUid: string | undefined,
   mapSystem: MapSystem,
-  options?: { excludeBuildingId?: string; farmPlotOwners?: FarmPlotOwnersMap; crops?: FarmCropTilesMap }
+  options?: {
+    excludeBuildingId?: string;
+    farmPlotOwners?: FarmPlotOwnersMap;
+    landParcels?: LandParcelsMap;
+    crops?: FarmCropTilesMap;
+  }
 ): OwnershipCheckResult {
   if (!requesterUid || requesterUid.trim().length === 0) {
     return {
@@ -577,48 +613,92 @@ export function validateServerOrClientBuild(
     }
   }
 
-  // 3. Enforce Homestead Player Land Ownership boundaries (yards, enclosed fences, legacy buildings)
-  const preClaims = computeOwnershipClaims(filteredExisting, mapSystem);
-  for (let dy = 0; dy < fp.height; dy++) {
-    for (let dx = 0; dx < fp.width; dx++) {
-      const tx = candidate.tileX + dx;
-      const ty = candidate.tileY + dy;
-      const claimOwner = preClaims.tileOwners.get(`${tx}_${ty}`);
-      if (claimOwner && claimOwner !== requesterUid) {
+  // 3. Enforce Homestead Land Ownership boundaries:
+  // When authoritative Land Parcels state is active, require full footprint inside a single owned parcel;
+  // otherwise fall back cleanly to enclosure-based ownership checks for standalone legacy tests.
+  if (options?.landParcels !== undefined) {
+    const parcelCoverage = getLandParcelsInFootprint(candidate.tileX, candidate.tileY, fp.width, fp.height);
+    if (parcelCoverage.parcels.length === 0) {
+      return {
+        allowed: false,
+        code: 'LAND_PARCEL_UNOWNED',
+        reason: 'ဝယ်ယူပိုင်ဆိုင်ထားသော မြေကွက်အတွင်း၌သာ ဆောက်လုပ်နိုင်ပါသည် (မြေကွက်ဆိုင်းဘုတ်တွင် Gold ဖြင့် ဝယ်ယူပါ)',
+      };
+    }
+    for (const parcel of parcelCoverage.parcels) {
+      const record = options.landParcels[parcel.id];
+      if (!record) {
         return {
           allowed: false,
-          code: 'CLAIMED_BY_OTHER',
-          reason: 'ဤမြေကွက်သည် အခြားကစားသမားပိုင် ခြံဝင်း/အိမ်မြေဖြစ်နေပါသည်',
+          code: 'LAND_PARCEL_UNOWNED',
+          reason: `${parcel.label} ကို ဝယ်ယူရသေးခြင်းမရှိပါ (ဆိုင်းဘုတ်တွင် 🪙 ${parcel.purchasePrice.toLocaleString()} Gold ဖြင့် ဝယ်ယူပါ)`,
+        };
+      }
+      if (isLegacyProtectedRecord(record)) {
+        return {
+          allowed: false,
+          code: 'LAND_PARCEL_LEGACY_PROTECTED',
+          reason: `${parcel.label} သည် မူလကစားသမားပိုင် မြေကွက် (Legacy Protected) ဖြစ်သောကြောင့် ဆောက်လုပ်ခွင့်မရှိပါ`,
+        };
+      }
+      if (!canOwnerUseLandParcel(record, requesterUid)) {
+        return {
+          allowed: false,
+          code: 'LAND_PARCEL_NOT_OWNER',
+          reason: `${parcel.label} သည် ${record.ownerName} ပိုင်ဆိုင်သော မြေကွက်ဖြစ်ပါသည်`,
         };
       }
     }
-  }
-
-  // 4. Simulate post-build claims to enforce fair per-player max claim cap
-  if (isHouseBuildingType(candidate.type) || isFenceBuildingType(candidate.type)) {
-    const simulated: PlacedBuilding[] = [
-      ...filteredExisting,
-      {
-        id: candidate.id || '__candidate__',
-        type: candidate.type,
-        tileX: candidate.tileX,
-        tileY: candidate.tileY,
-        width: fp.width,
-        height: fp.height,
-        ownerId: requesterUid,
-        placedBy: requesterUid,
-        createdAt: Date.now(),
-      },
-    ];
-    const postClaims = computeOwnershipClaims(simulated, mapSystem);
-    const ownerTileCount = postClaims.ownerTiles.get(requesterUid)?.size ?? 0;
-    const prevCount = preClaims.ownerTiles.get(requesterUid)?.size ?? 0;
-    if (ownerTileCount > MAX_CLAIM_TILES_PER_OWNER && ownerTileCount >= prevCount) {
+    if (parcelCoverage.hasUncoveredTile || parcelCoverage.parcels.length > 1) {
       return {
         allowed: false,
-        code: 'MAX_CLAIM_EXCEEDED',
-        reason: `ကစားသမားတစ်ဦး ပိုင်ဆိုင်နိုင်သော မြေကွက်အကျယ် (${MAX_CLAIM_TILES_PER_OWNER} tiles) ပြည့်နေပါပြီ`,
+        code: 'OUT_OF_ZONE',
+        reason: 'မြေကွက်နယ်နိမိတ်အစပ် (Parcel Border) ကို ကျော်လွန်၍ ဆောက်လုပ်ခွင့်မရှိပါ',
       };
+    }
+  } else {
+    const preClaims = computeOwnershipClaims(filteredExisting, mapSystem);
+    for (let dy = 0; dy < fp.height; dy++) {
+      for (let dx = 0; dx < fp.width; dx++) {
+        const tx = candidate.tileX + dx;
+        const ty = candidate.tileY + dy;
+        const claimOwner = preClaims.tileOwners.get(`${tx}_${ty}`);
+        if (claimOwner && claimOwner !== requesterUid) {
+          return {
+            allowed: false,
+            code: 'CLAIMED_BY_OTHER',
+            reason: 'ဤမြေကွက်သည် အခြားကစားသမားပိုင် ခြံဝင်း/အိမ်မြေဖြစ်နေပါသည်',
+          };
+        }
+      }
+    }
+
+    // 4. Simulate post-build claims to enforce fair per-player max claim cap
+    if (isHouseBuildingType(candidate.type) || isFenceBuildingType(candidate.type)) {
+      const simulated: PlacedBuilding[] = [
+        ...filteredExisting,
+        {
+          id: candidate.id || '__candidate__',
+          type: candidate.type,
+          tileX: candidate.tileX,
+          tileY: candidate.tileY,
+          width: fp.width,
+          height: fp.height,
+          ownerId: requesterUid,
+          placedBy: requesterUid,
+          createdAt: Date.now(),
+        },
+      ];
+      const postClaims = computeOwnershipClaims(simulated, mapSystem);
+      const ownerTileCount = postClaims.ownerTiles.get(requesterUid)?.size ?? 0;
+      const prevCount = preClaims.ownerTiles.get(requesterUid)?.size ?? 0;
+      if (ownerTileCount > MAX_CLAIM_TILES_PER_OWNER && ownerTileCount >= prevCount) {
+        return {
+          allowed: false,
+          code: 'MAX_CLAIM_EXCEEDED',
+          reason: `ကစားသမားတစ်ဦး ပိုင်ဆိုင်နိုင်သော မြေကွက်အကျယ် (${MAX_CLAIM_TILES_PER_OWNER} tiles) ပြည့်နေပါပြီ`,
+        };
+      }
     }
   }
 

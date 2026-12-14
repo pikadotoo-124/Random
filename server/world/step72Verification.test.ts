@@ -648,6 +648,24 @@ async function testLiveServerWebSocketAndDOParity(): Promise<void> {
       ownedClothing: [],
       source: 'test' as any,
     }),
+    initialLandParcels: {
+      lot_b2_w: {
+        parcelId: 'lot_b2_w',
+        ownerId: 'uid_live_bob',
+        ownerName: 'LiveBob',
+        purchasedAt: 1000,
+        pricePaid: 450,
+        grantedReason: 'purchased',
+      },
+      lot_b2_e: {
+        parcelId: 'lot_b2_e',
+        ownerId: 'uid_live_charlie',
+        ownerName: 'LiveCharlie',
+        purchasedAt: 1000,
+        pricePaid: 500,
+        grantedReason: 'purchased',
+      },
+    },
   });
 
   const addr = srv.server.address();

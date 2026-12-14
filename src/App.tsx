@@ -17,6 +17,7 @@ import { DailyRewardModal } from './components/DailyRewardModal';
 import { FarmPlotPurchaseModal } from './components/FarmPlotPurchaseModal';
 import { FoodCraftingModal } from './components/FoodCraftingModal';
 import { InventoryModal } from './components/InventoryModal';
+import { LandParcelModal } from './components/LandParcelModal';
 import { LoginScreen } from './components/LoginScreen';
 import { MailboxModal } from './components/MailboxModal';
 import { MobileControls } from './components/MobileControls';
@@ -73,6 +74,8 @@ import {
   FarmPlotOwnersMap,
   FarmPlotWaterStateMap,
   FenceRotation,
+  LandParcelDefinition,
+  LandParcelsMap,
   MerchantGuideInfo,
   PlacedBuilding,
   PlayerProfile,
@@ -195,7 +198,9 @@ function GamePlay() {
     message: string;
   } | null>(null);
   const [selectedFarmPlot, setSelectedFarmPlot] = useState<FarmPlotDefinition | null>(null);
+  const [selectedLandParcel, setSelectedLandParcel] = useState<LandParcelDefinition | null>(null);
   const [farmPlotOwners, setFarmPlotOwners] = useState<FarmPlotOwnersMap>({});
+  const [landParcels, setLandParcels] = useState<LandParcelsMap>({});
   const [farmPlotWaterState, setFarmPlotWaterState] = useState<FarmPlotWaterStateMap>({});
   const [farmCropTiles, setFarmCropTiles] = useState<FarmCropTilesMap>({});
   const [activeSeedItemId, setActiveSeedItemId] = useState<CropSeedItemId | null>(null);
@@ -622,6 +627,9 @@ function GamePlay() {
         if (syncState?.farmPlotOwners) {
           setFarmPlotOwners({ ...syncState.farmPlotOwners });
         }
+        if (syncState?.landParcels) {
+          setLandParcels({ ...syncState.landParcels });
+        }
         if (syncState?.farmPlotWaterState) {
           setFarmPlotWaterState({ ...syncState.farmPlotWaterState });
         }
@@ -645,6 +653,18 @@ function GamePlay() {
       gm.networkSystem.on('farm_plot_purchase_result', (evt) => {
         if (evt.payload?.ok && evt.payload?.owner && evt.payload?.plotId) {
           setFarmPlotOwners({ ...gm.networkSystem.farmPlotOwners });
+        }
+      }),
+      gm.networkSystem.on('land_parcels_updated', (evt) => {
+        if (evt.payload?.landParcels) {
+          setLandParcels({ ...evt.payload.landParcels });
+        } else {
+          setLandParcels({ ...gm.networkSystem.landParcels });
+        }
+      }),
+      gm.networkSystem.on('land_parcel_purchase_result', (evt) => {
+        if (evt.payload?.ok) {
+          setLandParcels({ ...gm.networkSystem.landParcels });
         }
       }),
       gm.networkSystem.on('farm_water_sync', () => {
@@ -797,6 +817,13 @@ function GamePlay() {
       }),
     ];
 
+    gm.onLandParcelsChanged = (nextParcels) => {
+      setLandParcels({ ...nextParcels });
+    };
+    if (Object.keys(gm.networkSystem.landParcels || {}).length > 0) {
+      setLandParcels({ ...gm.networkSystem.landParcels });
+    }
+
     // Hook up scene callbacks immediately
     if (gm.worldScene) {
       gm.worldScene.onInteractionChange = (prompt) => {
@@ -890,6 +917,10 @@ function GamePlay() {
 
       gm.worldScene.onSelectFarmPlot = (plot) => {
         setSelectedFarmPlot(plot);
+      };
+
+      gm.worldScene.onSelectLandParcel = (parcel) => {
+        setSelectedLandParcel(parcel);
       };
 
       gm.worldScene.onSelectRemotePlayer = (peer) => {
@@ -1083,6 +1114,7 @@ function GamePlay() {
         selectedManageBuilding ||
         selectedMailboxBuilding ||
         selectedFarmPlot ||
+        selectedLandParcel ||
         isWaterConfirmOpen ||
         roomFullNotice ||
         kickedNotice
@@ -1095,6 +1127,7 @@ function GamePlay() {
     selectedManageBuilding,
     selectedMailboxBuilding,
     selectedFarmPlot,
+    selectedLandParcel,
     isWaterConfirmOpen,
     roomFullNotice,
     kickedNotice,
@@ -1128,6 +1161,7 @@ function GamePlay() {
           selectedManageBuilding ||
           selectedMailboxBuilding ||
           selectedFarmPlot ||
+          selectedLandParcel ||
           isWaterConfirmOpen ||
           roomFullNotice ||
           kickedNotice
@@ -1148,6 +1182,7 @@ function GamePlay() {
           !selectedManageBuilding &&
           !selectedMailboxBuilding &&
           !selectedFarmPlot &&
+          !selectedLandParcel &&
           !isWaterConfirmOpen &&
           !roomFullNotice
         ) {
@@ -1158,6 +1193,8 @@ function GamePlay() {
         if (isWaterConfirmOpen) {
           setIsWaterConfirmOpen(false);
           setWaterBatchFeedback(null);
+        } else if (selectedLandParcel) {
+          setSelectedLandParcel(null);
         } else if (selectedFarmPlot) {
           setSelectedFarmPlot(null);
         } else if (selectedMailboxBuilding) {
@@ -1186,6 +1223,7 @@ function GamePlay() {
     selectedManageBuilding,
     selectedMailboxBuilding,
     selectedFarmPlot,
+    selectedLandParcel,
     isWaterConfirmOpen,
     selectiveWateringState?.active,
     roomFullNotice,
@@ -1210,6 +1248,7 @@ function GamePlay() {
       selectedManageBuilding ||
       selectedMailboxBuilding ||
       selectedFarmPlot ||
+      selectedLandParcel ||
       isWaterConfirmOpen ||
       roomFullNotice ||
       kickedNotice
@@ -1709,6 +1748,7 @@ function GamePlay() {
           mapSystem={gameManagerRef.current.mapSystem}
           placedBuildings={gameManagerRef.current.buildingSystem.buildings}
           farmPlotOwners={farmPlotOwners}
+          landParcels={landParcels}
           currentUserId={user?.uid}
           resourceNodes={gameManagerRef.current.resourceSystem.nodes}
           onlinePlayers={onlinePlayers}
@@ -1866,6 +1906,7 @@ function GamePlay() {
         !activeModal &&
         !selectedManageBuilding &&
         !selectedFarmPlot &&
+        !selectedLandParcel &&
         !isWaterConfirmOpen &&
         gameManagerRef.current && (() => {
           const seedSpec = getCropBySeedItemId(activeSeedItemId);
@@ -2288,6 +2329,23 @@ function GamePlay() {
           />
         );
       })()}
+
+      {/* 15. Homestead Land Ownership & Gold Purchase Modal */}
+      {selectedLandParcel && gameManagerRef.current && (
+        <LandParcelModal
+          parcel={selectedLandParcel}
+          owner={landParcels[selectedLandParcel.id]}
+          currentUserId={user?.uid}
+          playerCoins={coins}
+          connectionStatus={connectionStatus}
+          onPurchase={(parcelId) => gameManagerRef.current!.buyLandParcel(parcelId)}
+          onOpenBuildMenu={() => {
+            setSelectedLandParcel(null);
+            setActiveModal('building');
+          }}
+          onClose={() => setSelectedLandParcel(null)}
+        />
+      )}
     </div>
   );
 }

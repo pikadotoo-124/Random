@@ -464,8 +464,8 @@ function testEconomyPricesRecipesAndNightMushrooms(): void {
 
 function testBuildingAnchorsAndSaveVersion(): void {
   assert.equal(CURRENT_SAVE_VERSION, 2);
-  assert.equal(MAP_CONFIG.WIDTH, 152);
-  assert.equal(MAP_CONFIG.HEIGHT, 120);
+  assert.equal(MAP_CONFIG.WIDTH, 184);
+  assert.equal(MAP_CONFIG.HEIGHT, 185);
 
   const buildingKinds = [
     'house_small',

@@ -4,6 +4,13 @@
  */
 
 import type { BuildingType, PlacedBuilding } from '../types';
+import {
+  NATURE_PARK_BENCHES,
+  NATURE_PARK_REST_PLATFORMS,
+  PLAYGROUND_SEAT_DEFS,
+  type PlaygroundAttractionKind,
+  type SeatOffsetSpec,
+} from './NatureParkConfig';
 
 export interface LakesideDoubleBenchDef {
   id: string;
@@ -24,9 +31,13 @@ export interface TwoSeaterBenchDef {
   tileX: number;
   tileY: number;
   facing: 'down' | 'left' | 'right' | 'up';
-  seatOffsets: readonly [{ dx: number; dy: number }, { dx: number; dy: number }];
+  seatOffsets: ReadonlyArray<SeatOffsetSpec>;
   kind: 'lakeside' | 'world' | 'placed';
   originY?: number;
+  maxOccupants?: number;
+  playgroundKind?: PlaygroundAttractionKind;
+  isPlatform?: boolean;
+  textureKey?: string;
 }
 
 /**
@@ -308,6 +319,16 @@ export const FIXED_BENCH_BY_ID = new Map<string, TwoSeaterBenchDef>(
   ALL_FIXED_BENCHES.map((b) => [b.id, b])
 );
 
+export const ALL_PARK_BENCHES_AND_RIDES: readonly TwoSeaterBenchDef[] = [
+  ...NATURE_PARK_BENCHES,
+  ...PLAYGROUND_SEAT_DEFS,
+  ...NATURE_PARK_REST_PLATFORMS,
+];
+
+export const PARK_BENCH_OR_RIDE_BY_ID = new Map<string, TwoSeaterBenchDef>(
+  ALL_PARK_BENCHES_AND_RIDES.map((b) => [b.id, b])
+);
+
 export function isSeatableBuildingType(type: BuildingType): boolean {
   return type === 'decor_bench' || type === 'decor_stone_bench' || type === 'decor_picnic_set';
 }
@@ -368,6 +389,8 @@ export function resolveBenchDef(
 ): TwoSeaterBenchDef | undefined {
   const fixed = FIXED_BENCH_BY_ID.get(id);
   if (fixed) return fixed;
+  const parkSeat = PARK_BENCH_OR_RIDE_BY_ID.get(id);
+  if (parkSeat) return parkSeat;
   if (!placedBuildings || placedBuildings.length === 0) return undefined;
   const placed = placedBuildings.find((b) => b.id === id);
   return placed ? getPlacedBenchConfig(placed) : undefined;
@@ -399,6 +422,12 @@ export function findNearestBench(
     const dist = Math.hypot(bench.tileX - tileX, bench.tileY - tileY);
     if (dist <= maxDistTiles && (!best || dist < best.distance)) {
       best = { bench, distance: dist };
+    }
+  }
+  for (const parkSeat of ALL_PARK_BENCHES_AND_RIDES) {
+    const dist = Math.hypot(parkSeat.tileX - tileX, parkSeat.tileY - tileY);
+    if (dist <= maxDistTiles && (!best || dist < best.distance)) {
+      best = { bench: parkSeat, distance: dist };
     }
   }
   if (placedBuildings && placedBuildings.length > 0) {

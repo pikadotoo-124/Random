@@ -3526,5 +3526,125 @@ export class FarmPlotServerLedger {
       this.inFlightEconomyPlayers.delete(uid);
     }
   }
+
+  /**
+   * Atomically verifies Gold balance, executes a synchronous pre-check & commit hook
+   * (e.g. Homestead Land Parcel ownership claim), persists both, and rolls back cleanly on error.
+   */
+  public async debitAuthoritativeGoldWithCommitAtomic(params: {
+    uid: string;
+    amount: number;
+    validateBeforeDebit?: () => { ok: boolean; code?: string; reason?: string };
+    commitState: () => void;
+    rollbackState: () => void;
+    persist?: (goldBalances: Record<string, number>) => Promise<void>;
+  }): Promise<{
+    ok: boolean;
+    balance: number;
+    previousBalance: number;
+    code?: string;
+    reason?: string;
+  }> {
+    const uid = typeof params.uid === 'string' ? params.uid.trim() : '';
+    const amount = Math.floor(Number(params.amount));
+    if (!uid) {
+      return {
+        ok: false,
+        balance: 0,
+        previousBalance: 0,
+        code: 'INVALID_PLAYER',
+        reason: 'ကစားသမားအတည်ပြုချက် မမှန်ကန်ပါ',
+      };
+    }
+    if (!Number.isFinite(amount) || amount <= 0) {
+      const cur = this.getPlayerGold(uid);
+      return {
+        ok: false,
+        balance: cur,
+        previousBalance: cur,
+        code: 'INVALID_AMOUNT',
+        reason: 'Gold ပမာဏ မမှန်ကန်ပါ',
+      };
+    }
+    if (!this.verifiedGoldUids.has(uid) || !this.playerGold.has(uid)) {
+      const cur = this.getPlayerGold(uid);
+      return {
+        ok: false,
+        balance: cur,
+        previousBalance: cur,
+        code: 'LEDGER_UNVERIFIED',
+        reason: 'Gold စာရင်း အတည်ပြုနေဆဲ ဖြစ်ပါသည် (ခဏအကြာ ထပ်မံကြိုးစားပါ)',
+      };
+    }
+    if (this.inFlightEconomyPlayers.has(uid) || this.inFlightBuyers.has(uid)) {
+      const cur = this.getPlayerGold(uid);
+      return {
+        ok: false,
+        balance: cur,
+        previousBalance: cur,
+        code: 'PURCHASE_IN_PROGRESS',
+        reason: 'ဝယ်ယူမှု လုပ်ဆောင်နေဆဲ ဖြစ်ပါသည် (ခဏစောင့်ပါ)',
+      };
+    }
+
+    this.inFlightBuyers.add(uid);
+    this.inFlightEconomyPlayers.add(uid);
+    const prevGold = this.playerGold.get(uid) ?? 0;
+
+    try {
+      if (params.validateBeforeDebit) {
+        const pre = params.validateBeforeDebit();
+        if (!pre.ok) {
+          return {
+            ok: false,
+            balance: prevGold,
+            previousBalance: prevGold,
+            code: pre.code,
+            reason: pre.reason,
+          };
+        }
+      }
+
+      if (prevGold < amount) {
+        const missing = amount - prevGold;
+        return {
+          ok: false,
+          balance: prevGold,
+          previousBalance: prevGold,
+          code: 'INSUFFICIENT_GOLD',
+          reason: `ရွှေဒင်္ဂါး မလုံလောက်ပါ (နောက်ထပ် ${missing.toLocaleString()} ရွှေ လိုအပ်သည်)`,
+        };
+      }
+
+      const nextGold = prevGold - amount;
+      this.playerGold.set(uid, nextGold);
+      params.commitState();
+
+      if (params.persist) {
+        try {
+          await params.persist(this.serializeGoldBalances());
+        } catch {
+          this.playerGold.set(uid, prevGold);
+          params.rollbackState();
+          return {
+            ok: false,
+            balance: prevGold,
+            previousBalance: prevGold,
+            code: 'PERSIST_FAILED',
+            reason: 'မြေကွက်ဝယ်ယူမှု သိမ်းဆည်းရာတွင် အမှားဖြစ်ပေါ်ခဲ့ပါသည် (ရွှေမနှုတ်ပါ)',
+          };
+        }
+      }
+
+      return {
+        ok: true,
+        balance: nextGold,
+        previousBalance: prevGold,
+      };
+    } finally {
+      this.inFlightEconomyPlayers.delete(uid);
+      this.inFlightBuyers.delete(uid);
+    }
+  }
 }
 

@@ -6,10 +6,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Compass, RotateCcw, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { FARM_PLOTS, TOWN_PROTECTED_BOUNDS, WORLD_COMPASS, ZONE_SIGNPOSTS } from '../game/constants';
+import { HOMESTEAD_PARCELS, isLegacyProtectedRecord } from '../game/data/HomesteadParcels';
+import { isTileInNaturePark, NATURE_PARK_BOUNDS } from '../game/data/NatureParkConfig';
 import { isFenceBuildingType } from '../game/systems/FenceTopology';
 import { isDecorativePathType } from '../game/systems/PathTopology';
 import { MapSystem } from '../game/systems/MapSystem';
-import { FarmPlotOwnersMap, PlacedBuilding, ResourceNode } from '../game/types';
+import { FarmPlotOwnersMap, LandParcelsMap, PlacedBuilding, ResourceNode } from '../game/types';
 import { UI_THEME } from './uiTheme';
 
 interface WorldMapModalProps {
@@ -18,6 +20,7 @@ interface WorldMapModalProps {
   mapSystem: MapSystem;
   placedBuildings?: PlacedBuilding[];
   farmPlotOwners?: FarmPlotOwnersMap;
+  landParcels?: LandParcelsMap;
   currentUserId?: string;
   resourceNodes?: ResourceNode[];
   onlinePlayers?: Array<{ id: string; name: string; tileX: number; tileY: number }>;
@@ -30,6 +33,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
   mapSystem,
   placedBuildings = [],
   farmPlotOwners = {},
+  landParcels = {},
   currentUserId,
   resourceNodes = [],
   onlinePlayers = [],
@@ -56,14 +60,14 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
   const toPctX = (tx: number) => ((tx - minX) / mapW) * 100;
   const toPctY = (ty: number) => ((ty - minY) / mapH) * 100;
 
-  // Render accurate 152x120 terrain, roads, trails, bridges, lakes, buildings & fishing pins onto crisp canvas
+  // Render accurate expanded world terrain, roads, trails, bridges, lakes, parks, land parcels & buildings onto crisp canvas
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const scale = 4; // 608x480 crisp logical pixel buffer
+    const scale = 3; // Crisp logical pixel buffer aligned with 184x185 world
     canvas.width = mapW * scale;
     canvas.height = mapH * scale;
     ctx.imageSmoothingEnabled = false;
@@ -78,18 +82,34 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
         let col = '#4f8530';
 
         if (tile === 'grass') {
-          if (tx >= 10 && tx < 38 && ty >= 18 && ty < 40) col = '#65a30d';
-          else if (tx >= 38 && ty < 48) col = '#15803d';
-          else if (tx < 10) col = (Math.abs(tx + ty)) % 2 === 0 ? '#5c9335' : '#528730';
-          else col = (tx + ty) % 2 === 0 ? '#528732' : '#4d802f';
+          if (isTileInNaturePark(tx, ty)) {
+            col = Math.abs(tx + ty) % 2 === 0 ? '#22c55e' : '#16a34a';
+          } else if (tx >= 10 && tx < 38 && ty >= 18 && ty < 40) {
+            col = '#65a30d';
+          } else if (tx >= 38 && ty < 48) {
+            col = '#15803d';
+          } else if (tx >= 99 && ty <= 114) {
+            col = '#166534';
+          } else if (tx < -10) {
+            col = Math.abs(tx + ty) % 2 === 0 ? '#5c9335' : '#4d802f';
+          } else if (ty > 114) {
+            col = Math.abs(tx + ty) % 2 === 0 ? '#568d33' : '#4a7a2c';
+          } else if (tx < 10) {
+            col = Math.abs(tx + ty) % 2 === 0 ? '#5c9335' : '#528730';
+          } else {
+            col = (tx + ty) % 2 === 0 ? '#528732' : '#4d802f';
+          }
         } else if (tile === 'water') {
-          col = tx >= 74 && tx <= 98 && ty >= 14 && ty <= 30 ? '#0d9488' : '#0284c7';
+          col =
+            (tx >= 74 && tx <= 98 && ty >= 14 && ty <= 30) || isTileInNaturePark(tx, ty)
+              ? '#0d9488'
+              : '#0284c7';
         } else if (tile === 'sand') {
           col = '#d97706';
         } else if (tile === 'cobble') {
           col = '#78716c';
         } else if (tile === 'cliff') {
-          col = ty <= 4 || tx <= minX + 2 ? '#44403c' : '#57534e';
+          col = ty <= 4 || ty >= maxY - 2 || tx <= minX + 2 ? '#44403c' : '#57534e';
         } else if (tile === 'farmland') {
           col = '#784421';
         } else if (tile === 'bridge') {
@@ -105,12 +125,12 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
 
         if (tile === 'farmland' && ty % 2 === 0) {
           ctx.fillStyle = '#522d14';
-          ctx.fillRect(px, py, scale, 1.5);
+          ctx.fillRect(px, py, scale, 1.2);
         }
       }
     }
 
-    // Expanded Town Center & Homestead District markers
+    // Expanded Town Center, Homestead District & South Nature Park markers
     ctx.strokeStyle = 'rgba(251, 191, 36, 0.8)';
     ctx.lineWidth = 1.5;
     ctx.strokeRect(
@@ -120,10 +140,43 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
       (TOWN_PROTECTED_BOUNDS.maxY - TOWN_PROTECTED_BOUNDS.minY + 1) * scale
     );
 
-    ctx.strokeStyle = 'rgba(52, 211, 153, 0.45)';
+    ctx.strokeStyle = 'rgba(52, 211, 153, 0.35)';
     ctx.setLineDash([4, 4]);
     ctx.strokeRect(cxOf(40), cyOf(40), 75 * scale, 75 * scale);
     ctx.setLineDash([]);
+
+    // South Nature Park & Playground public area frame
+    ctx.strokeStyle = 'rgba(16, 185, 129, 0.9)';
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([3, 3]);
+    ctx.strokeRect(
+      cxOf(NATURE_PARK_BOUNDS.minX),
+      cyOf(NATURE_PARK_BOUNDS.minY),
+      (NATURE_PARK_BOUNDS.maxX - NATURE_PARK_BOUNDS.minX + 1) * scale,
+      (NATURE_PARK_BOUNDS.maxY - NATURE_PARK_BOUNDS.minY + 1) * scale
+    );
+    ctx.setLineDash([]);
+
+    // Homestead Land Ownership Parcels
+    for (const parcel of HOMESTEAD_PARCELS) {
+      const owner = landParcels[parcel.id];
+      const legacy = isLegacyProtectedRecord(owner);
+      const isMine = Boolean(owner && !legacy && currentUserId && owner.ownerId === currentUserId);
+      ctx.strokeStyle = legacy
+        ? '#a855f7'
+        : isMine
+        ? '#22c55e'
+        : owner
+        ? '#38bdf8'
+        : 'rgba(245, 158, 11, 0.58)';
+      ctx.lineWidth = owner ? 1.4 : 0.9;
+      ctx.strokeRect(
+        cxOf(parcel.bounds.minX),
+        cyOf(parcel.bounds.minY),
+        (parcel.bounds.maxX - parcel.bounds.minX + 1) * scale,
+        (parcel.bounds.maxY - parcel.bounds.minY + 1) * scale
+      );
+    }
 
     // Farming District Plot ownership markers
     for (const plot of FARM_PLOTS) {
@@ -145,7 +198,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
       if (node.depletedUntil && node.depletedUntil > Date.now()) continue;
       ctx.fillStyle = '#7dd3fc';
       ctx.beginPath();
-      ctx.arc(cxOf(node.tileX) + 0.5 * scale, cyOf(node.tileY) + 0.5 * scale, 2.2, 0, Math.PI * 2);
+      ctx.arc(cxOf(node.tileX) + 0.5 * scale, cyOf(node.tileY) + 0.5 * scale, 1.8, 0, Math.PI * 2);
       ctx.fill();
     }
 
@@ -164,7 +217,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
       const by = cyOf(b.tileY);
       ctx.fillRect(bx, by, Math.max(1, b.width) * scale, Math.max(1, b.height) * scale);
       ctx.strokeStyle = '#1c1917';
-      ctx.lineWidth = 1;
+      ctx.lineWidth = 0.9;
       ctx.strokeRect(bx, by, Math.max(1, b.width) * scale, Math.max(1, b.height) * scale);
     }
 
@@ -174,14 +227,14 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
       const sy = cyOf(sign.tileY) + 0.5 * scale;
       ctx.fillStyle = sign.color;
       ctx.beginPath();
-      ctx.moveTo(sx, sy - 3.5);
-      ctx.lineTo(sx + 3.5, sy);
-      ctx.lineTo(sx, sy + 3.5);
-      ctx.lineTo(sx - 3.5, sy);
+      ctx.moveTo(sx, sy - 3);
+      ctx.lineTo(sx + 3, sy);
+      ctx.lineTo(sx, sy + 3);
+      ctx.lineTo(sx - 3, sy);
       ctx.closePath();
       ctx.fill();
       ctx.strokeStyle = '#0f172a';
-      ctx.lineWidth = 1;
+      ctx.lineWidth = 0.9;
       ctx.stroke();
     }
 
@@ -191,13 +244,27 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
       const py = cyOf(peer.tileY) + 0.5 * scale;
       ctx.fillStyle = '#22d3ee';
       ctx.beginPath();
-      ctx.arc(px, py, 4, 0, Math.PI * 2);
+      ctx.arc(px, py, 3.4, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 1.2;
+      ctx.lineWidth = 1.1;
       ctx.stroke();
     }
-  }, [mapSystem, mapW, mapH, minX, maxX, minY, maxY, placedBuildings, farmPlotOwners, currentUserId, resourceNodes, onlinePlayers]);
+  }, [
+    mapSystem,
+    mapW,
+    mapH,
+    minX,
+    maxX,
+    minY,
+    maxY,
+    placedBuildings,
+    farmPlotOwners,
+    landParcels,
+    currentUserId,
+    resourceNodes,
+    onlinePlayers,
+  ]);
 
   const clampPan = (nx: number, ny: number, targetZoom: number) => {
     const maxOffset = Math.max(0, (targetZoom - 1) * 180);
@@ -306,7 +373,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
             </div>
           </div>
 
-          {/* Compass-Framed Interactive Zoomable / Pannable Map Viewport (152:120 aspect ratio) */}
+          {/* Compass-Framed Interactive Zoomable / Pannable Map Viewport (proportional to expanded mapW:mapH) */}
           <div className="flex flex-col items-center gap-1.5 w-full">
             <div className="text-[10px] sm:text-[11px] font-bold text-rose-300 tracking-wide">
               ▲ {WORLD_COMPASS.NORTH.labelEn} {WORLD_COMPASS.NORTH.labelMy} (တောင်တန်း • -Y)
@@ -321,7 +388,8 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
               </div>
 
               <div
-                className="relative w-[290px] h-[229px] sm:w-[440px] sm:h-[348px] rounded-xl border-2 border-[#4d4234] bg-[#12100d] overflow-hidden shadow-2xl touch-none select-none shrink-0"
+                style={{ aspectRatio: `${mapW} / ${mapH}` }}
+                className="relative w-[272px] sm:w-[376px] max-w-full rounded-xl border-2 border-[#4d4234] bg-[#12100d] overflow-hidden shadow-2xl touch-none select-none shrink-0"
                 onWheel={(e) => {
                   e.preventDefault();
                   applyZoom(zoom + (e.deltaY < 0 ? 0.35 : -0.35));
@@ -407,43 +475,68 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                   >
                     🎣
                   </div>
+                  <div
+                    style={{ left: `${toPctX(72)}%`, top: `${toPctY(129)}%` }}
+                    className="absolute -translate-x-1/2 -translate-y-1/2 text-[11px] pointer-events-none drop-shadow"
+                    title="တောင်ဘက် သဘာဝဥယျာဉ်နှင့် ကလေးကစားကွင်း"
+                  >
+                    🎡
+                  </div>
 
                   {/* Zone Overlays */}
                   <span
-                    style={{ left: `${toPctX(-15)}%`, top: `${toPctY(92)}%` }}
-                    className="absolute -translate-x-1/2 text-[8px] font-bold text-lime-200 bg-stone-950/75 px-1 rounded pointer-events-none whitespace-nowrap"
+                    style={{ left: `${toPctX(-40)}%`, top: `${toPctY(62)}%` }}
+                    className="absolute -translate-x-1/2 text-[7.5px] font-bold text-sky-200 bg-stone-950/75 px-1 rounded pointer-events-none whitespace-nowrap"
+                  >
+                    နေဝင်ဆည်းဆာအိုင်
+                  </span>
+                  <span
+                    style={{ left: `${toPctX(-22)}%`, top: `${toPctY(105)}%` }}
+                    className="absolute -translate-x-1/2 text-[7.5px] font-bold text-lime-200 bg-stone-950/75 px-1 rounded pointer-events-none whitespace-nowrap"
                   >
                     အနောက်မြက်ခင်း
                   </span>
                   <span
                     style={{ left: `${toPctX(24)}%`, top: `${toPctY(12)}%` }}
-                    className="absolute -translate-x-1/2 text-[8px] font-bold text-lime-200 bg-stone-950/75 px-1 rounded pointer-events-none whitespace-nowrap"
+                    className="absolute -translate-x-1/2 text-[7.5px] font-bold text-lime-200 bg-stone-950/75 px-1 rounded pointer-events-none whitespace-nowrap"
                   >
                     မြောက်မြက်ခင်း
                   </span>
                   <span
                     style={{ left: `${toPctX(82)}%`, top: `${toPctY(18)}%` }}
-                    className="absolute -translate-x-1/2 text-[8px] font-bold text-emerald-200 bg-stone-950/75 px-1 rounded pointer-events-none whitespace-nowrap"
+                    className="absolute -translate-x-1/2 text-[7.5px] font-bold text-emerald-200 bg-stone-950/75 px-1 rounded pointer-events-none whitespace-nowrap"
                   >
                     သစ်တောကြီး
                   </span>
                   <span
                     style={{ left: `${toPctX(10)}%`, top: `${toPctY(64)}%` }}
-                    className="absolute -translate-x-1/2 text-[8px] font-bold text-sky-200 bg-stone-950/75 px-1 rounded pointer-events-none whitespace-nowrap"
+                    className="absolute -translate-x-1/2 text-[7.5px] font-bold text-sky-200 bg-stone-950/75 px-1 rounded pointer-events-none whitespace-nowrap"
                   >
                     မှန်ကြည်ရေကန် 🐊
                   </span>
                   <span
                     style={{ left: `${toPctX(11)}%`, top: `${toPctY(100)}%` }}
-                    className="absolute -translate-x-1/2 text-[8px] font-bold text-teal-200 bg-stone-950/80 px-1 rounded pointer-events-none whitespace-nowrap"
+                    className="absolute -translate-x-1/2 text-[7.5px] font-bold text-teal-200 bg-stone-950/80 px-1 rounded pointer-events-none whitespace-nowrap"
                   >
                     တောအုပ်ရေကန် 🐊
                   </span>
                   <span
-                    style={{ left: `${toPctX(80)}%`, top: `${toPctY(72)}%` }}
-                    className="absolute -translate-x-1/2 text-[8px] font-bold text-amber-200 bg-stone-950/75 px-1 rounded pointer-events-none whitespace-nowrap"
+                    style={{ left: `${toPctX(78)}%`, top: `${toPctY(72)}%` }}
+                    className="absolute -translate-x-1/2 text-[7.5px] font-bold text-amber-200 bg-stone-950/75 px-1 rounded pointer-events-none whitespace-nowrap"
                   >
                     အခြေချရပ်ကွက်
+                  </span>
+                  <span
+                    style={{ left: `${toPctX(73)}%`, top: `${toPctY(144)}%` }}
+                    className="absolute -translate-x-1/2 text-[7.5px] font-bold text-emerald-200 bg-stone-950/80 px-1 rounded pointer-events-none whitespace-nowrap"
+                  >
+                    တောင်ဘက်ဥယျာဉ် 🌳
+                  </span>
+                  <span
+                    style={{ left: `${toPctX(28)}%`, top: `${toPctY(164)}%` }}
+                    className="absolute -translate-x-1/2 text-[7.5px] font-bold text-lime-200 bg-stone-950/75 px-1 rounded pointer-events-none whitespace-nowrap"
+                  >
+                    တောင်ဘက်လွင်ပြင်
                   </span>
 
                   {/* Pulsing Local Player Pin */}
@@ -479,7 +572,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
           </div>
 
           {/* Compact Legend */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] text-stone-200 w-full max-w-xl">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[11px] text-stone-200 w-full max-w-xl">
             <div className={`flex items-center gap-1.5 p-2 ${UI_THEME.subCard}`}>
               <span className="w-3 h-3 rounded-sm bg-[#d4a373] shrink-0" />
               <span className="truncate">လမ်းမ / တံတား</span>
@@ -487,6 +580,14 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
             <div className={`flex items-center gap-1.5 p-2 ${UI_THEME.subCard}`}>
               <span className="w-3 h-3 rounded-sm bg-[#0284c7] shrink-0" />
               <span className="truncate">ရေကန် / မြစ် (🐟)</span>
+            </div>
+            <div className={`flex items-center gap-1.5 p-2 ${UI_THEME.subCard}`}>
+              <span className="w-3 h-3 rounded-sm border-2 border-[#22c55e] bg-[#16a34a]/40 shrink-0" />
+              <span className="truncate">သင့်မြေကွက် / ဥယျာဉ်</span>
+            </div>
+            <div className={`flex items-center gap-1.5 p-2 ${UI_THEME.subCard}`}>
+              <span className="w-3 h-3 rounded-sm border-2 border-[#f59e0b] shrink-0" />
+              <span className="truncate">ဝယ်ယူနိုင်သော မြေကွက်</span>
             </div>
             <div className={`flex items-center gap-1.5 p-2 ${UI_THEME.subCard}`}>
               <span className="w-3 h-3 rounded-sm bg-[#f97316] shrink-0" />

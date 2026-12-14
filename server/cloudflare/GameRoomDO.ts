@@ -16,6 +16,7 @@ import {
   FarmCropTilesMap,
   FarmPlotWaterStateMap,
   LampBuildingType,
+  LandParcelsMap,
   PlacedBuilding,
   VoicePrivacySettings,
   normalizeVoicePrivacySettings,
@@ -45,6 +46,7 @@ import { buildServerVerifiedPublicProfile } from '../player/publicProfileService
 import { verifyFirebaseIdToken } from '../auth/tokenVerifier';
 import { fetchVerifiedFirestorePlayerEconomy } from '../farm/firestoreGoldSync';
 import { EconomyPersistPayload, FarmPlotServerLedger } from '../farm/farmPlotService';
+import { LandParcelService } from '../land/landParcelService';
 import {
   MAX_PLAYER_SAVE_BYTES,
   buildAuthenticatedSaveCorsHeaders,
@@ -181,7 +183,7 @@ export class GameRoomDO {
   private lastJumpAt = new Map<string, number>();
   private depletedResources = new Map<string, number>(); // nodeId -> respawnAt
   private placedBuildings: PlacedBuilding[] = [];
-  private benchSeats = new Map<string, [string | null, string | null]>();
+  private benchSeats = new Map<string, (string | null)[]>();
   private serverMap = createAuthoritativeServerMap();
   private serverResources = (() => {
     const rs = new ResourceSystem();
@@ -195,6 +197,7 @@ export class GameRoomDO {
   private officialResetEpoch: string | null = null;
   private officialResetExecutedAt: string | null = null;
   private farmLedger = new FarmPlotServerLedger();
+  private landParcelService = new LandParcelService();
   private saveFoundation = new PlayerSaveFoundationService();
   private farmPlotWaterState: FarmPlotWaterStateMap = {};
   private farmCropTiles: FarmCropTilesMap = {};
@@ -235,6 +238,7 @@ export class GameRoomDO {
 
       const [
         savedPlotOwners,
+        savedLandParcelOwners,
         savedGoldBalances,
         savedInventories,
         savedOwnedClothing,
@@ -244,6 +248,7 @@ export class GameRoomDO {
         savedWaterBalances,
       ] = await Promise.all([
         this.state.storage.get<any>('farmPlotOwners'),
+        this.state.storage.get<LandParcelsMap>('landParcelOwners'),
         this.state.storage.get<Record<string, number>>('playerGoldBalances'),
         this.state.storage.get<Record<string, any>>('playerInventories'),
         this.state.storage.get<Record<string, string[]>>('playerOwnedClothing'),
@@ -260,6 +265,11 @@ export class GameRoomDO {
         savedWaterBalances
       );
       this.farmLedger.hydrateSaveRevisions(savedSaveRevisions);
+      this.landParcelService.hydrateFromStorage(savedLandParcelOwners);
+      const bootParcels = this.landParcelService.reconcileWithBuildings(this.placedBuildings);
+      if (bootParcels.changed) {
+        await this.state.storage.put('landParcelOwners', bootParcels.landParcels);
+      }
       this.farmPlotWaterState = normalizeFarmPlotWaterState(savedFarmWaterState);
       this.farmCropTiles = normalizeFarmCropTiles(savedFarmCropTiles);
       const bootClock = getServerWorldClockSnapshot();
@@ -1937,6 +1947,14 @@ export class GameRoomDO {
 
         this.placedBuildings = sanitized;
         await this.state.storage.put('placedBuildings', this.placedBuildings);
+        const restoredParcels = this.landParcelService.reconcileWithBuildings(this.placedBuildings);
+        if (restoredParcels.changed) {
+          await this.state.storage.put('landParcelOwners', restoredParcels.landParcels);
+        }
+        this.broadcast({
+          type: 's:land_parcels_updated',
+          payload: { landParcels: this.landParcelService.serializeParcels() },
+        });
 
         for (const b of this.placedBuildings) {
           this.broadcast({
@@ -1991,10 +2009,12 @@ export class GameRoomDO {
         const executedAt = new Date().toISOString();
 
         this.placedBuildings = [];
+        this.landParcelService.hydrateFromStorage({});
         this.officialResetEpoch = epoch;
         this.officialResetExecutedAt = executedAt;
 
         await this.state.storage.put('placedBuildings', this.placedBuildings);
+        await this.state.storage.put('landParcelOwners', {});
         await this.state.storage.put('officialResetEpoch', epoch);
         await this.state.storage.put('officialResetExecutedAt', executedAt);
 
@@ -2308,6 +2328,10 @@ export class GameRoomDO {
               now: joinNow,
             }) ?? undefined
           : undefined;
+        const joinParcels = this.landParcelService.reconcileWithBuildings(this.placedBuildings);
+        if (joinParcels.changed) {
+          await this.state.storage.put('landParcelOwners', joinParcels.landParcels);
+        }
         const syncState: WorldSyncState = {
           roomName: this.roomName,
           maxPlayers: this.maxPlayers,
@@ -2316,6 +2340,7 @@ export class GameRoomDO {
           depletedResources: Object.fromEntries(this.depletedResources),
           placedBuildings: [...this.placedBuildings],
           farmPlotOwners: this.farmLedger.serializeOwners(),
+          landParcels: this.landParcelService.serializeParcels(),
           farmPlotWaterState: { ...this.farmPlotWaterState },
           farmCropTiles: reconcileAllCropsWithClock({ crops: this.farmCropTiles, clock: joinClock }).nextCrops,
           playerWater: (() => {
@@ -2681,6 +2706,7 @@ export class GameRoomDO {
           {
             excludeBuildingId: isMove ? building.id : undefined,
             farmPlotOwners: this.farmLedger.serializeOwners(),
+            landParcels: this.landParcelService.serializeParcels(),
             crops: this.farmCropTiles,
           }
         );
@@ -3150,6 +3176,58 @@ export class GameRoomDO {
         break;
       }
 
+      case 'c:buy_land_parcel': {
+        const playerId = this.sockets.get(ws);
+        if (!playerId) return;
+        const rate = this.rateLimiter.check(`buy_land_parcel:${playerId}`, 16, 60000);
+        if (!rate.allowed) {
+          ws.send(
+            JSON.stringify({
+              type: 's:land_parcel_purchase_result',
+              payload: {
+                ok: false,
+                parcelId: typeof msg.payload?.parcelId === 'string' ? msg.payload.parcelId : '',
+                code: 'PURCHASE_IN_PROGRESS',
+                message: 'ဝယ်ယူမှု တောင်းဆိုမှု များပြားနေပါသည် (ခဏစောင့်ပါ)',
+                remainingGold: this.farmLedger.getPlayerGold(playerId),
+              },
+            })
+          );
+          return;
+        }
+        const player = this.players.get(playerId);
+        const result = await this.landParcelService.purchaseParcelAtomic({
+          txId: msg.payload?.txId,
+          parcelId: msg.payload?.parcelId,
+          buyerUid: playerId,
+          buyerName: player?.playerName || 'Settler',
+          farmLedger: this.farmLedger,
+          persist: async (landParcels, goldBalances) => {
+            await Promise.all([
+              this.state.storage.put('landParcelOwners', landParcels),
+              this.state.storage.put('playerGoldBalances', goldBalances),
+            ]);
+          },
+        });
+        ws.send(
+          JSON.stringify({
+            type: 's:land_parcel_purchase_result',
+            payload: result,
+          })
+        );
+        if (result.ok && result.owner) {
+          this.broadcast({
+            type: 's:land_parcels_updated',
+            payload: {
+              parcelId: result.parcelId,
+              owner: result.owner,
+              landParcels: this.landParcelService.serializeParcels(),
+            },
+          });
+        }
+        break;
+      }
+
       case 'c:bench_sit': {
         const playerId = this.sockets.get(ws);
         if (!playerId) return;
@@ -3178,24 +3256,42 @@ export class GameRoomDO {
         }
 
         this.releasePlayerBenchSeat(playerId, false);
-        const seats = this.getOrInitBenchPair(bench.id);
+        const maxOccupants = bench.maxOccupants ?? 2;
+        const seats = this.getOrInitBenchPair(bench.id, maxOccupants);
         const preferred = msg.payload?.seatIndex;
-        let chosen: 0 | 1 | null = null;
-        if (preferred === 0 || preferred === 1) {
+        let chosen: number | null = null;
+        if (
+          typeof preferred === 'number' &&
+          Number.isInteger(preferred) &&
+          preferred >= 0 &&
+          preferred < maxOccupants
+        ) {
           if (seats[preferred] === null || seats[preferred] === playerId) {
             chosen = preferred;
           }
         }
         if (chosen === null) {
-          if (seats[0] === null || seats[0] === playerId) chosen = 0;
-          else if (seats[1] === null || seats[1] === playerId) chosen = 1;
+          for (let i = 0; i < maxOccupants; i++) {
+            if (seats[i] === null || seats[i] === playerId) {
+              chosen = i;
+              break;
+            }
+          }
         }
 
         if (chosen === null) {
           ws.send(
             JSON.stringify({
               type: 's:error',
-              payload: { code: 'BENCH_FULL', message: 'ဤ ၂ ဦးထိုင်ခုံတွင် နေရာအားလုံး ပြည့်နေပါပြီ' },
+              payload: {
+                code: 'BENCH_FULL',
+                message:
+                  maxOccupants === 1
+                    ? 'ဤနေရာတွင် အခြားကစားသမား အသုံးပြုနေပါသည်'
+                    : maxOccupants > 2
+                    ? `ဤ ${maxOccupants} ဦးထိုင် နားနေနေရာတွင် နေရာအားလုံး ပြည့်နေပါပြီ`
+                    : 'ဤ ၂ ဦးထိုင်ခုံတွင် နေရာအားလုံး ပြည့်နေပါပြီ',
+              },
             })
           );
           return;
@@ -3204,7 +3300,7 @@ export class GameRoomDO {
         seats[chosen] = playerId;
         player.seatedBenchId = bench.id;
         player.seatedSeatIndex = chosen;
-        player.facingDirection = bench.facing;
+        player.facingDirection = bench.seatOffsets[chosen]?.facing ?? bench.facing;
         player.movementState = 'idle';
         player.animationState = 'none';
         player.lastUpdate = Date.now();
@@ -4109,6 +4205,14 @@ export class GameRoomDO {
               buildingsUpdated = true;
             }
           }
+          if (this.landParcelService.updateOwnerDisplayName(playerId, renameRes.playerName)) {
+            const nextParcels = this.landParcelService.serializeParcels();
+            void this.state.storage.put('landParcelOwners', nextParcels);
+            this.broadcast({
+              type: 's:land_parcels_updated',
+              payload: { landParcels: nextParcels },
+            });
+          }
           if (buildingsUpdated) {
             void this.state.storage.put('placedBuildings', this.placedBuildings);
           }
@@ -4454,35 +4558,38 @@ export class GameRoomDO {
     }
   }
 
-  private getOrInitBenchPair(benchId: string): [string | null, string | null] {
-    let pair = this.benchSeats.get(benchId);
-    if (!pair) {
-      pair = [null, null];
-      this.benchSeats.set(benchId, pair);
+  private getOrInitBenchPair(benchId: string, maxOccupants = 2): (string | null)[] {
+    const targetLen = maxOccupants > 2 ? maxOccupants : 2;
+    let seats = this.benchSeats.get(benchId);
+    if (!seats) {
+      seats = Array.from({ length: targetLen }, () => null);
+      this.benchSeats.set(benchId, seats);
+    } else if (seats.length < targetLen) {
+      while (seats.length < targetLen) seats.push(null);
     }
-    return pair;
+    return seats;
   }
 
-  private serializeBenchSeats(): Record<string, [string | null, string | null]> {
-    const out: Record<string, [string | null, string | null]> = {};
+  private serializeBenchSeats(): Record<string, (string | null)[]> {
+    const out: Record<string, (string | null)[]> = {};
     for (const b of ALL_FIXED_BENCHES) {
-      const pair = this.benchSeats.get(b.id);
-      out[b.id] = pair ? [pair[0], pair[1]] : [null, null];
+      const seats = this.benchSeats.get(b.id);
+      out[b.id] = seats ? [seats[0] ?? null, seats[1] ?? null] : [null, null];
     }
-    for (const [benchId, pair] of this.benchSeats.entries()) {
+    for (const [benchId, seats] of this.benchSeats.entries()) {
       if (FIXED_BENCH_BY_ID.has(benchId)) continue;
-      if (pair[0] || pair[1]) {
-        out[benchId] = [pair[0], pair[1]];
+      if (seats.some(Boolean)) {
+        out[benchId] = seats.map((s) => s ?? null);
       }
     }
     return out;
   }
 
   private releaseBenchById(benchId: string, broadcastUpdate: boolean): boolean {
-    const pair = this.benchSeats.get(benchId);
-    if (!pair) return false;
-    const hadOccupants = Boolean(pair[0] || pair[1]);
-    for (const pid of pair) {
+    const seats = this.benchSeats.get(benchId);
+    if (!seats) return false;
+    const hadOccupants = seats.some(Boolean);
+    for (const pid of seats) {
       if (!pid) continue;
       const p = this.players.get(pid);
       if (p && p.seatedBenchId === benchId) {
@@ -4502,16 +4609,14 @@ export class GameRoomDO {
 
   private releasePlayerBenchSeat(playerId: string, broadcastUpdate: boolean): boolean {
     let changed = false;
-    for (const [benchId, pair] of Array.from(this.benchSeats.entries())) {
-      if (pair[0] === playerId) {
-        pair[0] = null;
-        changed = true;
+    for (const [benchId, seats] of Array.from(this.benchSeats.entries())) {
+      for (let i = 0; i < seats.length; i++) {
+        if (seats[i] === playerId) {
+          seats[i] = null;
+          changed = true;
+        }
       }
-      if (pair[1] === playerId) {
-        pair[1] = null;
-        changed = true;
-      }
-      if (!FIXED_BENCH_BY_ID.has(benchId) && !pair[0] && !pair[1]) {
+      if (!FIXED_BENCH_BY_ID.has(benchId) && !seats.some(Boolean)) {
         this.benchSeats.delete(benchId);
       }
     }

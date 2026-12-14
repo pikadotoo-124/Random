@@ -729,6 +729,16 @@ async function runTests(): Promise<void> {
   await runTest('11. Shared world sync, shop trade & DO save across real WebSocket server', async () => {
     const fsMock = makeFirestoreMockFetch({});
     const storage = new MemoryDOStorage();
+    await storage.put('landParcelOwners', {
+      lot_a1_e: {
+        parcelId: 'lot_a1_e',
+        ownerId: 'uid_a',
+        ownerName: 'AungAung',
+        purchasedAt: 1000,
+        pricePaid: 450,
+        grantedReason: 'purchased',
+      },
+    });
     const srv = await createServer({
       port: 0,
       skipVite: true,

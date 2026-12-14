@@ -21,6 +21,7 @@ import {
   FarmCropTilesMap,
   FarmPlotWaterStateMap,
   LampBuildingType,
+  LandParcelsMap,
   PlacedBuilding,
   VoicePrivacySettings,
   normalizeVoicePrivacySettings,
@@ -54,6 +55,7 @@ import {
   VerifiedPlayerEconomySeedResult,
 } from './server/farm/firestoreGoldSync';
 import { EconomyPersistPayload, FarmPlotServerLedger } from './server/farm/farmPlotService';
+import { LandParcelService } from './server/land/landParcelService';
 import {
   FirestorePlayerSaveDocs,
   FirestoreSaveWriterResult,
@@ -171,7 +173,10 @@ export async function createServer(options?: {
   }) => Promise<VerifiedPlayerEconomySeedResult>;
   allowLockedFarmPurchasesForTest?: boolean;
   persistFarmPlot?: (owners: any, goldBalances: Record<string, number>) => Promise<void>;
+  persistLandParcel?: (landParcels: LandParcelsMap, goldBalances: Record<string, number>) => Promise<void>;
   persistEconomy?: (economy: EconomyPersistPayload) => Promise<void>;
+  initialLandParcels?: LandParcelsMap;
+  initialPlacedBuildings?: PlacedBuilding[];
   firestoreSaveCommitter?: (params: {
     uid: string;
     docs: FirestorePlayerSaveDocs;
@@ -193,8 +198,10 @@ export async function createServer(options?: {
   const socketIsOwner = new Map<WebSocket, boolean>();
   const lastJumpAt = new Map<string, number>();
   const depletedResources = new Map<string, number>(); // nodeId -> respawnAt
-  const placedBuildings: PlacedBuilding[] = [];
-  const benchSeats = new Map<string, [string | null, string | null]>();
+  const placedBuildings: PlacedBuilding[] = Array.isArray(options?.initialPlacedBuildings)
+    ? options!.initialPlacedBuildings.map((b) => ({ ...b }))
+    : [];
+  const benchSeats = new Map<string, (string | null)[]>();
   const serverMap = createAuthoritativeServerMap();
   const serverResources = new ResourceSystem();
   serverResources.generateResources(serverMap);
@@ -202,13 +209,7 @@ export async function createServer(options?: {
     serverResources.nodes.filter((n) => n.type === 'lake_fish').map((n) => n.id)
   );
   const farmLedger = new FarmPlotServerLedger();
-  const saveFoundation = new PlayerSaveFoundationService();
-  let farmPlotWaterState: FarmPlotWaterStateMap = {};
-  let farmCropTiles: FarmCropTilesMap = {};
-  const wildlifeAuthority = new WildlifeAuthority(serverMap, serverResources.nodes);
-  let lastClockBroadcastAt = 0;
-  let lastClockPhaseKey = '';
-  let lastWildlifeSyncAt = 0;
+  const landParcelService = new LandParcelService();
   const localSaveMap = new Map<string, any>();
   const localSaveStorage: DOStorageAdapter = options?.saveStorageAdapter || {
     async get<T = any>(key: string): Promise<T | undefined> {
@@ -219,6 +220,22 @@ export async function createServer(options?: {
       localSaveMap.set(key, JSON.parse(JSON.stringify(value)));
     },
   };
+  if (options?.initialLandParcels) {
+    landParcelService.hydrateFromStorage(options.initialLandParcels);
+  } else {
+    const persistedParcels = await localSaveStorage.get('landParcelOwners');
+    if (persistedParcels && typeof persistedParcels === 'object') {
+      landParcelService.hydrateFromStorage(persistedParcels);
+    }
+  }
+  landParcelService.reconcileWithBuildings(placedBuildings);
+  const saveFoundation = new PlayerSaveFoundationService();
+  let farmPlotWaterState: FarmPlotWaterStateMap = {};
+  let farmCropTiles: FarmCropTilesMap = {};
+  const wildlifeAuthority = new WildlifeAuthority(serverMap, serverResources.nodes);
+  let lastClockBroadcastAt = 0;
+  let lastClockPhaseKey = '';
+  let lastWildlifeSyncAt = 0;
   const getActiveCutoverMode = (): SaveCutoverMode =>
     options?.saveCutoverMode || resolveSaveCutoverMode(process.env as Record<string, unknown>);
   const chatHistory: ChatMessage[] = [];
@@ -405,35 +422,38 @@ export async function createServer(options?: {
     return disconnected;
   }
 
-  function getOrInitBenchPair(benchId: string): [string | null, string | null] {
-    let pair = benchSeats.get(benchId);
-    if (!pair) {
-      pair = [null, null];
-      benchSeats.set(benchId, pair);
+  function getOrInitBenchPair(benchId: string, maxOccupants = 2): (string | null)[] {
+    const targetLen = maxOccupants > 2 ? maxOccupants : 2;
+    let seats = benchSeats.get(benchId);
+    if (!seats) {
+      seats = Array.from({ length: targetLen }, () => null);
+      benchSeats.set(benchId, seats);
+    } else if (seats.length < targetLen) {
+      while (seats.length < targetLen) seats.push(null);
     }
-    return pair;
+    return seats;
   }
 
-  function serializeBenchSeats(): Record<string, [string | null, string | null]> {
-    const out: Record<string, [string | null, string | null]> = {};
+  function serializeBenchSeats(): Record<string, (string | null)[]> {
+    const out: Record<string, (string | null)[]> = {};
     for (const b of ALL_FIXED_BENCHES) {
-      const pair = benchSeats.get(b.id);
-      out[b.id] = pair ? [pair[0], pair[1]] : [null, null];
+      const seats = benchSeats.get(b.id);
+      out[b.id] = seats ? [seats[0] ?? null, seats[1] ?? null] : [null, null];
     }
-    for (const [benchId, pair] of benchSeats.entries()) {
+    for (const [benchId, seats] of benchSeats.entries()) {
       if (FIXED_BENCH_BY_ID.has(benchId)) continue;
-      if (pair[0] || pair[1]) {
-        out[benchId] = [pair[0], pair[1]];
+      if (seats.some(Boolean)) {
+        out[benchId] = seats.map((s) => s ?? null);
       }
     }
     return out;
   }
 
   function releaseBenchById(benchId: string, broadcastUpdate: boolean): boolean {
-    const pair = benchSeats.get(benchId);
-    if (!pair) return false;
-    const hadOccupants = Boolean(pair[0] || pair[1]);
-    for (const pid of pair) {
+    const seats = benchSeats.get(benchId);
+    if (!seats) return false;
+    const hadOccupants = seats.some(Boolean);
+    for (const pid of seats) {
       if (!pid) continue;
       const p = players.get(pid);
       if (p && p.seatedBenchId === benchId) {
@@ -453,16 +473,14 @@ export async function createServer(options?: {
 
   function releasePlayerBenchSeat(playerId: string, broadcastUpdate: boolean): boolean {
     let changed = false;
-    for (const [benchId, pair] of Array.from(benchSeats.entries())) {
-      if (pair[0] === playerId) {
-        pair[0] = null;
-        changed = true;
+    for (const [benchId, seats] of Array.from(benchSeats.entries())) {
+      for (let i = 0; i < seats.length; i++) {
+        if (seats[i] === playerId) {
+          seats[i] = null;
+          changed = true;
+        }
       }
-      if (pair[1] === playerId) {
-        pair[1] = null;
-        changed = true;
-      }
-      if (!FIXED_BENCH_BY_ID.has(benchId) && !pair[0] && !pair[1]) {
+      if (!FIXED_BENCH_BY_ID.has(benchId) && !seats.some(Boolean)) {
         benchSeats.delete(benchId);
       }
     }
@@ -836,6 +854,10 @@ export async function createServer(options?: {
                   now: joinNow,
                 }) ?? undefined
               : undefined;
+            const joinParcels = landParcelService.reconcileWithBuildings(placedBuildings);
+            if (joinParcels.changed) {
+              await localSaveStorage.put('landParcelOwners', joinParcels.landParcels);
+            }
             const syncState: WorldSyncState = {
               roomName,
               maxPlayers,
@@ -844,6 +866,7 @@ export async function createServer(options?: {
               depletedResources: Object.fromEntries(depletedResources),
               placedBuildings: [...placedBuildings],
               farmPlotOwners: farmLedger.serializeOwners(),
+              landParcels: landParcelService.serializeParcels(),
               farmPlotWaterState: { ...farmPlotWaterState },
               farmCropTiles: reconcileAllCropsWithClock({ crops: farmCropTiles, clock: joinClock }).nextCrops,
               playerWater: (() => {
@@ -1187,6 +1210,7 @@ export async function createServer(options?: {
               {
                 excludeBuildingId: isMove ? building.id : undefined,
                 farmPlotOwners: farmLedger.serializeOwners(),
+                landParcels: landParcelService.serializeParcels(),
                 crops: farmCropTiles,
               }
             );
@@ -1586,6 +1610,56 @@ export async function createServer(options?: {
             break;
           }
 
+          case 'c:buy_land_parcel': {
+            const playerId = sockets.get(ws);
+            if (!playerId) return;
+            const rate = rateLimiter.check(`buy_land_parcel:${playerId}`, 16, 60000);
+            if (!rate.allowed) {
+              ws.send(JSON.stringify({
+                type: 's:land_parcel_purchase_result',
+                payload: {
+                  ok: false,
+                  parcelId: typeof msg.payload?.parcelId === 'string' ? msg.payload.parcelId : '',
+                  code: 'PURCHASE_IN_PROGRESS',
+                  message: 'ဝယ်ယူမှု တောင်းဆိုမှု များပြားနေပါသည် (ခဏစောင့်ပါ)',
+                  remainingGold: farmLedger.getPlayerGold(playerId),
+                },
+              }));
+              return;
+            }
+            const player = players.get(playerId);
+            const result = await landParcelService.purchaseParcelAtomic({
+              txId: msg.payload?.txId,
+              parcelId: msg.payload?.parcelId,
+              buyerUid: playerId,
+              buyerName: player?.playerName || 'Settler',
+              farmLedger,
+              persist:
+                options?.persistLandParcel ||
+                (async (landParcels, goldBalances) => {
+                  await Promise.all([
+                    localSaveStorage.put('landParcelOwners', landParcels),
+                    localSaveStorage.put('playerGoldBalances', goldBalances),
+                  ]);
+                }),
+            });
+            ws.send(JSON.stringify({
+              type: 's:land_parcel_purchase_result',
+              payload: result,
+            }));
+            if (result.ok && result.owner) {
+              broadcast({
+                type: 's:land_parcels_updated',
+                payload: {
+                  parcelId: result.parcelId,
+                  owner: result.owner,
+                  landParcels: landParcelService.serializeParcels(),
+                },
+              });
+            }
+            break;
+          }
+
           case 'c:bench_sit': {
             const playerId = sockets.get(ws);
             if (!playerId) return;
@@ -1610,21 +1684,41 @@ export async function createServer(options?: {
             }
 
             releasePlayerBenchSeat(playerId, false);
-            const seats = getOrInitBenchPair(bench.id);
+            const maxOccupants = bench.maxOccupants ?? 2;
+            const seats = getOrInitBenchPair(bench.id, maxOccupants);
             const preferred = msg.payload?.seatIndex;
-            let chosen: 0 | 1 | null = null;
-            if (preferred === 0 || preferred === 1) {
-              if (seats[preferred] === null || seats[preferred] === playerId) chosen = preferred;
+            let chosen: number | null = null;
+            if (
+              typeof preferred === 'number' &&
+              Number.isInteger(preferred) &&
+              preferred >= 0 &&
+              preferred < maxOccupants
+            ) {
+              if (seats[preferred] === null || seats[preferred] === playerId) {
+                chosen = preferred;
+              }
             }
             if (chosen === null) {
-              if (seats[0] === null || seats[0] === playerId) chosen = 0;
-              else if (seats[1] === null || seats[1] === playerId) chosen = 1;
+              for (let i = 0; i < maxOccupants; i++) {
+                if (seats[i] === null || seats[i] === playerId) {
+                  chosen = i;
+                  break;
+                }
+              }
             }
 
             if (chosen === null) {
               ws.send(JSON.stringify({
                 type: 's:error',
-                payload: { code: 'BENCH_FULL', message: 'ဤ ၂ ဦးထိုင်ခုံတွင် နေရာအားလုံး ပြည့်နေပါပြီ' },
+                payload: {
+                  code: 'BENCH_FULL',
+                  message:
+                    maxOccupants === 1
+                      ? 'ဤနေရာတွင် အခြားကစားသမား အသုံးပြုနေပါသည်'
+                      : maxOccupants > 2
+                      ? `ဤ ${maxOccupants} ဦးထိုင် နားနေနေရာတွင် နေရာအားလုံး ပြည့်နေပါပြီ`
+                      : 'ဤ ၂ ဦးထိုင်ခုံတွင် နေရာအားလုံး ပြည့်နေပါပြီ',
+                },
               }));
               return;
             }
@@ -1632,7 +1726,7 @@ export async function createServer(options?: {
             seats[chosen] = playerId;
             player.seatedBenchId = bench.id;
             player.seatedSeatIndex = chosen;
-            player.facingDirection = bench.facing;
+            player.facingDirection = bench.seatOffsets[chosen]?.facing ?? bench.facing;
             player.movementState = 'idle';
             player.animationState = 'none';
             player.lastUpdate = Date.now();
@@ -2449,6 +2543,14 @@ export async function createServer(options?: {
                 if (b.ownerId === playerId && b.placedBy !== renameRes.playerName) {
                   b.placedBy = renameRes.playerName;
                 }
+              }
+              if (landParcelService.updateOwnerDisplayName(playerId, renameRes.playerName)) {
+                const nextParcels = landParcelService.serializeParcels();
+                void localSaveStorage.put('landParcelOwners', nextParcels);
+                broadcast({
+                  type: 's:land_parcels_updated',
+                  payload: { landParcels: nextParcels },
+                });
               }
               broadcast({
                 type: 's:player_renamed',

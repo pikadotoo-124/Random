@@ -10,6 +10,7 @@ import {
   TOWN_PROTECTED_BOUNDS,
   ZONE_SIGNPOSTS,
 } from '../constants';
+import { isTileInNaturePark } from '../data/NatureParkConfig';
 import { AnimalKind, ResourceNode } from '../types';
 import { InventorySystem } from './InventorySystem';
 import { MapSystem } from './MapSystem';
@@ -44,13 +45,16 @@ export class ResourceSystem {
       ) {
         return false;
       }
-      // Step 12: Keep Homestead District (X 40..114, Y 40..114) clear of natural trees, rocks, bushes & animals
+      // Step 12: Keep Homestead District (X 40..114, Y 40..114) and South Nature Park clear of natural wild spawns
       if (
         tx >= BUILDABLE_ZONE_BOUNDS.minX &&
         tx <= BUILDABLE_ZONE_BOUNDS.maxX &&
         ty >= BUILDABLE_ZONE_BOUNDS.minY &&
         ty <= BUILDABLE_ZONE_BOUNDS.maxY
       ) {
+        return false;
+      }
+      if (isTileInNaturePark(tx, ty)) {
         return false;
       }
       const tile = mapSystem.getTile(tx, ty);
@@ -149,6 +153,13 @@ export class ResourceSystem {
       [15, 38], [20, 42], [28, 44], [35, 48],
       [-22, 12], [-14, 10], [-25, 22], [-10, 18], [-26, 36], [-12, 42],
       [-24, 48], [-26, 74], [-14, 80], [-6, 86], [-22, 92], [-8, 98], [4, 88],
+      // Step 77: West Sunset Lagoon & Frontier Groves (-60..-32)
+      [-40, 12], [-48, 16], [-56, 20], [-38, 24], [-58, 42], [-34, 44], [-40, 50],
+      [-58, 60], [-56, 82], [-38, 86], [-50, 96], [-34, 106], [-56, 118], [-42, 116],
+      [-56, 136], [-34, 148], [-52, 158],
+      // Step 77: South Frontier Meadowlands & Outskirts (ty 120..178, outside Nature Park)
+      [8, 122], [18, 128], [38, 132], [104, 124], [110, 136], [106, 150],
+      [8, 150], [38, 158], [52, 160], [88, 162], [108, 168], [16, 174], [46, 172], [82, 174],
     ];
     for (const [tx, ty] of scatterTrees) {
       if (canSpawnAt(tx, ty) && mapSystem.getTile(tx, ty) === 'grass') {
@@ -177,6 +188,8 @@ export class ResourceSystem {
       [6, 32], [8, 36], [12, 48], [16, 52],
       [82, 116], [98, 116], [115, 104], [112, 116],
       [-27, 8], [-25, 16], [-28, 32], [-27, 60], [-24, 88], [-12, 104],
+      [-58, 10], [-52, 22], [-58, 52], [-56, 90], [-54, 148], [-38, 162],
+      [10, 138], [112, 142], [110, 160], [6, 172], [58, 174], [96, 174],
     ];
     for (const [tx, ty] of rockLocations) {
       if (canSpawnAt(tx, ty)) {
@@ -265,6 +278,8 @@ export class ResourceSystem {
       [38, 34], [49, 39], [16, 40], [36, 20], [62, 37], [34, 93],
       [22, 39], [25, 45], [18, 52], [26, 78], [34, 86],
       [-15, 14], [-21, 26], [-12, 36], [-20, 44], [-14, 76], [-4, 82], [-16, 94], [4, 76],
+      [-44, 22], [-36, 48], [-55, 70], [-42, 92], [-54, 126], [-24, 152],
+      [12, 132], [38, 146], [104, 134], [56, 158], [86, 158], [18, 168],
     ];
     for (const [tx, ty] of bushLocations) {
       if (canSpawnAt(tx, ty) && mapSystem.getTile(tx, ty) === 'grass') {
@@ -291,6 +306,7 @@ export class ResourceSystem {
       [25, 8], [28, 18], [34, 14], [48, 16], [58, 22], [75, 28],
       [18, 86], [24, 94], [38, 98], [28, 96],
       [-20, 14], [-12, 20], [-24, 38], [-16, 88], [-4, 92], [4, 84],
+      [-42, 18], [-50, 44], [-40, 88], [-32, 120], [14, 126], [36, 152], [88, 160],
     ];
     animalLocations.forEach(([tx, ty], index) => {
       let spawnX = -1;
@@ -342,6 +358,10 @@ export class ResourceSystem {
       [25, 14], [22, 10], [14, 10], [11, 15], [18, 19],
       // Silverbrook River shoreline (Homestead District — preserved on water)
       [104, 58], [92, 65], [76, 74], [60, 86], [46, 100],
+      // Step 77: West Sunset Lagoon, SW Glade Pond & South Meadow Pond
+      [-48, 64], [-43, 59], [-37, 64], [-43, 69],
+      [-42, 132], [-34, 132],
+      [14, 156], [26, 156], [20, 152],
     ];
 
     const addFishingSpotIfValid = (wx: number, wy: number, allowClose = false) => {

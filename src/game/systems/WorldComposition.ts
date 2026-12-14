@@ -4,6 +4,13 @@
  */
 
 import { BUILDABLE_ZONE_BOUNDS, FARM_PLOTS, TOWN_PROTECTED_BOUNDS, ZONE_SIGNPOSTS } from '../constants';
+import {
+  isTileInNaturePark,
+  NATURE_PARK_BENCHES,
+  NATURE_PARK_PLAYGROUND,
+  NATURE_PARK_PROPS,
+  NATURE_PARK_REST_PLATFORMS,
+} from '../data/NatureParkConfig';
 import { MapSystem } from './MapSystem';
 import { hash2D } from './TerrainAutotile';
 
@@ -272,6 +279,18 @@ export class WorldComposition {
     }
     for (const sp of STEP14_SCENIC_PROPS) {
       usedLandProps.add(`${sp.tx}_${sp.ty}`);
+    }
+    for (const np of NATURE_PARK_PROPS) {
+      usedLandProps.add(`${np.tx}_${np.ty}`);
+    }
+    for (const pg of NATURE_PARK_PLAYGROUND) {
+      usedLandProps.add(`${pg.tx}_${pg.ty}`);
+    }
+    for (const nb of NATURE_PARK_BENCHES) {
+      usedLandProps.add(`${nb.tileX}_${nb.tileY}`);
+    }
+    for (const rp of NATURE_PARK_REST_PLATFORMS) {
+      usedLandProps.add(`${rp.tileX}_${rp.tileY}`);
     }
     for (const s of ZONE_SIGNPOSTS) {
       usedLandProps.add(`${s.tileX}_${s.tileY}`);
@@ -596,11 +615,12 @@ export class WorldComposition {
           continue;
         }
 
-        // 3. DRY LAND BIOME CLUSTERS (Wild Meadows, Whispering Forest, Quarry — never inside Town or Homestead lots!)
+        // 3. DRY LAND BIOME CLUSTERS (Wild Meadows, Whispering Forest, Quarry, West/South Frontier — never inside Town, Homestead, or South Nature Park!)
         if (
           tile !== 'grass' ||
           isInTown(tx, ty) ||
           isInHomestead(tx, ty) ||
+          isTileInNaturePark(tx, ty) ||
           mapSystem.hasCollision(tx, ty) ||
           usedLandProps.has(coordKey) ||
           isNearResource(tx, ty, 0) ||
@@ -637,8 +657,9 @@ export class WorldComposition {
           }
         }
 
-        const isWildMeadows = tx >= -28 && tx <= 36 && ty >= 4 && ty <= 36;
-        const isWesternCommons = tx >= -29 && tx <= 9 && ty >= 36 && ty <= 112;
+        const isWildMeadows = tx >= -58 && tx <= 36 && ty >= 4 && ty <= 36;
+        const isWesternCommons = tx >= -60 && tx <= 9 && ty >= 36 && ty <= 148;
+        const isSouthFrontier = ty >= 115 && ty <= mapSystem.maxY - 4;
         const isQuarryNorth = (tx >= 52 && tx <= 117 && ty >= 3 && ty <= 22) || nearCliff;
         const isWhisperingForest = tx >= 38 && tx <= 114 && ty >= 6 && ty <= 39;
 
@@ -690,7 +711,7 @@ export class WorldComposition {
               swayAmp: 0.044,
             });
           }
-        } else if (isWildMeadows || isWesternCommons) {
+        } else if (isWildMeadows || isWesternCommons || isSouthFrontier) {
           if (clusterWave > 0.32 && h % 100 < 24) {
             usedLandProps.add(coordKey);
             const pick = h2 % 100;
@@ -714,9 +735,10 @@ export class WorldComposition {
           }
         }
 
-        // 4. ORGANIC WATERSIDE TREE CLUSTERS (Willow, Birch, Small Oak) OUTSIDE HOMESTEAD & CLEAR OF ROADS/BRIDGES/FISHING SPOTS
+        // 4. ORGANIC WATERSIDE TREE CLUSTERS (Willow, Birch, Small Oak) OUTSIDE HOMESTEAD & NATURE PARK & CLEAR OF ROADS/BRIDGES/FISHING SPOTS
         if (
           !usedLandProps.has(coordKey) &&
+          !isTileInNaturePark(tx, ty) &&
           !nearRoad &&
           !nearCliff &&
           !isNearFarmPlot(tx, ty, 2) &&

@@ -13,6 +13,8 @@ import {
   FarmPlotWaterStateRecord,
   InventorySlot,
   ItemId,
+  LandParcelOwnerRecord,
+  LandParcelsMap,
   MailboxParcel,
   NightMushroomNodeSnapshot,
   PlacedBuilding,
@@ -39,7 +41,7 @@ export interface PlayerPresenceState {
   equippedClothing?: EquippedClothingState;
   equippedTitle?: TitleDefinition | null;
   seatedBenchId?: string;
-  seatedSeatIndex?: 0 | 1;
+  seatedSeatIndex?: number;
   acceptsVoiceCalls?: boolean;
   isInVoiceCall?: boolean;
   color: string;
@@ -78,6 +80,7 @@ export interface WorldSyncState {
   depletedResources: Record<string, number>; // nodeId -> respawnTimestamp
   placedBuildings: PlacedBuilding[];
   farmPlotOwners?: FarmPlotOwnersMap;
+  landParcels?: LandParcelsMap;
   farmPlotWaterState?: FarmPlotWaterStateMap;
   farmCropTiles?: FarmCropTilesMap;
   playerWater?: { units: number; maxUnits: number };
@@ -89,7 +92,7 @@ export interface WorldSyncState {
   inventorySlots?: InventorySlot[];
   inventoryVerified?: boolean;
   ownedClothing?: string[];
-  benchSeats?: Record<string, [string | null, string | null]>;
+  benchSeats?: Record<string, (string | null)[]>;
   recentChat: ChatMessage[];
   officialResetEpoch?: string | null;
   activeAnnouncement?: ActiveAnnouncement | null;
@@ -188,7 +191,7 @@ export type ClientMessage =
       type: 'c:bench_sit';
       payload: {
         benchId: string;
-        seatIndex?: 0 | 1;
+        seatIndex?: number;
       };
     }
   | {
@@ -214,6 +217,13 @@ export type ClientMessage =
       payload: {
         txId?: string;
         plotId: string;
+      };
+    }
+  | {
+      type: 'c:buy_land_parcel';
+      payload: {
+        txId?: string;
+        parcelId: string;
       };
     }
   | {
@@ -507,7 +517,7 @@ export type ServerMessage =
   | {
       type: 's:bench_state';
       payload: {
-        benchSeats: Record<string, [string | null, string | null]>;
+        benchSeats: Record<string, (string | null)[]>;
       };
     }
   | {
@@ -558,6 +568,28 @@ export type ServerMessage =
         plotId: string;
         owner: FarmPlotOwnerRecord;
         farmPlotOwners: FarmPlotOwnersMap;
+      };
+    }
+  | {
+      type: 's:land_parcel_purchase_result';
+      payload: {
+        ok: boolean;
+        txId?: string;
+        parcelId: string;
+        code?: string;
+        message: string;
+        owner?: LandParcelOwnerRecord;
+        remainingGold?: number;
+        landParcels?: LandParcelsMap;
+        deduplicated?: boolean;
+      };
+    }
+  | {
+      type: 's:land_parcels_updated';
+      payload: {
+        parcelId?: string;
+        owner?: LandParcelOwnerRecord;
+        landParcels: LandParcelsMap;
       };
     }
   | {

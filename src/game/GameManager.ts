@@ -39,6 +39,8 @@ import {
   FarmPlotWaterStateRecord,
   InventorySlot,
   ItemId,
+  LandParcelOwnerRecord,
+  LandParcelsMap,
   MailboxParcel,
   PlacedBuilding,
   PlayerProfile,
@@ -91,6 +93,7 @@ export class GameManager {
   public onMailboxNotification?: (payload: { unclaimedCount: number; latestParcel?: MailboxParcel }) => void;
   public onOpenMailbox?: (building: PlacedBuilding) => void;
   public onDailyRewardChanged?: (state: DailyRewardClientState | null) => void;
+  public onLandParcelsChanged?: (landParcels: LandParcelsMap) => void;
   public onGraphicsProfileChanged?: (profile: QualityProfile, pref: GraphicsQualityPreference) => void;
   public graphicsController: AdaptiveGraphicsController;
 
@@ -278,6 +281,10 @@ export class GameManager {
         this.playerProfile.voicePrivacy = cleanPrivacy;
         this.onVoicePrivacyChanged?.(cleanPrivacy);
       }
+      if (syncState.landParcels) {
+        this.buildingSystem.setLandParcels(syncState.landParcels);
+        this.onLandParcelsChanged?.({ ...syncState.landParcels });
+      }
       this.onMailboxCountChanged?.(this.networkSystem.unclaimedMailboxCount);
       this.onDailyRewardChanged?.(syncState.dailyReward ?? this.networkSystem.dailyRewardState);
       this.worldScene?.refreshMailboxBadges();
@@ -428,6 +435,18 @@ export class GameManager {
           units: this.networkSystem.playerWaterUnits,
           maxUnits: this.networkSystem.playerMaxWaterUnits,
         });
+      }
+    });
+
+    this.networkSystem.on('land_parcels_updated', () => {
+      this.buildingSystem.setLandParcels(this.networkSystem.landParcels);
+      this.onLandParcelsChanged?.({ ...this.networkSystem.landParcels });
+    });
+
+    this.networkSystem.on('land_parcel_purchase_result', (evt) => {
+      if (evt.payload?.ok) {
+        this.buildingSystem.setLandParcels(this.networkSystem.landParcels);
+        this.onLandParcelsChanged?.({ ...this.networkSystem.landParcels });
       }
     });
 
@@ -1221,6 +1240,81 @@ export class GameManager {
         resolve({
           ok: false,
           plotId,
+          code: 'OFFLINE',
+          message: 'အွန်လိုင်းဆာဗာနှင့် ချိတ်ဆက်မှု ပြတ်တောက်နေပါသည်',
+        });
+      }
+    });
+  }
+
+  public buyLandParcel(parcelId: string): Promise<{
+    ok: boolean;
+    parcelId: string;
+    code?: string;
+    message: string;
+    owner?: LandParcelOwnerRecord;
+    remainingGold?: number;
+  }> {
+    if (this.networkSystem.status !== 'connected') {
+      return Promise.resolve({
+        ok: false,
+        parcelId,
+        code: 'OFFLINE',
+        message: 'အွန်လိုင်းဆာဗာနှင့် ချိတ်ဆက်ထားမှသာ မြေကွက်ဝယ်ယူနိုင်ပါသည်',
+      });
+    }
+
+    return new Promise((resolve) => {
+      let settled = false;
+      let unsub: (() => void) | null = null;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        unsub?.();
+        resolve({
+          ok: false,
+          parcelId,
+          code: 'TIMEOUT',
+          message: 'ဆာဗာမှ တုံ့ပြန်မှု ကြာမြင့်နေပါသည် — ခဏအကြာ ထပ်မံကြိုးစားပါ',
+        });
+      }, 8000);
+
+      unsub = this.networkSystem.on('land_parcel_purchase_result', (evt) => {
+        const res = evt.payload as {
+          ok: boolean;
+          parcelId: string;
+          code?: string;
+          message: string;
+          owner?: LandParcelOwnerRecord;
+          remainingGold?: number;
+        };
+        if (!res || res.parcelId !== parcelId) return;
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        unsub?.();
+
+        if (res.ok) {
+          if (typeof res.remainingGold === 'number' && Number.isFinite(res.remainingGold)) {
+            this.applyAuthoritativeSnapshot({ gold: res.remainingGold });
+          }
+          this.buildingSystem.setLandParcels(this.networkSystem.landParcels);
+          this.worldScene?.renderLandParcelOwnershipOverlays();
+          this.onLandParcelsChanged?.({ ...this.networkSystem.landParcels });
+          void this.saveCurrentState(true);
+        }
+
+        resolve(res);
+      });
+
+      const sent = this.networkSystem.buyLandParcel(parcelId);
+      if (!sent && !settled) {
+        settled = true;
+        clearTimeout(timer);
+        unsub?.();
+        resolve({
+          ok: false,
+          parcelId,
           code: 'OFFLINE',
           message: 'အွန်လိုင်းဆာဗာနှင့် ချိတ်ဆက်မှု ပြတ်တောက်နေပါသည်',
         });

@@ -13076,5 +13076,1007 @@ export class PixelArtGenerator {
 
       textures.addCanvas('fx_water_warm_reflection', c);
     }
+
+    // 7. South Nature Park Garden Swing (72x66, originY=0.88)
+    if (!textures.exists('obj_park_swing')) {
+      const c = document.createElement('canvas');
+      c.width = 72;
+      c.height = 66;
+      const ctx = c.getContext('2d')!;
+
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
+      ctx.beginPath();
+      ctx.ellipse(36, 58, 22, 7, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Rear A-frame timber posts
+      ctx.strokeStyle = '#5c280b';
+      ctx.lineWidth = 4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(15, 55);
+      ctx.lineTo(22, 16);
+      ctx.lineTo(29, 51);
+      ctx.moveTo(43, 51);
+      ctx.lineTo(50, 16);
+      ctx.lineTo(57, 55);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#92400e';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(15, 55);
+      ctx.lineTo(22, 16);
+      ctx.moveTo(50, 16);
+      ctx.lineTo(57, 55);
+      ctx.stroke();
+
+      // Top timber crossbeam + iron joinery brackets
+      ctx.fillStyle = '#451a03';
+      ctx.fillRect(19, 12.5, 34, 5.5);
+      ctx.fillStyle = '#b45309';
+      ctx.fillRect(20, 13.5, 32, 3);
+      ctx.fillStyle = '#475569';
+      ctx.fillRect(21, 13, 3.5, 5);
+      ctx.fillRect(47.5, 13, 3.5, 5);
+
+      // Hanging ropes + wooden plank seat
+      ctx.strokeStyle = '#d6b484';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(29, 18);
+      ctx.lineTo(28, 43);
+      ctx.moveTo(43, 18);
+      ctx.lineTo(44, 43);
+      ctx.stroke();
+
+      ctx.fillStyle = '#78350f';
+      ctx.fillRect(25, 42.5, 22, 4.5);
+      ctx.fillStyle = '#d97706';
+      ctx.fillRect(26, 43, 20, 2.2);
+
+      // Decorative climbing vine & clover accents on base
+      ctx.fillStyle = '#15803d';
+      ctx.fillRect(12, 54, 5, 3);
+      ctx.fillRect(54, 54, 5, 3);
+
+      textures.addCanvas('obj_park_swing', c);
+    }
+
+    // 8. South Nature Park Wooden Seesaw (78x52, originY=0.84)
+    if (!textures.exists('obj_park_seesaw')) {
+      const c = document.createElement('canvas');
+      c.width = 78;
+      c.height = 52;
+      const ctx = c.getContext('2d')!;
+
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
+      ctx.beginPath();
+      ctx.ellipse(39, 44, 26, 7, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Central wooden A-frame fulcrum
+      ctx.fillStyle = '#451a03';
+      ctx.beginPath();
+      ctx.moveTo(31, 44);
+      ctx.lineTo(39, 27);
+      ctx.lineTo(47, 44);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#92400e';
+      ctx.beginPath();
+      ctx.moveTo(33, 44);
+      ctx.lineTo(39, 29.5);
+      ctx.lineTo(45, 44);
+      ctx.closePath();
+      ctx.fill();
+
+      // Tilted seesaw beam (NW high, SE low)
+      ctx.save();
+      ctx.translate(39, 28.5);
+      ctx.rotate(0.18);
+      ctx.fillStyle = '#7c2d12';
+      ctx.beginPath();
+      ctx.roundRect(-29, -3, 58, 6.5, 2);
+      ctx.fill();
+      ctx.fillStyle = '#ea580c';
+      ctx.fillRect(-27, -2.2, 54, 3);
+      // Left and right wooden saddle seats + safety handles
+      ctx.fillStyle = '#fbbf24';
+      ctx.fillRect(-25, -4, 9, 2.5);
+      ctx.fillRect(16, -4, 9, 2.5);
+      ctx.strokeStyle = '#334155';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-14, -3);
+      ctx.lineTo(-14, -9);
+      ctx.lineTo(-10, -9);
+      ctx.moveTo(14, -3);
+      ctx.lineTo(14, -9);
+      ctx.lineTo(10, -9);
+      ctx.stroke();
+      ctx.restore();
+
+      // Brass pivot bolt
+      ctx.fillStyle = '#fbbf24';
+      ctx.beginPath();
+      ctx.arc(39, 28.5, 2.4, 0, Math.PI * 2);
+      ctx.fill();
+
+      textures.addCanvas('obj_park_seesaw', c);
+    }
+
+    // 9. South Nature Park Character-Proportioned Woodland Slide (102x88, originY=0.88)
+    if (!textures.exists('obj_park_slide')) {
+      const c = document.createElement('canvas');
+      c.width = 102;
+      c.height = 88;
+      const ctx = c.getContext('2d')!;
+
+      // Ground anchor (51, 77.4): top platform (-16, -46) => (35, 31.4), landing mat (+22, -2) => (73, 75.4)
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.30)';
+      ctx.beginPath();
+      ctx.ellipse(52, 78, 36, 10, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Soft moss & warm sand landing mat around chute exit
+      ctx.fillStyle = '#e7d5b5';
+      ctx.beginPath();
+      ctx.ellipse(73, 75, 16, 6.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Sturdy timber ladder tower (left side)
+      ctx.fillStyle = '#451a03';
+      ctx.fillRect(21, 22, 5, 52);
+      ctx.fillRect(36, 26, 5, 52);
+      ctx.fillRect(19, 30, 24, 5);
+      ctx.fillStyle = '#92400e';
+      ctx.fillRect(22, 23, 3, 50);
+      ctx.fillRect(37, 27, 3, 50);
+      ctx.fillStyle = '#b45309';
+      ctx.fillRect(20, 31, 22, 2.5);
+
+      // Handrails & ladder steps
+      ctx.fillStyle = '#d97706';
+      for (const ry of [39, 48, 57, 66]) {
+        ctx.fillRect(22, ry, 15, 3);
+      }
+      ctx.strokeStyle = '#78350f';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(22, 23);
+      ctx.lineTo(39, 27);
+      ctx.stroke();
+
+      // Wide sky-blue & cedar-trimmed curved slide chute aligned cleanly to (35,31)->(73,75)
+      ctx.strokeStyle = '#92400e';
+      ctx.lineWidth = 15;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(35, 32);
+      ctx.quadraticCurveTo(57, 42, 73, 73);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 10.5;
+      ctx.beginPath();
+      ctx.moveTo(35, 32);
+      ctx.quadraticCurveTo(57, 42, 73, 73);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#bae6fd';
+      ctx.lineWidth = 2.8;
+      ctx.beginPath();
+      ctx.moveTo(36, 31.5);
+      ctx.quadraticCurveTo(56, 40.5, 70, 69);
+      ctx.stroke();
+
+      textures.addCanvas('obj_park_slide', c);
+    }
+
+    // 9B. Step 78 Articulated Swing Frame (92x96, originY=0.90) & Pivoted Swing Seat/Ropes (36x52)
+    if (!textures.exists('obj_park_swing_frame')) {
+      const c = document.createElement('canvas');
+      c.width = 92;
+      c.height = 96;
+      const ctx = c.getContext('2d')!;
+
+      // Ground anchor is (46, 86.4); top beam hook is at y=14.4 (-72px above ground)
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.30)';
+      ctx.beginPath();
+      ctx.ellipse(46, 86, 31, 9, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Grassy base & stone footings
+      ctx.fillStyle = '#4d7c0f';
+      ctx.beginPath();
+      ctx.ellipse(18, 86, 6, 3, 0, 0, Math.PI * 2);
+      ctx.ellipse(74, 86, 6, 3, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Heavy timber A-frame legs (proportionate to 32x44 characters)
+      ctx.strokeStyle = '#451a03';
+      ctx.lineWidth = 5.5;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(15, 85);
+      ctx.lineTo(25, 16);
+      ctx.lineTo(35, 79);
+      ctx.moveTo(57, 79);
+      ctx.lineTo(67, 16);
+      ctx.lineTo(77, 85);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#92400e';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(15, 85);
+      ctx.lineTo(25, 16);
+      ctx.moveTo(67, 16);
+      ctx.lineTo(77, 85);
+      ctx.stroke();
+
+      // Top timber crossbeam + forged iron brackets + hook rings centered at (46, 14.4)
+      ctx.fillStyle = '#451a03';
+      ctx.beginPath();
+      ctx.roundRect(21, 10.5, 50, 7.5, 2);
+      ctx.fill();
+      ctx.fillStyle = '#b45309';
+      ctx.fillRect(23, 12, 46, 3.8);
+      ctx.fillStyle = '#475569';
+      ctx.fillRect(24, 10.5, 4.5, 7.5);
+      ctx.fillRect(63.5, 10.5, 4.5, 7.5);
+      // Center swing rope ring brackets at x = 38 and x = 54 (around center x=46)
+      ctx.fillStyle = '#cbd5e1';
+      ctx.beginPath();
+      ctx.arc(38, 16, 2.2, 0, Math.PI * 2);
+      ctx.arc(54, 16, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+
+      textures.addCanvas('obj_park_swing_frame', c);
+    }
+
+    if (!textures.exists('obj_park_swing_seat')) {
+      const c = document.createElement('canvas');
+      c.width = 36;
+      c.height = 52;
+      const ctx = c.getContext('2d')!;
+
+      // Origin (0.5, 0) sits directly at beam hook (wx, wy + 16 - 72). Seat plank at y = 45 (ropeLength=45)
+      ctx.strokeStyle = '#78350f';
+      ctx.lineWidth = 2.6;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(10, 0);
+      ctx.lineTo(8, 44);
+      ctx.moveTo(26, 0);
+      ctx.lineTo(28, 44);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#e7cfa6';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(10, 0);
+      ctx.lineTo(8, 44);
+      ctx.moveTo(26, 0);
+      ctx.lineTo(28, 44);
+      ctx.stroke();
+
+      // Solid cedar seat plank centered at (18, 45)
+      ctx.fillStyle = '#451a03';
+      ctx.beginPath();
+      ctx.roundRect(4, 42.5, 28, 6, 1.5);
+      ctx.fill();
+      ctx.fillStyle = '#d97706';
+      ctx.fillRect(5, 43.2, 26, 3.2);
+      ctx.fillStyle = '#fbbf24';
+      ctx.fillRect(6, 43.2, 24, 1);
+
+      textures.addCanvas('obj_park_swing_seat', c);
+    }
+
+    // 9C. Step 78 Articulated Seesaw Base (66x48, originY=0.85) & Rotating Seesaw Board (118x30, origin 0.5/0.5)
+    if (!textures.exists('obj_park_seesaw_base')) {
+      const c = document.createElement('canvas');
+      c.width = 66;
+      c.height = 48;
+      const ctx = c.getContext('2d')!;
+
+      // Ground anchor (33, 40.8); pivot bolt is -20px above ground => (33, 20.8)
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.30)';
+      ctx.beginPath();
+      ctx.ellipse(33, 41, 28, 8, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Heavy timber A-frame fulcrum
+      ctx.fillStyle = '#451a03';
+      ctx.beginPath();
+      ctx.moveTo(21, 41);
+      ctx.lineTo(33, 18.5);
+      ctx.lineTo(45, 41);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = '#92400e';
+      ctx.beginPath();
+      ctx.moveTo(24, 40.5);
+      ctx.lineTo(33, 21);
+      ctx.lineTo(42, 40.5);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = '#cbd5e1';
+      ctx.beginPath();
+      ctx.arc(33, 20.8, 3, 0, Math.PI * 2);
+      ctx.fill();
+
+      textures.addCanvas('obj_park_seesaw_base', c);
+    }
+
+    if (!textures.exists('obj_park_seesaw_board')) {
+      const c = document.createElement('canvas');
+      c.width = 118;
+      c.height = 30;
+      const ctx = c.getContext('2d')!;
+
+      // Center (59, 15) is the seesaw pivot. Seats at x = 59 ± 38 (21 & 97), localY = -2 => y = 13
+      ctx.fillStyle = '#7c2d12';
+      ctx.beginPath();
+      ctx.roundRect(7, 13, 104, 7.5, 2.5);
+      ctx.fill();
+      ctx.fillStyle = '#ea580c';
+      ctx.fillRect(9, 14, 100, 3.8);
+      ctx.fillStyle = '#fdba74';
+      ctx.fillRect(10, 14, 98, 1.2);
+
+      // Left & right saddle cushions centered at x = 21 and x = 97
+      for (const sx of [21, 97]) {
+        ctx.fillStyle = '#b45309';
+        ctx.beginPath();
+        ctx.roundRect(sx - 9, 10.5, 18, 4.5, 1.5);
+        ctx.fill();
+        ctx.fillStyle = '#fbbf24';
+        ctx.fillRect(sx - 8, 11, 16, 2.2);
+      }
+
+      // Left & right forged safety grip handles
+      ctx.strokeStyle = '#334155';
+      ctx.lineWidth = 2.6;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(35, 14);
+      ctx.lineTo(35, 5);
+      ctx.lineTo(40, 5);
+      ctx.moveTo(83, 14);
+      ctx.lineTo(83, 5);
+      ctx.lineTo(78, 5);
+      ctx.stroke();
+
+      // Center brass pivot cap
+      ctx.fillStyle = '#fbbf24';
+      ctx.beginPath();
+      ctx.arc(59, 16.5, 3, 0, Math.PI * 2);
+      ctx.fill();
+
+      textures.addCanvas('obj_park_seesaw_board', c);
+    }
+
+    // 9D. Character-Proportioned Cedar Park Bench (62x42, originY=0.84) — comfortably seats two 32x44 players
+    if (!textures.exists('obj_park_bench')) {
+      const c = document.createElement('canvas');
+      c.width = 62;
+      c.height = 42;
+      const ctx = c.getContext('2d')!;
+
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.34)';
+      ctx.beginPath();
+      ctx.ellipse(31, 35, 26, 7, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Stone & iron leg supports
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(10, 18, 4, 17);
+      ctx.fillRect(48, 18, 4, 17);
+      ctx.fillStyle = '#475569';
+      ctx.fillRect(8, 13, 4, 9);
+      ctx.fillRect(50, 13, 4, 9);
+
+      // Wide backrest slats
+      ctx.fillStyle = '#7c2d12';
+      ctx.fillRect(7, 8, 48, 4.5);
+      ctx.fillRect(7, 14, 48, 4.5);
+      ctx.fillStyle = '#d97706';
+      ctx.fillRect(8, 8.5, 46, 1.8);
+      ctx.fillRect(8, 14.5, 46, 1.6);
+
+      // Deep seat planks
+      ctx.fillStyle = '#92400e';
+      ctx.fillRect(6, 20, 50, 5);
+      ctx.fillStyle = '#b45309';
+      ctx.fillRect(6, 25.5, 50, 4);
+      ctx.fillStyle = '#f59e0b';
+      ctx.fillRect(7, 20.5, 48, 1.5);
+
+      textures.addCanvas('obj_park_bench', c);
+    }
+
+    // 9E. Multi-Player 4-Seat Woodland Picnic Blanket Lounge (106x64, originY=0.56)
+    if (!textures.exists('obj_park_rest_blanket')) {
+      const c = document.createElement('canvas');
+      c.width = 106;
+      c.height = 64;
+      const ctx = c.getContext('2d')!;
+
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.20)';
+      ctx.beginPath();
+      ctx.moveTo(53, 10);
+      ctx.lineTo(100, 34);
+      ctx.lineTo(53, 58);
+      ctx.lineTo(6, 34);
+      ctx.closePath();
+      ctx.fill();
+
+      // Woven warm quilt diamond
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(53, 8);
+      ctx.lineTo(97, 32);
+      ctx.lineTo(53, 56);
+      ctx.lineTo(9, 32);
+      ctx.closePath();
+      ctx.fillStyle = '#fef3c7';
+      ctx.fill();
+      ctx.clip();
+
+      ctx.fillStyle = '#fb7185';
+      for (let gx = 0; gx < 106; gx += 10) {
+        ctx.fillRect(gx, 0, 5, 64);
+      }
+      ctx.fillStyle = 'rgba(244, 63, 94, 0.36)';
+      for (let gy = 0; gy < 64; gy += 8) {
+        ctx.fillRect(0, gy, 106, 4);
+      }
+      ctx.restore();
+
+      ctx.strokeStyle = '#fda4af';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(53, 8);
+      ctx.lineTo(97, 32);
+      ctx.lineTo(53, 56);
+      ctx.lineTo(9, 32);
+      ctx.closePath();
+      ctx.stroke();
+
+      // 4 spacious corner seating cushions (aligned cleanly to seatOffsets)
+      for (const [cx, cy, col] of [
+        [31, 22, '#34d399'],
+        [75, 24, '#60a5fa'],
+        [33, 40, '#fbbf24'],
+        [73, 42, '#c084fc'],
+      ] as const) {
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.20)';
+        ctx.beginPath();
+        ctx.ellipse(cx, cy + 2, 10, 5.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = col;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, 9.5, 5, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(255,255,255,0.28)';
+        ctx.beginPath();
+        ctx.ellipse(cx - 2, cy - 1, 5, 2.2, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Cozy center picnic basket & fruit tray
+      ctx.fillStyle = '#78350f';
+      ctx.beginPath();
+      ctx.roundRect(47, 26, 12, 8, 2);
+      ctx.fill();
+      ctx.fillStyle = '#d97706';
+      ctx.fillRect(48, 27, 10, 4);
+      ctx.fillStyle = '#f97316';
+      ctx.fillRect(50, 29, 2.5, 2);
+      ctx.fillStyle = '#22c55e';
+      ctx.fillRect(54, 29, 2.5, 2);
+
+      textures.addCanvas('obj_park_rest_blanket', c);
+    }
+
+    // 9F. Multi-Player 4-Seat Pondside Timber Rest Deck (112x68, originY=0.62)
+    if (!textures.exists('obj_park_rest_deck')) {
+      const c = document.createElement('canvas');
+      c.width = 112;
+      c.height = 68;
+      const ctx = c.getContext('2d')!;
+
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
+      ctx.beginPath();
+      ctx.moveTo(56, 14);
+      ctx.lineTo(106, 40);
+      ctx.lineTo(56, 65);
+      ctx.lineTo(6, 40);
+      ctx.closePath();
+      ctx.fill();
+
+      // Timber deck front apron
+      ctx.fillStyle = '#451a03';
+      ctx.beginPath();
+      ctx.moveTo(8, 37);
+      ctx.lineTo(56, 61);
+      ctx.lineTo(104, 37);
+      ctx.lineTo(104, 43);
+      ctx.lineTo(56, 66);
+      ctx.lineTo(8, 43);
+      ctx.closePath();
+      ctx.fill();
+
+      // Cedar plank surface
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(56, 10);
+      ctx.lineTo(104, 36);
+      ctx.lineTo(56, 61);
+      ctx.lineTo(8, 36);
+      ctx.closePath();
+      ctx.fillStyle = '#92400e';
+      ctx.fill();
+      ctx.clip();
+
+      ctx.strokeStyle = '#78350f';
+      ctx.lineWidth = 1.4;
+      for (let i = -80; i <= 160; i += 9) {
+        ctx.beginPath();
+        ctx.moveTo(i, 0);
+        ctx.lineTo(i + 56, 68);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      ctx.strokeStyle = '#d97706';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(56, 10);
+      ctx.lineTo(104, 36);
+      ctx.lineTo(56, 61);
+      ctx.lineTo(8, 36);
+      ctx.closePath();
+      ctx.stroke();
+
+      // 4 cushioned deck lounge mats
+      for (const [cx, cy, col] of [
+        [33, 27, '#38bdf8'],
+        [77, 29, '#f59e0b'],
+        [35, 46, '#4ade80'],
+        [77, 48, '#fb7185'],
+      ] as const) {
+        ctx.fillStyle = '#1e293b';
+        ctx.beginPath();
+        ctx.ellipse(cx, cy + 1.5, 9.5, 5, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = col;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, 9, 4.6, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Warm low tea-lantern in center
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(53, 30, 6, 7);
+      ctx.fillStyle = '#fde047';
+      ctx.fillRect(54.5, 31.5, 3, 4);
+
+      textures.addCanvas('obj_park_rest_deck', c);
+    }
+
+    // 9G. Multi-Tile Giant Woodland Forest Canopy Trees (3-4 tile overhang, rooted base)
+    if (!textures.exists('obj_park_ancient_oak')) {
+      const c = document.createElement('canvas');
+      c.width = 148;
+      c.height = 160;
+      const ctx = c.getContext('2d')!;
+
+      // Rich organic root-ground shadow + leaf-litter ring
+      const sh = ctx.createRadialGradient(74, 142, 8, 74, 142, 56);
+      sh.addColorStop(0, 'rgba(15, 23, 42, 0.38)');
+      sh.addColorStop(1, 'rgba(15, 23, 42, 0)');
+      ctx.fillStyle = sh;
+      ctx.beginPath();
+      ctx.ellipse(74, 142, 54, 18, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Flared ancient roots & bark trunk
+      ctx.fillStyle = '#3b1806';
+      ctx.beginPath();
+      ctx.moveTo(56, 144);
+      ctx.quadraticCurveTo(64, 122, 65, 86);
+      ctx.lineTo(83, 86);
+      ctx.quadraticCurveTo(84, 122, 93, 144);
+      ctx.lineTo(81, 142);
+      ctx.lineTo(74, 146);
+      ctx.lineTo(67, 142);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = '#78350f';
+      ctx.fillRect(68, 92, 9, 48);
+      ctx.fillStyle = '#92400e';
+      ctx.fillRect(70, 96, 4, 42);
+      // Mossy root pads + tiny shelf mushrooms
+      ctx.fillStyle = '#4d7c0f';
+      ctx.beginPath();
+      ctx.ellipse(62, 140, 7, 3, 0, 0, Math.PI * 2);
+      ctx.ellipse(86, 141, 7, 3, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Multi-tier wide oak foliage canopy (4-tone sunlit depth)
+      const blobs: Array<[number, number, number, string]> = [
+        [74, 62, 46, '#14532d'],
+        [40, 68, 30, '#14532d'],
+        [108, 68, 30, '#14532d'],
+        [56, 48, 34, '#166534'],
+        [92, 48, 34, '#166534'],
+        [74, 40, 36, '#15803d'],
+        [44, 60, 24, '#15803d'],
+        [104, 60, 24, '#166534'],
+        [63, 35, 25, '#22c55e'],
+        [86, 38, 22, '#22c55e'],
+        [52, 52, 16, '#4ade80'],
+        [74, 27, 18, '#4ade80'],
+        [68, 24, 10, '#86efac'],
+      ];
+      for (const [bx, by, br, col] of blobs) {
+        ctx.fillStyle = col;
+        ctx.beginPath();
+        ctx.arc(bx, by, br, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      textures.addCanvas('obj_park_ancient_oak', c);
+    }
+
+    if (!textures.exists('obj_park_giant_willow')) {
+      const c = document.createElement('canvas');
+      c.width = 140;
+      c.height = 152;
+      const ctx = c.getContext('2d')!;
+
+      const sh = ctx.createRadialGradient(70, 136, 8, 70, 136, 52);
+      sh.addColorStop(0, 'rgba(15, 23, 42, 0.36)');
+      sh.addColorStop(1, 'rgba(15, 23, 42, 0)');
+      ctx.fillStyle = sh;
+      ctx.beginPath();
+      ctx.ellipse(70, 136, 50, 17, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#451a03';
+      ctx.beginPath();
+      ctx.moveTo(57, 136);
+      ctx.quadraticCurveTo(61, 106, 63, 72);
+      ctx.lineTo(77, 72);
+      ctx.quadraticCurveTo(79, 106, 84, 136);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#78350f';
+      ctx.fillRect(65, 78, 8, 54);
+      ctx.fillStyle = '#4d7c0f';
+      ctx.fillRect(58, 131, 7, 4);
+      ctx.fillRect(76, 131, 7, 4);
+
+      for (const [bx, by, br, col] of [
+        [70, 52, 42, '#14532d'],
+        [40, 62, 26, '#166534'],
+        [100, 62, 26, '#15803d'],
+        [70, 38, 32, '#16a34a'],
+        [54, 44, 22, '#22c55e'],
+        [86, 40, 19, '#4ade80'],
+      ] as const) {
+        ctx.fillStyle = col;
+        ctx.beginPath();
+        ctx.arc(bx, by, br, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Sweeping multi-curtain willow tendrils
+      ctx.lineWidth = 2.6;
+      ctx.lineCap = 'round';
+      for (const [vx, vy0, vy1, col] of [
+        [20, 62, 114, '#14532d'],
+        [28, 56, 120, '#166534'],
+        [36, 52, 118, '#15803d'],
+        [45, 50, 116, '#22c55e'],
+        [54, 52, 110, '#16a34a'],
+        [84, 52, 112, '#16a34a'],
+        [93, 50, 118, '#22c55e'],
+        [102, 54, 119, '#15803d'],
+        [111, 58, 115, '#166534'],
+        [119, 64, 110, '#14532d'],
+      ] as const) {
+        ctx.strokeStyle = col;
+        ctx.beginPath();
+        ctx.moveTo(vx, vy0);
+        ctx.quadraticCurveTo(vx + (vx < 70 ? -4 : 4), (vy0 + vy1) * 0.5, vx, vy1);
+        ctx.stroke();
+      }
+
+      textures.addCanvas('obj_park_giant_willow', c);
+    }
+
+    if (!textures.exists('obj_park_tall_cedar')) {
+      const c = document.createElement('canvas');
+      c.width = 122;
+      c.height = 170;
+      const ctx = c.getContext('2d')!;
+
+      const sh = ctx.createRadialGradient(61, 152, 6, 61, 152, 44);
+      sh.addColorStop(0, 'rgba(15, 23, 42, 0.36)');
+      sh.addColorStop(1, 'rgba(15, 23, 42, 0)');
+      ctx.fillStyle = sh;
+      ctx.beginPath();
+      ctx.ellipse(61, 152, 42, 14, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#451a03';
+      ctx.fillRect(54, 114, 14, 40);
+      ctx.fillStyle = '#78350f';
+      ctx.fillRect(57, 116, 6, 36);
+      ctx.fillStyle = '#4d7c0f';
+      ctx.fillRect(51, 148, 7, 4);
+      ctx.fillRect(64, 149, 7, 4);
+
+      // Layered evergreen conifer boughs (bottom-up)
+      for (const [yBot, halfW, h, darkCol, lightCol] of [
+        [124, 49, 36, '#064e3b', '#15803d'],
+        [102, 44, 34, '#065f46', '#16a34a'],
+        [80, 36, 32, '#047857', '#22c55e'],
+        [58, 28, 30, '#059669', '#4ade80'],
+        [38, 19, 26, '#10b981', '#86efac'],
+      ] as const) {
+        ctx.fillStyle = darkCol;
+        ctx.beginPath();
+        ctx.moveTo(61, yBot - h);
+        ctx.lineTo(61 + halfW, yBot);
+        ctx.quadraticCurveTo(61, yBot + 6, 61 - halfW, yBot);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = lightCol;
+        ctx.beginPath();
+        ctx.moveTo(61, yBot - h + 2);
+        ctx.lineTo(61 + halfW * 0.55, yBot - 4);
+        ctx.lineTo(61 - halfW * 0.72, yBot - 3);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      textures.addCanvas('obj_park_tall_cedar', c);
+    }
+
+    // 9H. Organic Nature Park Ground Decals (baked into ground chunks to break tile uniformity)
+    const drawParkGroundDecal = (key: string, variant: number, kind: 'leaves' | 'moss' | 'stones') => {
+      if (textures.exists(key)) return;
+      const c = document.createElement('canvas');
+      c.width = 64;
+      c.height = 32;
+      const ctx = c.getContext('2d')!;
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(32, 0);
+      ctx.lineTo(64, 16);
+      ctx.lineTo(32, 32);
+      ctx.lineTo(0, 16);
+      ctx.closePath();
+      ctx.clip();
+
+      if (kind === 'leaves') {
+        ctx.fillStyle = 'rgba(132, 204, 22, 0.14)';
+        ctx.beginPath();
+        ctx.ellipse(30 + variant * 4, 16, 16, 7, 0, 0, Math.PI * 2);
+        ctx.fill();
+        const cols = ['#d97706', '#b45309', '#84cc16', '#65a30d', '#f59e0b'];
+        for (let i = 0; i < 11; i++) {
+          const lx = 14 + ((i * 19 + variant * 13) % 36);
+          const ly = 8 + ((i * 11 + variant * 7) % 16);
+          ctx.fillStyle = cols[(i + variant) % cols.length];
+          ctx.fillRect(lx, ly, 2.5, 1.6);
+        }
+      } else if (kind === 'moss') {
+        ctx.fillStyle = 'rgba(22, 163, 74, 0.18)';
+        ctx.beginPath();
+        ctx.ellipse(26 + variant * 8, 15, 15, 7, 0.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(74, 222, 128, 0.28)';
+        for (let i = 0; i < 6; i++) {
+          ctx.fillRect(16 + ((i * 17 + variant * 9) % 32), 10 + ((i * 7) % 12), 2, 2);
+        }
+      } else {
+        // Soft natural stepping stones over lush turf
+        for (const [sx, sy, rx, ry] of [
+          [24, 13, 6, 3.2],
+          [38, 17, 7, 3.5],
+          [30, 21, 5.5, 2.8],
+        ] as const) {
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.16)';
+          ctx.beginPath();
+          ctx.ellipse(sx + 1, sy + 1, rx, ry, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#cbd5e1';
+          ctx.beginPath();
+          ctx.ellipse(sx, sy, rx, ry, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#e2e8f0';
+          ctx.beginPath();
+          ctx.ellipse(sx - 1, sy - 0.6, rx * 0.65, ry * 0.55, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+      textures.addCanvas(key, c);
+    };
+
+    drawParkGroundDecal('fx_park_leaf_carpet_0', 0, 'leaves');
+    drawParkGroundDecal('fx_park_leaf_carpet_1', 1, 'leaves');
+    drawParkGroundDecal('fx_park_moss_tuft_0', 0, 'moss');
+    drawParkGroundDecal('fx_park_moss_tuft_1', 1, 'moss');
+    drawParkGroundDecal('fx_park_stepping_stones', 0, 'stones');
+
+    // 10. South Nature Park Stone Reflecting Fountain (84x70, originY=0.82)
+    if (!textures.exists('obj_park_fountain')) {
+      const c = document.createElement('canvas');
+      c.width = 84;
+      c.height = 70;
+      const ctx = c.getContext('2d')!;
+
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.30)';
+      ctx.beginPath();
+      ctx.ellipse(42, 56, 33, 12, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Stone basin outer wall
+      ctx.fillStyle = '#78716c';
+      ctx.beginPath();
+      ctx.ellipse(42, 49, 30, 14, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#d6d3d1';
+      ctx.beginPath();
+      ctx.ellipse(42, 44, 30, 13, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Sparkling turquoise water pool
+      ctx.fillStyle = '#0284c7';
+      ctx.beginPath();
+      ctx.ellipse(42, 44.5, 24, 9.8, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#38bdf8';
+      ctx.beginPath();
+      ctx.ellipse(40, 44, 17, 6.4, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Tiered stone pedestal & upper bowl
+      ctx.fillStyle = '#a8a29e';
+      ctx.fillRect(37.5, 24, 9, 20);
+      ctx.fillStyle = '#e7e5e4';
+      ctx.beginPath();
+      ctx.ellipse(42, 27, 13, 5.8, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#7dd3fc';
+      ctx.beginPath();
+      ctx.ellipse(42, 26.5, 10, 4.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Top finial & water spray arcs
+      ctx.fillStyle = '#d6d3d1';
+      ctx.fillRect(40, 16, 4, 10);
+      ctx.strokeStyle = '#e0f2fe';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(42, 16);
+      ctx.quadraticCurveTo(33, 18, 30, 38);
+      ctx.moveTo(42, 16);
+      ctx.quadraticCurveTo(51, 18, 54, 38);
+      ctx.stroke();
+
+      textures.addCanvas('obj_park_fountain', c);
+    }
+
+    // 11. South Nature Park Checkered Picnic Blanket & Basket (64x40, originY=0.65)
+    if (!textures.exists('obj_park_picnic_mat')) {
+      const c = document.createElement('canvas');
+      c.width = 64;
+      c.height = 40;
+      const ctx = c.getContext('2d')!;
+
+      // Isometric diamond picnic blanket
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(32, 6);
+      ctx.lineTo(58, 20);
+      ctx.lineTo(32, 34);
+      ctx.lineTo(6, 20);
+      ctx.closePath();
+      ctx.fillStyle = '#fef2f2';
+      ctx.fill();
+      ctx.clip();
+
+      ctx.fillStyle = '#ef4444';
+      for (let gx = 0; gx < 64; gx += 8) {
+        ctx.fillRect(gx, 0, 4, 40);
+      }
+      ctx.fillStyle = 'rgba(220, 38, 38, 0.45)';
+      for (let gy = 0; gy < 40; gy += 6) {
+        ctx.fillRect(0, gy, 64, 3);
+      }
+      ctx.restore();
+
+      ctx.strokeStyle = '#fca5a5';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(32, 6);
+      ctx.lineTo(58, 20);
+      ctx.lineTo(32, 34);
+      ctx.lineTo(6, 20);
+      ctx.closePath();
+      ctx.stroke();
+
+      // Wicker picnic basket
+      ctx.fillStyle = '#78350f';
+      ctx.beginPath();
+      ctx.roundRect(26, 13, 11, 8, 2);
+      ctx.fill();
+      ctx.fillStyle = '#d97706';
+      ctx.fillRect(27, 14, 9, 4.5);
+      ctx.strokeStyle = '#451a03';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(31.5, 13.5, 4, Math.PI, 0);
+      ctx.stroke();
+
+      textures.addCanvas('obj_park_picnic_mat', c);
+    }
+
+    // 12. Homestead Land Parcel Signboards (For Sale & Owned)
+    const drawParcelSign = (key: string, accent: string, bg: string, border: string) => {
+      if (textures.exists(key)) return;
+      const c = document.createElement('canvas');
+      c.width = 40;
+      c.height = 48;
+      const ctx = c.getContext('2d')!;
+
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.30)';
+      ctx.beginPath();
+      ctx.ellipse(20, 43, 9, 3.4, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Timber post
+      ctx.fillStyle = '#451a03';
+      ctx.fillRect(17.5, 10, 5, 33);
+      ctx.fillStyle = '#92400e';
+      ctx.fillRect(18.5, 11, 2, 31);
+
+      // Horizontal top arm
+      ctx.fillStyle = '#5c280b';
+      ctx.fillRect(7, 11, 26, 3.5);
+
+      // Hanging deed plaque
+      ctx.fillStyle = border;
+      ctx.beginPath();
+      ctx.roundRect(8, 15, 24, 15, 2.5);
+      ctx.fill();
+      ctx.fillStyle = bg;
+      ctx.fillRect(10, 17, 20, 11);
+
+      // Header band + crest/price bar
+      ctx.fillStyle = accent;
+      ctx.fillRect(11, 18, 18, 4);
+      ctx.fillStyle = border;
+      ctx.fillRect(12, 24, 16, 2);
+
+      textures.addCanvas(key, c);
+    };
+
+    drawParcelSign('obj_land_parcel_sign_sale', '#16a34a', '#fef3c7', '#78350f');
+    drawParcelSign('obj_land_parcel_sign_owned', '#d97706', '#fffbeb', '#451a03');
   }
 }

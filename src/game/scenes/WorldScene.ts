@@ -30,6 +30,20 @@ import {
   isSeatableBuildingType,
   resolveBenchDef,
 } from '../data/LakesideBenches';
+import {
+  NATURE_PARK_BENCHES,
+  NATURE_PARK_PLAYGROUND,
+  NATURE_PARK_PROPS,
+  NATURE_PARK_REST_PLATFORMS,
+  PLAYGROUND_GEOMETRY,
+  computePlaygroundCoupledState,
+  isTileInNaturePark,
+  type PlaygroundAttractionKind,
+} from '../data/NatureParkConfig';
+import {
+  HOMESTEAD_PARCELS,
+  isLegacyProtectedRecord,
+} from '../data/HomesteadParcels';
 import { BuildingSystem } from '../systems/BuildingSystem';
 import { ClothingSystem } from '../systems/ClothingSystem';
 import { CraftingSystem } from '../systems/CraftingSystem';
@@ -149,6 +163,7 @@ import {
   GuidanceRequirementItem,
   ItemId,
   LampBuildingType,
+  LandParcelDefinition,
   MerchantGuideInfo,
   MovementMode,
   NightMushroomNodeSnapshot,
@@ -262,9 +277,23 @@ export class WorldScene extends Phaser.Scene {
   private farmPlotOverlayGfx: Phaser.GameObjects.Graphics | null = null;
   private farmPlotLabels: Map<string, Phaser.GameObjects.Text> = new Map();
   private farmPlotSignSprites: Map<string, Phaser.GameObjects.Sprite> = new Map();
+  private landParcelOverlayGfx: Phaser.GameObjects.Graphics | null = null;
+  private landParcelSignSprites: Map<string, Phaser.GameObjects.Sprite> = new Map();
+  private landParcelSignShadows: Map<string, Phaser.GameObjects.Image> = new Map();
+  private playgroundAnimatedParts: Map<
+    string,
+    {
+      kind: 'swing' | 'seesaw';
+      tx: number;
+      ty: number;
+      sprite: Phaser.GameObjects.Sprite;
+      phaseSeed: number;
+    }
+  > = new Map();
   private lastRenderedWaterDayKey = '';
   private localSeatedBenchId: string | null = null;
-  private localSeatedSeatIndex: 0 | 1 | null = null;
+  private localSeatedSeatIndex: number | null = null;
+  private localRideStartedAt = 0;
   private preSitTile: { x: number; y: number } | null = null;
 
   // Step 60: Server-authoritative Wildlife, Night Mushrooms, Spear combat swing & Rain audio cadence
@@ -388,6 +417,8 @@ export class WorldScene extends Phaser.Scene {
       lastGatherStrike: number;
       jumpStartedAt: number;
       jumpDurationMs: number;
+      slideStartedAt: number;
+      lastSeatedBenchId: string | null;
     }
   > = new Map();
   private townNpcs: Array<{
@@ -418,6 +449,31 @@ export class WorldScene extends Phaser.Scene {
 
   public getEffectiveMoveSpeed(): number {
     return MOVEMENT_SPEEDS[this.movementMode] ?? WorldScene.MOVE_SPEED_TILES_PER_SEC;
+  }
+
+  public static computePlaygroundRiderTransform(
+    kind: PlaygroundAttractionKind | undefined,
+    seatIdx: number,
+    nowMs: number,
+    rideStartedAt: number,
+    occupancyMask?: ReadonlyArray<string | null | undefined>,
+    phaseSeed = 0
+  ): { dx: number; dy: number; angle: number; slideFinished: boolean; partAngleRad: number } {
+    if (!kind) {
+      return { dx: 0, dy: 0, angle: 0, slideFinished: false, partAngleRad: 0 };
+    }
+    const effectiveMask =
+      occupancyMask ??
+      (kind === 'seesaw' ? ['rider_0', 'rider_1'] : [seatIdx === 0 ? 'rider_0' : null, seatIdx === 1 ? 'rider_1' : null]);
+    const coupled = computePlaygroundCoupledState(kind, effectiveMask, nowMs, rideStartedAt, phaseSeed);
+    const slot = coupled.seats[Math.max(0, Math.min(coupled.seats.length - 1, seatIdx))] || coupled.seats[0];
+    return {
+      dx: slot.dx,
+      dy: slot.dy,
+      angle: slot.riderAngleDeg,
+      slideFinished: slot.slideFinished,
+      partAngleRad: coupled.partAngleRad,
+    };
   }
 
   public static clampZoom(zoom: number): number {
@@ -995,6 +1051,7 @@ export class WorldScene extends Phaser.Scene {
   public onOpenMailbox?: (building: PlacedBuilding) => void;
   public onToggleGate?: (buildingId: string) => void;
   public onSelectFarmPlot?: (plot: FarmPlotDefinition) => void;
+  public onSelectLandParcel?: (parcel: LandParcelDefinition) => void;
   public onSelectRemotePlayer?: (player: RemotePlayer) => void;
   public isSceneReady = false;
   public onSceneReady?: () => void;
@@ -1036,6 +1093,7 @@ export class WorldScene extends Phaser.Scene {
   public nearbyVillageNpc: { role: string; title: string; subtitle: string; message: string } | null = null;
   public nearbySignpost: ZoneSignpostDef | null = null;
   public nearbyFarmPlot: FarmPlotDefinition | null = null;
+  public nearbyLandParcel: LandParcelDefinition | null = null;
 
   constructor() {
     super({ key: 'WorldScene' });
@@ -1145,13 +1203,18 @@ export class WorldScene extends Phaser.Scene {
     this.isNearWaterWell = false;
     this.isNearClothingShop = false;
     this.nearbyFarmPlot = null;
+    this.nearbyLandParcel = null;
     this.pendingDismantles.clear();
     this.farmPlotLabels.clear();
     this.farmPlotSignSprites.clear();
+    this.landParcelSignSprites.clear();
+    this.landParcelSignShadows.clear();
+    this.playgroundAnimatedParts.clear();
     this.buildingSignLabels.clear();
     this.buildingLampOverlays.clear();
     this.buildingMailBadges.clear();
     this.farmPlotOverlayGfx = null;
+    this.landParcelOverlayGfx = null;
     this.wateringOverlayGfx = null;
     this.selectiveWateringActive = false;
     this.selectedWaterTiles.clear();
@@ -1282,6 +1345,7 @@ export class WorldScene extends Phaser.Scene {
     wx: number;
     wy: number;
     category: 'shadow' | 'world';
+    shouldShow?: () => boolean;
   }> = [];
   private transientParticlePool: Array<{
     sprite: Phaser.GameObjects.Image;
@@ -1317,9 +1381,10 @@ export class WorldScene extends Phaser.Scene {
     obj: { x: number; y: number; visible: boolean; setVisible(v: boolean): any },
     wx: number,
     wy: number,
-    category: 'shadow' | 'world' = 'world'
+    category: 'shadow' | 'world' = 'world',
+    shouldShow?: () => boolean
   ): void {
-    this.staticCulledEntries.push({ obj, wx, wy, category });
+    this.staticCulledEntries.push({ obj, wx, wy, category, shouldShow });
   }
 
   // Step 5: Atmosphere Overlay, Dynamic Lights & Rain Pools
@@ -1517,6 +1582,28 @@ export class WorldScene extends Phaser.Scene {
               }
             }
 
+            if (
+              tileType === 'grass' &&
+              this.mapSystem.getRoadTier(tx, ty) === 'none' &&
+              isTileInNaturePark(tx, ty)
+            ) {
+              if (
+                (tx === 68 && ty === 127) ||
+                (tx === 71 && ty === 126) ||
+                (tx === 71 && ty === 131) ||
+                (tx === 73 && ty === 128)
+              ) {
+                drawTileTex('fx_park_stepping_stones', px, py);
+              } else {
+                const hPark = hash2D(tx, ty, 313);
+                if (hPark % 7 === 0) {
+                  drawTileTex(`fx_park_leaf_carpet_${hPark & 1}`, px, py);
+                } else if (hPark % 9 === 1) {
+                  drawTileTex(`fx_park_moss_tuft_${(hPark >> 2) & 1}`, px, py);
+                }
+              }
+            }
+
             const transitions = getTileTransitionOverlays(this.mapSystem, tx, ty);
             for (const tr of transitions) {
               drawTileTex(tr.key, px, py);
@@ -1537,7 +1624,7 @@ export class WorldScene extends Phaser.Scene {
 
     const img = this.add.image(chunk.worldX, chunk.worldY, chunk.texKey);
     img.setOrigin(0, 0);
-    img.setDepth(-10);
+    img.setDepth(-20000);
     chunk.image = img;
   }
 
@@ -1655,7 +1742,7 @@ export class WorldScene extends Phaser.Scene {
           );
           const deck = this.add.sprite(x, y + 16, `obj_bridge_deck_${style}_m${openMask}`);
           deck.setOrigin(0.5, 32 / 52);
-          deck.setDepth(-2 + (tx + ty) * 0.001);
+          deck.setDepth(-19980 + (tx + ty) * 0.001);
           this.registerStaticCulled(deck, x, y + 16, 'world');
 
           if (frontRailMask !== 0) {
@@ -1695,7 +1782,7 @@ export class WorldScene extends Phaser.Scene {
               const bridgeRefl = this.add
                 .image(x - 2, y + 32, 'fx_water_warm_reflection')
                 .setOrigin(0.5)
-                .setDepth(-4.5)
+                .setDepth(-19994.5)
                 .setBlendMode(Phaser.BlendModes.ADD)
                 .setScale(0.72)
                 .setAlpha(0);
@@ -1716,7 +1803,8 @@ export class WorldScene extends Phaser.Scene {
           if (
             (Math.abs(tx) % 4 === 0 && ty <= 4) ||
             (tx >= 85 && ty % 4 === 0 && ty <= 10) ||
-            (tx <= this.mapSystem.minX + 2 && ty % 5 === 0 && ty <= 106)
+            (tx <= this.mapSystem.minX + 2 && ty % 5 === 0 && ty <= this.mapSystem.maxY - 2) ||
+            (ty >= this.mapSystem.maxY - 3 && Math.abs(tx) % 5 === 0)
           ) {
             const ridge = this.add.sprite(x, y + 10, 'obj_mountain_ridge');
             ridge.setOrigin(0.5, 0.85);
@@ -1759,7 +1847,7 @@ export class WorldScene extends Phaser.Scene {
           ) {
             const lily = this.add.sprite(x, y + 14, 'obj_lilypad');
             lily.setOrigin(0.5, 0.6);
-            lily.setDepth(-5);
+            lily.setDepth(-19995);
             this.animatedWaterProps.push({
               sprite: lily,
               kind: 'lily',
@@ -1790,7 +1878,7 @@ export class WorldScene extends Phaser.Scene {
           } else if ((tx === 86 && ty === 20) || (tx === 20 && ty === 58) || (tx === 70 && ty === 76) || (tx === 52 && ty === 92)) {
             const foam = this.add.image(x, y + 16, 'fx_river_rock_foam');
             foam.setOrigin(0.5, 0.5);
-            foam.setDepth(-6.5);
+            foam.setDepth(-19996.5);
             this.animatedWaterProps.push({
               sprite: foam,
               kind: 'rock_foam',
@@ -1801,7 +1889,7 @@ export class WorldScene extends Phaser.Scene {
             });
             const stone = this.add.sprite(x, y + 16, 'obj_river_stone');
             stone.setOrigin(0.5, 0.7);
-            stone.setDepth(-6);
+            stone.setDepth(-19996);
             this.registerStaticCulled(stone, x, y + 16, 'world');
           } else if (
             isRiver &&
@@ -1811,7 +1899,7 @@ export class WorldScene extends Phaser.Scene {
           ) {
             const cascade = this.add.image(x, y + 15, 'fx_river_cascade');
             cascade.setOrigin(0.5, 0.5);
-            cascade.setDepth(-6.2);
+            cascade.setDepth(-19996.2);
             cascade.setAlpha(0.86);
             this.animatedWaterProps.push({
               sprite: cascade,
@@ -1829,7 +1917,7 @@ export class WorldScene extends Phaser.Scene {
           ) {
             const riffle = this.add.image(x, y + 16, 'fx_river_riffle');
             riffle.setOrigin(0.5, 0.5);
-            riffle.setDepth(-6.8);
+            riffle.setDepth(-19996.8);
             riffle.setAlpha(0.68);
             if (flowVec) riffle.setRotation(Math.atan2(flowVec.sy, flowVec.sx) * 0.45);
             this.animatedWaterProps.push({
@@ -1845,7 +1933,7 @@ export class WorldScene extends Phaser.Scene {
             const streakKey = (tx + ty) % 2 === 0 ? 'fx_river_flow_streak_0' : 'fx_river_flow_streak_1';
             const streak = this.add.image(x, y + 16, streakKey);
             streak.setOrigin(0.5, 0.5);
-            streak.setDepth(-7.5);
+            streak.setDepth(-19997.5);
             streak.setRotation(Math.atan2(flowVec.sy, flowVec.sx));
             this.animatedWaterProps.push({
               sprite: streak,
@@ -1866,7 +1954,7 @@ export class WorldScene extends Phaser.Scene {
           ) {
             const swirl = this.add.image(x, y + 16, 'fx_river_swirl');
             swirl.setOrigin(0.5, 0.5);
-            swirl.setDepth(-7.2);
+            swirl.setDepth(-19997.2);
             swirl.setAlpha(0.32);
             this.animatedWaterProps.push({
               sprite: swirl,
@@ -1882,7 +1970,7 @@ export class WorldScene extends Phaser.Scene {
           ) {
             const shimmer = this.add.image(x, y + 16, 'fx_water_shimmer');
             shimmer.setOrigin(0.5, 0.5);
-            shimmer.setDepth(-7);
+            shimmer.setDepth(-19997);
             this.animatedWaterProps.push({
               sprite: shimmer,
               kind: 'shimmer',
@@ -1898,7 +1986,7 @@ export class WorldScene extends Phaser.Scene {
             const useGlint = (tx + ty) % 2 === 0;
             const reflection = this.add.image(x, y + 16, useGlint ? 'fx_water_sun_glint' : 'fx_water_reflection');
             reflection.setOrigin(0.5, 0.5);
-            reflection.setDepth(-7.8);
+            reflection.setDepth(-19997.8);
             reflection.setAlpha(0.32);
             this.animatedWaterProps.push({
               sprite: reflection,
@@ -1964,6 +2052,110 @@ export class WorldScene extends Phaser.Scene {
     this.farmPlotOverlayGfx = this.add.graphics();
     this.farmPlotOverlayGfx.setDepth(245);
     this.renderFarmPlotOwnershipOverlays();
+
+    // 3B. Homestead Land Ownership Parcel Borders
+    this.landParcelOverlayGfx = this.add.graphics();
+    this.landParcelOverlayGfx.setDepth(244);
+    this.renderLandParcelOwnershipOverlays();
+  }
+
+  public renderLandParcelOwnershipOverlays(): void {
+    if (!this.landParcelOverlayGfx || !this.add) return;
+
+    this.landParcelOverlayGfx.clear();
+    const effectiveUid = this.networkSystem?.localPlayerId || '';
+    const parcelsMap = this.buildingSystem?.landParcels || {};
+    const isBuilding = Boolean(this.buildModeType);
+
+    for (const parcel of HOMESTEAD_PARCELS) {
+      const { minX, minY, maxX, maxY } = parcel.bounds;
+      const nRaw = MapSystem.tileToWorld(minX - 0.5, minY - 0.5);
+      const eRaw = MapSystem.tileToWorld(maxX + 0.5, minY - 0.5);
+      const sRaw = MapSystem.tileToWorld(maxX + 0.5, maxY + 0.5);
+      const wRaw = MapSystem.tileToWorld(minX - 0.5, maxY + 0.5);
+
+      const n = { x: nRaw.x, y: nRaw.y + 16 };
+      const e = { x: eRaw.x, y: eRaw.y + 16 };
+      const s = { x: sRaw.x, y: sRaw.y + 16 };
+      const w = { x: wRaw.x, y: wRaw.y + 16 };
+
+      const owner = parcelsMap[parcel.id];
+      const legacy = isLegacyProtectedRecord(owner);
+      const isMine = Boolean(owner && !legacy && effectiveUid && owner.ownerId === effectiveUid);
+      const isOwnedByOther = Boolean(owner && !legacy && !isMine);
+
+      const borderCol = legacy
+        ? 0xa855f7
+        : isMine
+        ? 0x22c55e
+        : isOwnedByOther
+        ? 0x38bdf8
+        : 0xf59e0b;
+      const borderAlpha = isBuilding
+        ? isMine || legacy || isOwnedByOther
+          ? 0.9
+          : 0.58
+        : isMine
+        ? 0.68
+        : legacy || isOwnedByOther
+        ? 0.55
+        : 0.34;
+      const fillAlpha = isBuilding
+        ? isMine
+          ? 0.09
+          : legacy || isOwnedByOther
+          ? 0.06
+          : 0.025
+        : isMine
+        ? 0.04
+        : legacy || isOwnedByOther
+        ? 0.03
+        : 0.012;
+
+      this.landParcelOverlayGfx.fillStyle(borderCol, fillAlpha);
+      this.landParcelOverlayGfx.beginPath();
+      this.landParcelOverlayGfx.moveTo(n.x, n.y);
+      this.landParcelOverlayGfx.lineTo(e.x, e.y);
+      this.landParcelOverlayGfx.lineTo(s.x, s.y);
+      this.landParcelOverlayGfx.lineTo(w.x, w.y);
+      this.landParcelOverlayGfx.closePath();
+      this.landParcelOverlayGfx.fillPath();
+
+      this.landParcelOverlayGfx.lineStyle(isBuilding || isMine ? 2 : 1.4, borderCol, borderAlpha);
+      this.landParcelOverlayGfx.beginPath();
+      this.landParcelOverlayGfx.moveTo(n.x, n.y);
+      this.landParcelOverlayGfx.lineTo(e.x, e.y);
+      this.landParcelOverlayGfx.lineTo(s.x, s.y);
+      this.landParcelOverlayGfx.lineTo(w.x, w.y);
+      this.landParcelOverlayGfx.closePath();
+      this.landParcelOverlayGfx.strokePath();
+
+      // Subtle corner boundary pegs
+      for (const corner of [n, e, s, w]) {
+        this.landParcelOverlayGfx.fillStyle(0x451a03, 0.85);
+        this.landParcelOverlayGfx.fillRect(corner.x - 1.5, corner.y - 4.5, 3, 5);
+        this.landParcelOverlayGfx.fillStyle(borderCol, 0.95);
+        this.landParcelOverlayGfx.fillRect(corner.x - 1.2, corner.y - 5.5, 2.4, 2);
+      }
+
+      const isOwnedOrClaimed = Boolean(owner);
+      const signSprite = this.landParcelSignSprites.get(parcel.id);
+      const signShadow = this.landParcelSignShadows.get(parcel.id);
+      if (signSprite) {
+        signSprite.setVisible(!isOwnedOrClaimed);
+        if (!isOwnedOrClaimed) {
+          if (signSprite.texture?.key !== 'obj_land_parcel_sign_sale' && this.textures.exists('obj_land_parcel_sign_sale')) {
+            signSprite.setTexture('obj_land_parcel_sign_sale');
+          }
+          signSprite.clearTint();
+        }
+      }
+      if (signShadow) {
+        signShadow.setVisible(!isOwnedOrClaimed);
+      }
+      this.mapSystem.setProtectedProp(parcel.signTile.x, parcel.signTile.y, !isOwnedOrClaimed);
+      this.forceCullNextFrame = true;
+    }
   }
 
   public recordPendingDismantle(building: PlacedBuilding): void {
@@ -2209,7 +2401,7 @@ export class WorldScene extends Phaser.Scene {
       const texKey = vx - vy >= 0 ? 'obj_swim_fish_r' : 'obj_swim_fish_l';
       const sprite = this.add.sprite(x, y + 16, texKey);
       sprite.setOrigin(0.5, 0.5);
-      sprite.setDepth(-4);
+      sprite.setDepth(-19994);
       sprite.setAlpha(0.88);
       this.animatedFish.push({
         sprite,
@@ -2249,12 +2441,12 @@ export class WorldScene extends Phaser.Scene {
       const sprite = this.add
         .image(0, 0, 'obj_jumping_fish_0')
         .setOrigin(0.5, 0.5)
-        .setDepth(-3)
+        .setDepth(-19993)
         .setVisible(false);
       const splash = this.add
         .image(0, 0, 'fx_fish_splash_ring')
         .setOrigin(0.5, 0.5)
-        .setDepth(-3.5)
+        .setDepth(-19993.5)
         .setVisible(false);
       this.jumpingFishPool.push({
         sprite,
@@ -2929,6 +3121,43 @@ export class WorldScene extends Phaser.Scene {
       this.registerStaticCulled(signSprite, sp.x, sp.y + 16, 'world');
     }
 
+    // Homestead Land Parcel Corner Signboards (non-blocking interactive signposts)
+    for (const parcel of HOMESTEAD_PARCELS) {
+      const sx = parcel.signTile.x;
+      const sy = parcel.signTile.y;
+      const isOwnedAtInit = Boolean(this.buildingSystem?.landParcels?.[parcel.id]);
+      this.mapSystem.setProtectedProp(sx, sy, !isOwnedAtInit);
+      const sp = MapSystem.tileToWorld(sx, sy);
+      const signShadow = this.add
+        .image(sp.x + 1, sp.y + 16.5, 'shadow_round')
+        .setOrigin(0.5, 0.5)
+        .setDepth((sx + sy) * 100 + 18)
+        .setAlpha(0.28)
+        .setScale(0.68, 0.44)
+        .setVisible(!isOwnedAtInit);
+      this.landParcelSignShadows.set(parcel.id, signShadow);
+      this.registerStaticCulled(
+        signShadow,
+        sp.x + 1,
+        sp.y + 16.5,
+        'shadow',
+        () => !this.buildingSystem?.landParcels?.[parcel.id]
+      );
+      const signSprite = this.add.sprite(sp.x, sp.y + 16, 'obj_land_parcel_sign_sale');
+      signSprite.setOrigin(0.5, 0.88);
+      signSprite.setDepth((sx + sy) * 100 + 44);
+      signSprite.setVisible(!isOwnedAtInit);
+      this.landParcelSignSprites.set(parcel.id, signSprite);
+      this.registerStaticCulled(
+        signSprite,
+        sp.x,
+        sp.y + 16,
+        'world',
+        () => !this.buildingSystem?.landParcels?.[parcel.id]
+      );
+    }
+    this.renderLandParcelOwnershipOverlays();
+
     // === 8. STEP 7 & STEP 14: CURATED ZONE LANDMARK PROPS, FISHING PIERS & BRIDGE/PIER LOUNGES ===
     for (const spec of [...STEP7_LANDMARK_PROPS, ...STEP14_SCENIC_PROPS]) {
       const p = MapSystem.tileToWorld(spec.tx, spec.ty);
@@ -2980,7 +3209,7 @@ export class WorldScene extends Phaser.Scene {
         const waterReflection = this.add
           .image(p.x - 4, p.y + (spec.reflectionOffsetY ?? 34), 'fx_water_warm_reflection')
           .setOrigin(0.5)
-          .setDepth(-4.5)
+          .setDepth(-19994.5)
           .setBlendMode(Phaser.BlendModes.ADD)
           .setScale(reflScale)
           .setAlpha(0);
@@ -2998,6 +3227,123 @@ export class WorldScene extends Phaser.Scene {
     // === 9. LAKESIDE 2-SEATER CEDAR BENCHES (Shared Pier & Overlook Seating) ===
     for (const bench of LAKESIDE_DOUBLE_BENCHES) {
       placeTownProp(bench.tileX, bench.tileY, bench.textureKey, bench.originY, true, [1.22, 0.78]);
+    }
+
+    // === 10. STEP 77: SOUTH NATURE PARK & CHILDREN'S PLAYGROUND ===
+    for (const prop of NATURE_PARK_PROPS) {
+      if (prop.protectedProp) {
+        this.mapSystem.setProtectedProp(prop.tx, prop.ty, true);
+      }
+      const p = MapSystem.tileToWorld(prop.tx, prop.ty);
+      const d = (prop.tx + prop.ty) * 100;
+      const specShadow = this.add
+        .image(p.x + 1.5, p.y + 16.5, 'shadow_round')
+        .setOrigin(0.5, 0.5)
+        .setDepth(d + 20)
+        .setAlpha(prop.solid ? 0.22 : 0.14)
+        .setScale(prop.shadowScale[0], prop.shadowScale[1]);
+      this.registerStaticCulled(specShadow, p.x + 1.5, p.y + 16.5, 'shadow');
+
+      const sprite = this.add.sprite(p.x, p.y + 16, prop.tex);
+      sprite.setOrigin(0.5, prop.originY);
+      sprite.setDepth(d + (prop.solid ? 35 : 24));
+      this.registerStaticCulled(sprite, p.x, p.y + 16, 'world');
+      if (sprite.height >= 64) {
+        this.tallLandmarkSprites.push(sprite);
+      }
+      if (prop.solid) {
+        this.mapSystem.setCollision(prop.tx, prop.ty, true);
+      }
+      if (prop.hasLanternGlow) {
+        const gScale = prop.glowScale ?? 1.04;
+        const glow = this.add
+          .image(p.x, p.y + 16 + (prop.glowOffsetY ?? -26), 'fx_glow_warm')
+          .setOrigin(0.5)
+          .setDepth(24512)
+          .setBlendMode(Phaser.BlendModes.ADD)
+          .setScale(gScale)
+          .setAlpha(0);
+        this.townLights.push({
+          sprite: glow,
+          baseAlpha: gScale > 1.2 ? 0.8 : 0.72,
+          baseScale: gScale,
+          flicker: true,
+          alwaysWarmMin: 0,
+          phase: prop.tx * 0.67 + prop.ty * 0.93,
+        });
+      }
+    }
+
+    for (const ride of NATURE_PARK_PLAYGROUND) {
+      this.mapSystem.setProtectedProp(ride.tx, ride.ty, true);
+      const rp = MapSystem.tileToWorld(ride.tx, ride.ty);
+      const rd = (ride.tx + ride.ty) * 100;
+      if (ride.kind === 'swing') {
+        placeTownProp(ride.tx, ride.ty, 'obj_park_swing_frame', 0.90, true, [1.55, 0.95]);
+        const hookY = rp.y + 16 + PLAYGROUND_GEOMETRY.swing.hookOffsetY;
+        const seatSprite = this.add.sprite(rp.x, hookY, 'obj_park_swing_seat');
+        seatSprite.setOrigin(0.5, 0);
+        seatSprite.setDepth(rd + 53);
+        this.registerStaticCulled(seatSprite, rp.x, hookY, 'world');
+        this.playgroundAnimatedParts.set(ride.id, {
+          kind: 'swing',
+          tx: ride.tx,
+          ty: ride.ty,
+          sprite: seatSprite,
+          phaseSeed: ride.tx * 0.71 + ride.ty * 0.37,
+        });
+      } else if (ride.kind === 'seesaw') {
+        placeTownProp(ride.tx, ride.ty, 'obj_park_seesaw_base', 0.85, true, [1.5, 0.92]);
+        const pivotY = rp.y + 16 + PLAYGROUND_GEOMETRY.seesaw.pivotOffsetY;
+        const boardSprite = this.add.sprite(rp.x, pivotY, 'obj_park_seesaw_board');
+        boardSprite.setOrigin(0.5, 0.5);
+        boardSprite.setDepth(rd + 38);
+        boardSprite.setRotation(PLAYGROUND_GEOMETRY.seesaw.idleTiltRad);
+        this.registerStaticCulled(boardSprite, rp.x, pivotY, 'world');
+        this.playgroundAnimatedParts.set(ride.id, {
+          kind: 'seesaw',
+          tx: ride.tx,
+          ty: ride.ty,
+          sprite: boardSprite,
+          phaseSeed: ride.tx * 0.53 + ride.ty * 0.19,
+        });
+      } else {
+        placeTownProp(ride.tx, ride.ty, ride.tex, 0.88, true, [1.65, 1.0]);
+      }
+    }
+
+    for (const bench of NATURE_PARK_BENCHES) {
+      this.mapSystem.setProtectedProp(bench.tileX, bench.tileY, true);
+      placeTownProp(
+        bench.tileX,
+        bench.tileY,
+        bench.textureKey || 'obj_park_bench',
+        bench.originY ?? 0.84,
+        true,
+        [1.38, 0.86]
+      );
+    }
+
+    for (const platform of NATURE_PARK_REST_PLATFORMS) {
+      this.mapSystem.setProtectedProp(platform.tileX, platform.tileY, true);
+      const pp = MapSystem.tileToWorld(platform.tileX, platform.tileY);
+      const pd = (platform.tileX + platform.tileY) * 100;
+      const platShadow = this.add
+        .image(pp.x + 2, pp.y + 18, 'shadow_round')
+        .setOrigin(0.5, 0.5)
+        .setDepth(pd + 12)
+        .setAlpha(0.18)
+        .setScale(2.1, 1.25);
+      this.registerStaticCulled(platShadow, pp.x + 2, pp.y + 18, 'shadow');
+
+      const platSprite = this.add.sprite(
+        pp.x,
+        pp.y + 16,
+        platform.textureKey || 'obj_park_rest_blanket'
+      );
+      platSprite.setOrigin(0.5, platform.originY ?? 0.58);
+      platSprite.setDepth(pd + 18);
+      this.registerStaticCulled(platSprite, pp.x, pp.y + 16, 'world');
     }
   }
 
@@ -3022,7 +3368,7 @@ export class WorldScene extends Phaser.Scene {
       img.setOrigin(0.5, item.originY);
       const isRiverStone = item.key === 'obj_river_stone' || item.key === 'obj_river_rock_cluster';
       const isWaterSurfaceProp = item.sway === 'lily' || isRiverStone;
-      img.setDepth(isWaterSurfaceProp ? (isRiverStone ? -6 : -5) : (item.tx + item.ty) * 100 + item.depthOffset);
+      img.setDepth(isWaterSurfaceProp ? (isRiverStone ? -19996 : -19995) : (item.tx + item.ty) * 100 + item.depthOffset);
       img.setFlipX(item.flipX);
       img.setAlpha(item.alpha);
       if (item.sway !== 'lily' && item.sway !== 'reed') {
@@ -3049,7 +3395,7 @@ export class WorldScene extends Phaser.Scene {
       if (isRiverStone) {
         const foam = this.add.image(x, y + 16, 'fx_river_rock_foam');
         foam.setOrigin(0.5, 0.5);
-        foam.setDepth(-6.5);
+        foam.setDepth(-19996.5);
         this.animatedWaterProps.push({
           sprite: foam,
           kind: 'rock_foam',
@@ -3781,6 +4127,10 @@ export class WorldScene extends Phaser.Scene {
 
     for (const entry of this.staticCulledEntries) {
       activeCount++;
+      if (entry.shouldShow && !entry.shouldShow()) {
+        if (entry.obj.visible) entry.obj.setVisible(false);
+        continue;
+      }
       if (entry.category === 'shadow' && !allowPropShadows) {
         if (entry.obj.visible) entry.obj.setVisible(false);
         continue;
@@ -4229,6 +4579,8 @@ export class WorldScene extends Phaser.Scene {
         lastGatherStrike: 0,
         jumpStartedAt: 0,
         jumpDurationMs: JUMP_DURATION_MS,
+        slideStartedAt: 0,
+        lastSeatedBenchId: null,
       };
       this.remotePlayerSprites.set(id, entry);
     }
@@ -4734,7 +5086,7 @@ export class WorldScene extends Phaser.Scene {
       this.onPlacementNotice?.(noticeMsg, 'error');
     });
 
-    // 6C. Live Farming Plot Ownership Sync
+    // 6C. Live Farming Plot & Homestead Land Parcel Ownership Sync
     this.networkSystem.on('farm_plot_updated', (evt) => {
       const nextOwners = evt.payload?.farmPlotOwners || this.networkSystem.farmPlotOwners || {};
       this.buildingSystem.setFarmPlotOwners(nextOwners);
@@ -4742,6 +5094,27 @@ export class WorldScene extends Phaser.Scene {
       if (this.buildModeType) {
         this.redrawBuildableZoneGraphics();
         this.updateBuildPreview(this.selectedPlacementTile.tx, this.selectedPlacementTile.ty);
+      }
+    });
+
+    this.networkSystem.on('land_parcels_updated', (evt) => {
+      const nextParcels = evt.payload?.landParcels || this.networkSystem.landParcels || {};
+      this.buildingSystem.setLandParcels(nextParcels);
+      this.renderLandParcelOwnershipOverlays();
+      if (this.buildModeType) {
+        this.redrawBuildableZoneGraphics();
+        this.updateBuildPreview(this.selectedPlacementTile.tx, this.selectedPlacementTile.ty);
+      }
+    });
+
+    this.networkSystem.on('land_parcel_purchase_result', (evt) => {
+      if (evt.payload?.ok) {
+        this.buildingSystem.setLandParcels(this.networkSystem.landParcels);
+        this.renderLandParcelOwnershipOverlays();
+        if (this.buildModeType) {
+          this.redrawBuildableZoneGraphics();
+          this.updateBuildPreview(this.selectedPlacementTile.tx, this.selectedPlacementTile.ty);
+        }
       }
     });
 
@@ -4755,6 +5128,10 @@ export class WorldScene extends Phaser.Scene {
         this.renderFarmPlotOwnershipOverlays();
       } else if (state.farmPlotWaterState) {
         this.renderFarmPlotOwnershipOverlays();
+      }
+      if (state.landParcels) {
+        this.buildingSystem.setLandParcels(state.landParcels);
+        this.renderLandParcelOwnershipOverlays();
       }
       if (Array.isArray(state.wildlife)) {
         this.syncServerWildlifeStates(state.wildlife as WildlifeStateSnapshot[]);
@@ -5044,6 +5421,10 @@ export class WorldScene extends Phaser.Scene {
     }
     if (Object.keys(this.networkSystem.farmCropTiles || {}).length > 0) {
       this.syncFarmCropTiles(this.networkSystem.farmCropTiles);
+    }
+    if (Object.keys(this.networkSystem.landParcels || {}).length > 0) {
+      this.buildingSystem.setLandParcels(this.networkSystem.landParcels);
+      this.renderLandParcelOwnershipOverlays();
     }
   }
 
@@ -5369,6 +5750,27 @@ export class WorldScene extends Phaser.Scene {
           if (borderDist <= 3.5 && this.onSelectFarmPlot) {
             SoundSynth.playRustle();
             this.onSelectFarmPlot(clickedFarmPlot);
+            return;
+          }
+          this.walkTowardsTile(tx, ty);
+          return;
+        }
+
+        // Check if player clicked on an unowned Homestead Land Parcel Corner Signboard
+        const clickedLandParcel = HOMESTEAD_PARCELS.find(
+          (p) =>
+            p.signTile.x === tx &&
+            p.signTile.y === ty &&
+            !this.buildingSystem?.landParcels?.[p.id]
+        );
+        if (clickedLandParcel) {
+          const signDist = Math.hypot(
+            this.playerTileX - clickedLandParcel.signTile.x,
+            this.playerTileY - clickedLandParcel.signTile.y
+          );
+          if (signDist <= 3.5 && this.onSelectLandParcel) {
+            SoundSynth.playRustle();
+            this.onSelectLandParcel(clickedLandParcel);
             return;
           }
           this.walkTowardsTile(tx, ty);
@@ -6485,6 +6887,7 @@ export class WorldScene extends Phaser.Scene {
       this.buildInputState = createInitialBuildPlacementInputState({ tx: initTx, ty: initTy });
       this.updateBuildPreview(initTx, initTy);
     }
+    this.renderLandParcelOwnershipOverlays();
   }
 
   public updateBuildPreview(tx: number, ty: number): void {
@@ -7084,20 +7487,57 @@ export class WorldScene extends Phaser.Scene {
     }
   }
 
+  private getLiveBenchOccupancy(benchId: string, maxOccupants: number): (string | null)[] {
+    const base = this.networkSystem.benchSeats.get(benchId) || [];
+    const out: (string | null)[] = Array.from({ length: maxOccupants }, (_, i) => base[i] ?? null);
+    const localId = this.networkSystem.localPlayerId || '__local__';
+    if (
+      this.localSeatedBenchId === benchId &&
+      this.localSeatedSeatIndex !== null &&
+      this.localSeatedSeatIndex >= 0 &&
+      this.localSeatedSeatIndex < out.length &&
+      !out[this.localSeatedSeatIndex]
+    ) {
+      out[this.localSeatedSeatIndex] = localId;
+    }
+    return out;
+  }
+
   private sitOnNearbyBench(bench: TwoSeaterBenchDef): void {
     const localId = this.networkSystem.localPlayerId || '__local__';
-    const existingSeats = this.networkSystem.benchSeats.get(bench.id) || [null, null];
-    let seatIdx: 0 | 1 | null = null;
-    if (!existingSeats[0] || existingSeats[0] === localId) seatIdx = 0;
-    else if (!existingSeats[1] || existingSeats[1] === localId) seatIdx = 1;
+    const maxOccupants = bench.maxOccupants ?? 2;
+    const targetLen = maxOccupants > 2 ? maxOccupants : 2;
+    const rawExisting = this.networkSystem.benchSeats.get(bench.id) || [];
+    const existingSeats: (string | null)[] = Array.from(
+      { length: targetLen },
+      (_, i) => rawExisting[i] ?? null
+    );
+    let seatIdx: number | null = null;
+    for (let i = 0; i < maxOccupants; i++) {
+      if (!existingSeats[i] || existingSeats[i] === localId) {
+        seatIdx = i;
+        break;
+      }
+    }
 
     if (seatIdx === null) {
       SoundSynth.playRustle();
-      this.spawnFloatingText(bench.tileX, bench.tileY, 'ဤထိုင်ခုံ ၂ နေရာစလုံး ပြည့်နေပါပြီ', '#fbbf24');
+      this.spawnFloatingText(
+        bench.tileX,
+        bench.tileY,
+        maxOccupants === 1
+          ? 'ဤနေရာတွင် အခြားသူတစ်ဦး အသုံးပြုနေပါသည်'
+          : maxOccupants > 2
+          ? `ဤ ${maxOccupants} ဦးထိုင် နားနေနေရာ ပြည့်နေပါပြီ`
+          : 'ဤထိုင်ခုံ ၂ နေရာစလုံး ပြည့်နေပါပြီ',
+        '#fbbf24'
+      );
       return;
     }
 
-    if (this.isPositionWalkable(this.playerTileX, this.playerTileY)) {
+    if (bench.playgroundKind === 'slide') {
+      this.preSitTile = { x: bench.tileX, y: bench.tileY + 1 };
+    } else if (this.isPositionWalkable(this.playerTileX, this.playerTileY)) {
       this.preSitTile = { x: this.playerTileX, y: this.playerTileY };
     } else {
       this.preSitTile = { x: this.lastValidWalkableX, y: this.lastValidWalkableY };
@@ -7110,14 +7550,16 @@ export class WorldScene extends Phaser.Scene {
     this.isMoving = false;
     this.localSeatedBenchId = bench.id;
     this.localSeatedSeatIndex = seatIdx;
-    this.playerDirection = bench.facing;
+    this.localRideStartedAt = bench.playgroundKind ? Date.now() : 0;
+    const seatFacing = bench.seatOffsets[seatIdx]?.facing ?? bench.facing;
+    this.playerDirection = seatFacing;
 
-    const updatedPair: [string | null, string | null] = [...existingSeats] as [string | null, string | null];
-    updatedPair[seatIdx] = localId;
-    this.networkSystem.benchSeats.set(bench.id, updatedPair);
+    const updatedSeats = [...existingSeats];
+    updatedSeats[seatIdx] = localId;
+    this.networkSystem.benchSeats.set(bench.id, updatedSeats);
 
     this.networkSystem.sitOnBench(bench.id, seatIdx);
-    this.networkSystem.broadcastActionState(bench.tileX, bench.tileY, bench.facing, 'idle');
+    this.networkSystem.broadcastActionState(bench.tileX, bench.tileY, seatFacing, 'idle');
     SoundSynth.playRustle();
   }
 
@@ -7128,15 +7570,15 @@ export class WorldScene extends Phaser.Scene {
 
     const existingSeats = this.networkSystem.benchSeats.get(benchId);
     if (existingSeats) {
-      const nextPair: [string | null, string | null] = [
-        existingSeats[0] === localId ? null : existingSeats[0],
-        existingSeats[1] === localId ? null : existingSeats[1],
-      ];
-      this.networkSystem.benchSeats.set(benchId, nextPair);
+      this.networkSystem.benchSeats.set(
+        benchId,
+        existingSeats.map((occ) => (occ === localId ? null : occ))
+      );
     }
 
     this.localSeatedBenchId = null;
     this.localSeatedSeatIndex = null;
+    this.localRideStartedAt = 0;
 
     if (this.preSitTile && this.isPositionWalkable(this.preSitTile.x, this.preSitTile.y)) {
       this.playerTileX = this.preSitTile.x;
@@ -7347,6 +7789,13 @@ export class WorldScene extends Phaser.Scene {
       return;
     }
 
+    // 8B. Homestead Land Parcel ownership / purchase modal
+    if (this.nearbyLandParcel && this.onSelectLandParcel) {
+      SoundSynth.playRustle();
+      this.onSelectLandParcel(this.nearbyLandParcel);
+      return;
+    }
+
     // 9. Non-solid placed decorations & walkable decorative paths fallback ([E] to move/remove)
     if (this.nearbyNonSolidDecor && this.onSelectPlacedBuilding) {
       SoundSynth.playRustle();
@@ -7356,6 +7805,36 @@ export class WorldScene extends Phaser.Scene {
 
   private getDirectionRowOffset(dir: 'down' | 'left' | 'right' | 'up'): number {
     return dir === 'down' ? 0 : dir === 'left' ? 4 : dir === 'right' ? 8 : 12;
+  }
+
+  private isPositionBlockedBySeatedPlayer(tx: number, ty: number): boolean {
+    if (!this.networkSystem || this.networkSystem.benchSeats.size === 0) return false;
+    const localId = this.networkSystem.localPlayerId || '__local__';
+    const hw = MAP_CONFIG.TILE_WIDTH / 2;
+    const hh = MAP_CONFIG.TILE_HEIGHT / 2;
+    for (const [benchId, seats] of this.networkSystem.benchSeats.entries()) {
+      if (this.localSeatedBenchId === benchId) continue;
+      if (!seats.some((s) => Boolean(s && s !== localId))) continue;
+      const bench = resolveBenchDef(benchId, this.buildingSystem?.buildings);
+      if (!bench) continue;
+      const bw = MapSystem.tileToWorld(bench.tileX, bench.tileY);
+      for (let i = 0; i < seats.length; i++) {
+        const occId = seats[i];
+        if (!occId || occId === localId) continue;
+        const offset = bench.seatOffsets[i];
+        if (!offset) continue;
+        const wx = bw.x + offset.dx;
+        const wy = bw.y + offset.dy;
+        const dx = wx - MAP_CONFIG.ORIGIN_X;
+        const dy = wy - MAP_CONFIG.ORIGIN_Y;
+        const seatFracX = (dx / hw + dy / hh) / 2;
+        const seatFracY = (dy / hh - dx / hw) / 2;
+        if (Math.hypot(tx - seatFracX, ty - seatFracY) < 0.44) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   private isPositionWalkable(tx: number, ty: number): boolean {
@@ -7370,6 +7849,9 @@ export class WorldScene extends Phaser.Scene {
       if (!this.mapSystem.isWalkable(Math.round(sx), Math.round(sy))) {
         return false;
       }
+    }
+    if (!this.localSeatedBenchId && this.isPositionBlockedBySeatedPlayer(tx, ty)) {
+      return false;
     }
     return true;
   }
@@ -8488,6 +8970,33 @@ export class WorldScene extends Phaser.Scene {
       }
     }
 
+    // 2B. Animate articulated playground hardware (Swing seats/ropes & Seesaw planks) in lockstep with live occupancy
+    const nowEpochMs = Date.now();
+    for (const [rideId, part] of this.playgroundAnimatedParts.entries()) {
+      const occ = this.getLiveBenchOccupancy(rideId, part.kind === 'seesaw' ? 2 : 1);
+      let rideStartedAt = nowEpochMs;
+      if (this.localSeatedBenchId === rideId && this.localRideStartedAt > 0) {
+        rideStartedAt = this.localRideStartedAt;
+      } else {
+        for (const peerEntry of this.remotePlayerSprites.values()) {
+          if (peerEntry.lastSeatedBenchId === rideId && peerEntry.slideStartedAt > 0) {
+            rideStartedAt = peerEntry.slideStartedAt;
+            break;
+          }
+        }
+      }
+      const coupledPart = computePlaygroundCoupledState(
+        part.kind,
+        occ,
+        nowEpochMs,
+        rideStartedAt,
+        part.phaseSeed
+      );
+      if (Math.abs(part.sprite.rotation - coupledPart.partAngleRad) > 0.0002) {
+        part.sprite.setRotation(coupledPart.partAngleRad);
+      }
+    }
+
     // 3. Update Player Isometric Screen Position, Depth Sorting & Stride-Synced Ground Shadow
     let pScreenX: number;
     let pScreenY: number;
@@ -8497,28 +9006,74 @@ export class WorldScene extends Phaser.Scene {
       : undefined;
 
     if (seatedBench) {
+      const seatIdx = this.localSeatedSeatIndex ?? 0;
+      const animPart = this.playgroundAnimatedParts.get(seatedBench.id);
+      const seatOffset = seatedBench.seatOffsets[seatIdx] || seatedBench.seatOffsets[0];
       const benchWorld = MapSystem.tileToWorld(seatedBench.tileX, seatedBench.tileY);
-      const seatOffset = seatedBench.seatOffsets[this.localSeatedSeatIndex ?? 0];
-      pScreenX = benchWorld.x + seatOffset.dx;
-      pScreenY = benchWorld.y + seatOffset.dy;
-      const seatDepthBump = seatOffset.dy >= 0 ? 1 : 0;
-      playerDepth = (seatedBench.tileX + seatedBench.tileY) * 100 + 54 + seatDepthBump;
-      this.playerDirection = seatedBench.facing;
-      this.playerSprite.setPosition(pScreenX, pScreenY + 16);
-      this.playerSprite.setDepth(playerDepth);
-      this.playerSprite.setScale(0.5, 0.5);
-      this.playerSprite.setAngle(0);
-      this.playerSprite.setFrame(16 + Math.floor(this.getDirectionRowOffset(seatedBench.facing) / 4));
-      this.syncLayerTransformsToBase(this.playerClothingLayerSlots, this.playerSprite, playerDepth);
 
-      if (this.playerShadow) {
-        this.playerShadow.setPosition(pScreenX + 1.5, pScreenY + 16.5);
-        this.playerShadow.setDepth((seatedBench.tileX + seatedBench.tileY) * 100 + 21);
-        this.playerShadow.setScale(0.82, 0.56);
-        this.playerShadow.setAlpha(0.24);
+      if (seatedBench.playgroundKind) {
+        const occ = this.getLiveBenchOccupancy(seatedBench.id, seatedBench.maxOccupants ?? 2);
+        const rideTx = WorldScene.computePlaygroundRiderTransform(
+          seatedBench.playgroundKind,
+          seatIdx,
+          nowEpochMs,
+          this.localRideStartedAt,
+          occ,
+          animPart?.phaseSeed ?? 0
+        );
+        if (rideTx.slideFinished) {
+          this.standUpFromBench(true);
+          const wpFallback = MapSystem.tileToWorld(this.playerTileX, this.playerTileY);
+          pScreenX = wpFallback.x;
+          pScreenY = wpFallback.y;
+          playerDepth = (this.playerTileX + this.playerTileY) * 100 + 52;
+        } else {
+          // computePlaygroundRiderTransform returns ground-relative offsets `(wx + dx, wy + 16 + dy)`
+          pScreenX = benchWorld.x + rideTx.dx;
+          pScreenY = benchWorld.y + rideTx.dy;
+          const seatDepthBump = rideTx.dy >= -16 ? 1 : 0;
+          playerDepth = (seatedBench.tileX + seatedBench.tileY) * 100 + 54 + seatDepthBump;
+          const activeFacing = seatOffset.facing ?? seatedBench.facing;
+          this.playerDirection = activeFacing;
+          this.playerSprite.setPosition(pScreenX, pScreenY + 16);
+          this.playerSprite.setDepth(playerDepth);
+          this.playerSprite.setScale(0.5, 0.5);
+          this.playerSprite.setAngle(rideTx.angle);
+          this.playerSprite.setFrame(16 + Math.floor(this.getDirectionRowOffset(activeFacing) / 4));
+          this.syncLayerTransformsToBase(this.playerClothingLayerSlots, this.playerSprite, playerDepth);
+
+          if (this.playerShadow) {
+            this.playerShadow.setPosition(pScreenX + 1.5, benchWorld.y + 16.5);
+            this.playerShadow.setDepth((seatedBench.tileX + seatedBench.tileY) * 100 + 21);
+            this.playerShadow.setScale(0.82, 0.56);
+            this.playerShadow.setAlpha(0.24);
+          }
+
+          this.playerNameText.setPosition(Math.round(pScreenX), Math.round(pScreenY - 30));
+        }
+      } else {
+        pScreenX = benchWorld.x + seatOffset.dx;
+        pScreenY = benchWorld.y + seatOffset.dy;
+        const seatDepthBump = seatOffset.dy >= 0 ? 1 : 0;
+        playerDepth = (seatedBench.tileX + seatedBench.tileY) * 100 + 54 + seatDepthBump;
+        const activeFacing = seatOffset.facing ?? seatedBench.facing;
+        this.playerDirection = activeFacing;
+        this.playerSprite.setPosition(pScreenX, pScreenY + 16);
+        this.playerSprite.setDepth(playerDepth);
+        this.playerSprite.setScale(0.5, 0.5);
+        this.playerSprite.setAngle(0);
+        this.playerSprite.setFrame(16 + Math.floor(this.getDirectionRowOffset(activeFacing) / 4));
+        this.syncLayerTransformsToBase(this.playerClothingLayerSlots, this.playerSprite, playerDepth);
+
+        if (this.playerShadow) {
+          this.playerShadow.setPosition(pScreenX + 1.5, benchWorld.y + 16.5);
+          this.playerShadow.setDepth((seatedBench.tileX + seatedBench.tileY) * 100 + 21);
+          this.playerShadow.setScale(0.82, 0.56);
+          this.playerShadow.setAlpha(0.24);
+        }
+
+        this.playerNameText.setPosition(Math.round(pScreenX), Math.round(pScreenY - 30));
       }
-
-      this.playerNameText.setPosition(Math.round(pScreenX), Math.round(pScreenY - 30));
     } else {
       const wp = MapSystem.tileToWorld(this.playerTileX, this.playerTileY);
       pScreenX = wp.x;
@@ -8702,7 +9257,8 @@ export class WorldScene extends Phaser.Scene {
       let targetScreenY = ry + 16;
       if (rBench) {
         const bw = MapSystem.tileToWorld(rBench.tileX, rBench.tileY);
-        const sOffset = rBench.seatOffsets[peer.seatedSeatIndex ?? 0];
+        const rSeatIdx = peer.seatedSeatIndex ?? 0;
+        const sOffset = rBench.seatOffsets[rSeatIdx] || rBench.seatOffsets[0];
         targetScreenX = bw.x + sOffset.dx;
         targetScreenY = bw.y + sOffset.dy + 16;
       }
@@ -8733,12 +9289,36 @@ export class WorldScene extends Phaser.Scene {
       if (rShadow && !rShadow.visible) rShadow.setVisible(true);
 
       if (rBench) {
+        const rSeatIdx = peer.seatedSeatIndex ?? 0;
+        if (entry.lastSeatedBenchId !== rBench.id) {
+          entry.lastSeatedBenchId = rBench.id;
+          entry.slideStartedAt = Date.now();
+        }
+        const rAnimPart = this.playgroundAnimatedParts.get(rBench.id);
         const bw = MapSystem.tileToWorld(rBench.tileX, rBench.tileY);
-        const sOffset = rBench.seatOffsets[peer.seatedSeatIndex ?? 0];
-        const sx = bw.x + sOffset.dx;
-        const sy = bw.y + sOffset.dy;
-        const rSeatDepthBump = sOffset.dy >= 0 ? 1 : 0;
+        const sOffset = rBench.seatOffsets[rSeatIdx] || rBench.seatOffsets[0];
+        let sx = bw.x + sOffset.dx;
+        let sy = bw.y + sOffset.dy;
+        let rAngleDeg = 0;
+        let rSeatDepthBump = sOffset.dy >= 0 ? 1 : 0;
+
+        if (rBench.playgroundKind) {
+          const rOcc = this.getLiveBenchOccupancy(rBench.id, rBench.maxOccupants ?? 2);
+          const rRideTx = WorldScene.computePlaygroundRiderTransform(
+            rBench.playgroundKind,
+            rSeatIdx,
+            Date.now(),
+            entry.slideStartedAt,
+            rOcc,
+            rAnimPart?.phaseSeed ?? 0
+          );
+          sx = bw.x + rRideTx.dx;
+          sy = bw.y + rRideTx.dy;
+          rAngleDeg = rRideTx.angle;
+          rSeatDepthBump = rRideTx.dy >= -16 ? 1 : 0;
+        }
         const rSeatedDepth = (rBench.tileX + rBench.tileY) * 100 + 54 + rSeatDepthBump;
+        const rFacing = sOffset.facing ?? rBench.facing;
 
         entry.jumpStartedAt = 0;
         entry.gatherElapsedMs = 0;
@@ -8746,20 +9326,23 @@ export class WorldScene extends Phaser.Scene {
         entry.toolSprite.setVisible(false);
         entry.sprite.setPosition(sx, sy + 16);
         entry.sprite.setDepth(rSeatedDepth);
-        entry.sprite.setAngle(0);
+        entry.sprite.setAngle(rAngleDeg);
         entry.sprite.setScale(0.5, 0.5);
-        entry.sprite.setFrame(16 + Math.floor(this.getDirectionRowOffset(rBench.facing) / 4));
+        entry.sprite.setFrame(16 + Math.floor(this.getDirectionRowOffset(rFacing) / 4));
         entry.nameText.setPosition(Math.round(sx), Math.round(sy - 30));
 
         this.syncLayerTransformsToBase(entry.clothingLayers, entry.sprite, rSeatedDepth);
 
         if (rShadow) {
-          rShadow.setPosition(sx + 1.5, sy + 16.5);
+          rShadow.setPosition(sx + 1.5, bw.y + 16.5);
           rShadow.setDepth((rBench.tileX + rBench.tileY) * 100 + 21);
           rShadow.setScale(0.82, 0.56);
           rShadow.setAlpha(0.24);
         }
         continue;
+      } else {
+        entry.lastSeatedBenchId = null;
+        entry.slideStartedAt = 0;
       }
 
       const rNowMs = Date.now();
@@ -9058,7 +9641,8 @@ export class WorldScene extends Phaser.Scene {
       applyPeekFade(bSprite, 100, 0.58, 12, 16);
     }
     for (const lSprite of this.tallLandmarkSprites) {
-      applyPeekFade(lSprite, 64, 0.56, 10, 14);
+      const isGiantTree = lSprite.displayWidth >= 115;
+      applyPeekFade(lSprite, 64, isGiantTree ? 0.50 : 0.56, isGiantTree ? 16 : 10, isGiantTree ? 20 : 14);
     }
     for (const tb of this.interactiveTreesAndBushes) {
       if (!tb.isTree) continue;
@@ -9211,6 +9795,16 @@ export class WorldScene extends Phaser.Scene {
     this.nearbySignpost =
       ZONE_SIGNPOSTS.find((s) => Math.hypot(ptx - s.tileX, pty - s.tileY) <= 1.85) || null;
     this.nearbyFarmPlot = getNearestInteractiveFarmPlot(ptx, pty, 1.55) || null;
+    this.nearbyLandParcel = null;
+    let bestParcelDist = 1.65;
+    for (const parcel of HOMESTEAD_PARCELS) {
+      if (this.buildingSystem?.landParcels?.[parcel.id]) continue;
+      const d = Math.hypot(ptx - parcel.signTile.x, pty - parcel.signTile.y);
+      if (d <= bestParcelDist) {
+        bestParcelDist = d;
+        this.nearbyLandParcel = parcel;
+      }
+    }
     this.updateNearbyWaterPrompt();
 
     this.nearbyServerWildlife = null;
@@ -9305,9 +9899,18 @@ export class WorldScene extends Phaser.Scene {
 
     // Emit compact HUD prompt only when targetId changes
     if (this.localSeatedBenchId) {
+      const activeBench = resolveBenchDef(this.localSeatedBenchId, this.buildingSystem.buildings);
+      const rideKind = activeBench?.playgroundKind;
       this.emitInteractionPrompt({
         type: 'bench_stand',
-        title: 'ထိုင်ခုံမှ ထမည်',
+        title:
+          rideKind === 'swing'
+            ? 'ဒန်းမှ ဆင်းမည်'
+            : rideKind === 'seesaw'
+            ? 'စီးဆောမှ ဆင်းမည်'
+            : rideKind === 'slide'
+            ? 'လျှောစီးနေသည်'
+            : 'ထိုင်ခုံမှ ထမည်',
         subtitle: 'လမ်းလျှောက်ရန် သို့မဟုတ် [E] နှိပ်ပါ',
         actionKey: 'E',
         targetId: `bench_stand_${this.localSeatedBenchId}`,
@@ -9453,11 +10056,32 @@ export class WorldScene extends Phaser.Scene {
     ) {
       const bench = this.nearbyDoubleBench;
       const seats = this.networkSystem.benchSeats.get(bench.id);
-      const occ = (seats?.[0] ? 1 : 0) + (seats?.[1] ? 1 : 0);
+      const maxOcc = bench.maxOccupants ?? 2;
+      const occ = seats ? seats.filter(Boolean).length : 0;
+      const rideSubtitle =
+        bench.playgroundKind === 'swing'
+          ? occ >= maxOcc
+            ? 'အသုံးပြုနေသည် (1/1)'
+            : 'ဒန်းစီးရန် [E] နှိပ်ပါ'
+          : bench.playgroundKind === 'seesaw'
+          ? occ >= maxOcc
+            ? 'နေရာပြည့်နေသည် (၂/၂)'
+            : `စီးဆောစီးရန် (${occ}/2)`
+          : bench.playgroundKind === 'slide'
+          ? occ >= maxOcc
+            ? 'အခြားသူ လျှောစီးနေသည်'
+            : 'လျှောစီးရန် [E] နှိပ်ပါ'
+          : maxOcc > 2
+          ? occ >= maxOcc
+            ? `နေရာပြည့်နေသည် (${maxOcc}/${maxOcc})`
+            : `${maxOcc} ဦးထိုင် အပန်းဖြေနေရာ (${occ}/${maxOcc})`
+          : occ >= maxOcc
+          ? 'နေရာပြည့်နေသည် (၂/၂)'
+          : `၂ ဦးထိုင် နားနေခုံ (${occ}/2)`;
       this.emitInteractionPrompt({
         type: 'bench_sit',
         title: bench.name,
-        subtitle: occ >= 2 ? 'နေရာပြည့်နေသည် (၂/၂)' : `၂ ဦးထိုင် နားနေခုံ (${occ}/2)`,
+        subtitle: rideSubtitle,
         actionKey: 'E',
         targetId: `bench_${bench.id}_${occ}`,
       });
@@ -9491,11 +10115,32 @@ export class WorldScene extends Phaser.Scene {
     } else if (this.nearbyDoubleBench) {
       const bench = this.nearbyDoubleBench;
       const seats = this.networkSystem.benchSeats.get(bench.id);
-      const occ = (seats?.[0] ? 1 : 0) + (seats?.[1] ? 1 : 0);
+      const maxOcc = bench.maxOccupants ?? 2;
+      const occ = seats ? seats.filter(Boolean).length : 0;
+      const rideSubtitle =
+        bench.playgroundKind === 'swing'
+          ? occ >= maxOcc
+            ? 'အသုံးပြုနေသည် (1/1)'
+            : 'ဒန်းစီးရန် [E] နှိပ်ပါ'
+          : bench.playgroundKind === 'seesaw'
+          ? occ >= maxOcc
+            ? 'နေရာပြည့်နေသည် (၂/၂)'
+            : `စီးဆောစီးရန် (${occ}/2)`
+          : bench.playgroundKind === 'slide'
+          ? occ >= maxOcc
+            ? 'အခြားသူ လျှောစီးနေသည်'
+            : 'လျှောစီးရန် [E] နှိပ်ပါ'
+          : maxOcc > 2
+          ? occ >= maxOcc
+            ? `နေရာပြည့်နေသည် (${maxOcc}/${maxOcc})`
+            : `${maxOcc} ဦးထိုင် အပန်းဖြေနေရာ (${occ}/${maxOcc})`
+          : occ >= maxOcc
+          ? 'နေရာပြည့်နေသည် (၂/၂)'
+          : `၂ ဦးထိုင် နားနေခုံ (${occ}/2)`;
       this.emitInteractionPrompt({
         type: 'bench_sit',
         title: bench.name,
-        subtitle: occ >= 2 ? 'နေရာပြည့်နေသည် (၂/၂)' : `၂ ဦးထိုင် နားနေခုံ (${occ}/2)`,
+        subtitle: rideSubtitle,
         actionKey: 'E',
         targetId: `bench_${bench.id}_${occ}`,
       });
@@ -9542,6 +10187,28 @@ export class WorldScene extends Phaser.Scene {
           : 'ရွှေဖြင့် ဝယ်ယူရန်',
         actionKey: 'E',
         targetId: `farm_plot_${this.nearbyFarmPlot.id}_${owner ? owner.ownerId : 'free'}`,
+      });
+    } else if (this.nearbyLandParcel) {
+      const owner = this.buildingSystem.landParcels?.[this.nearbyLandParcel.id];
+      const legacy = isLegacyProtectedRecord(owner);
+      const effectiveUid = this.networkSystem.localPlayerId || '';
+      const isMine = Boolean(owner && !legacy && effectiveUid && owner.ownerId === effectiveUid);
+      this.emitInteractionPrompt({
+        type: 'land_parcel',
+        title: legacy
+          ? `${this.nearbyLandParcel.label} (Legacy)`
+          : owner
+          ? `${this.nearbyLandParcel.label} (${owner.ownerName})`
+          : `${this.nearbyLandParcel.label} • 🪙 ${this.nearbyLandParcel.purchasePrice.toLocaleString()}`,
+        subtitle: legacy
+          ? 'မူလအဆောက်အဦး ကာကွယ်ထားသော မြေကွက်'
+          : isMine
+          ? 'သင့်ကိုယ်ပိုင် မြေကွက် စီမံရန်'
+          : owner
+          ? 'ပိုင်ဆိုင်မှု ကြည့်ရှုရန်'
+          : 'ရွှေဖြင့် မြေကွက်ဝယ်ယူရန် [E]',
+        actionKey: 'E',
+        targetId: `land_parcel_${this.nearbyLandParcel.id}_${owner ? owner.ownerId : 'free'}`,
       });
     } else if (this.nearbyNonSolidDecor) {
       const b = this.nearbyNonSolidDecor;

@@ -612,6 +612,37 @@ export interface FarmPlotOwnerRecord {
 
 export type FarmPlotOwnersMap = Record<string, FarmPlotOwnerRecord>;
 
+export interface LandParcelDefinition {
+  id: string;
+  zoneId: 'building_area';
+  label: string;
+  tierLabel: string;
+  bounds: {
+    minX: number;
+    minY: number;
+    maxX: number;
+    maxY: number;
+  };
+  signTile: {
+    x: number;
+    y: number;
+  };
+  tileCount: number;
+  purchasePrice: number;
+}
+
+export interface LandParcelOwnerRecord {
+  parcelId: string;
+  ownerId: string;
+  ownerName: string;
+  purchasedAt: number;
+  pricePaid: number;
+  grantedReason: 'purchased' | 'legacy_uid';
+  legacyProtected?: boolean;
+}
+
+export type LandParcelsMap = Record<string, LandParcelOwnerRecord>;
+
 export interface PlayerWorldChanges {
   tutorialCompleted: boolean;
   discoveredZones: string[];

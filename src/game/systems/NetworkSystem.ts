@@ -21,6 +21,7 @@ import {
   FarmPlotWaterStateMap,
   InventorySlot,
   ItemId,
+  LandParcelsMap,
   MailboxParcel,
   NightMushroomNodeSnapshot,
   PlacedBuilding,
@@ -52,7 +53,7 @@ export interface RemotePlayer {
   equippedClothing?: EquippedClothingState;
   equippedTitle?: TitleDefinition | null;
   seatedBenchId?: string;
-  seatedSeatIndex?: 0 | 1;
+  seatedSeatIndex?: number;
   acceptsVoiceCalls?: boolean;
   isInVoiceCall?: boolean;
   color: string;
@@ -73,6 +74,8 @@ export type NetworkEventType =
   | 'dismantle_rejected'
   | 'farm_plot_updated'
   | 'farm_plot_purchase_result'
+  | 'land_parcels_updated'
+  | 'land_parcel_purchase_result'
   | 'shop_trade_result'
   | 'fishing_result'
   | 'inventory_sync'
@@ -136,8 +139,9 @@ export class NetworkSystem {
   public playerCount = 1;
   public localPlayerId: string | null = null;
   public remotePlayers = new Map<string, RemotePlayer>();
-  public benchSeats = new Map<string, [string | null, string | null]>();
+  public benchSeats = new Map<string, (string | null)[]>();
   public farmPlotOwners: FarmPlotOwnersMap = {};
+  public landParcels: LandParcelsMap = {};
   public farmPlotWaterState: FarmPlotWaterStateMap = {};
   public farmCropTiles: FarmCropTilesMap = {};
   public playerWaterUnits = 0;
@@ -349,6 +353,7 @@ export class NetworkSystem {
         this.chatMessages = state.recentChat || [];
         this.activeAnnouncement = state.activeAnnouncement ?? null;
         this.farmPlotOwners = state.farmPlotOwners ? { ...state.farmPlotOwners } : {};
+        this.landParcels = state.landParcels ? { ...state.landParcels } : {};
         this.farmPlotWaterState = state.farmPlotWaterState ? { ...state.farmPlotWaterState } : {};
         this.farmCropTiles = state.farmCropTiles ? { ...state.farmCropTiles } : {};
         if (state.playerWater) {
@@ -468,9 +473,10 @@ export class NetworkSystem {
         const { playerId, playerCount } = msg.payload;
         this.playerCount = playerCount;
         this.remotePlayers.delete(playerId);
-        for (const pair of this.benchSeats.values()) {
-          if (pair[0] === playerId) pair[0] = null;
-          if (pair[1] === playerId) pair[1] = null;
+        for (const seats of this.benchSeats.values()) {
+          for (let i = 0; i < seats.length; i++) {
+            if (seats[i] === playerId) seats[i] = null;
+          }
         }
         this.emit('player_left', msg.payload);
         break;
@@ -600,6 +606,29 @@ export class NetworkSystem {
           ? { ...this.farmPlotOwners, [msg.payload.plotId]: msg.payload.owner }
           : this.farmPlotOwners;
         this.emit('farm_plot_updated', msg.payload);
+        break;
+      }
+
+      case 's:land_parcel_purchase_result': {
+        if (msg.payload?.landParcels) {
+          this.landParcels = { ...msg.payload.landParcels };
+        } else if (msg.payload?.ok && msg.payload?.owner && msg.payload?.parcelId) {
+          this.landParcels = {
+            ...this.landParcels,
+            [msg.payload.parcelId]: msg.payload.owner,
+          };
+        }
+        this.emit('land_parcel_purchase_result', msg.payload);
+        break;
+      }
+
+      case 's:land_parcels_updated': {
+        this.landParcels = msg.payload?.landParcels
+          ? { ...msg.payload.landParcels }
+          : msg.payload?.parcelId && msg.payload?.owner
+          ? { ...this.landParcels, [msg.payload.parcelId]: msg.payload.owner }
+          : this.landParcels;
+        this.emit('land_parcels_updated', msg.payload);
         break;
       }
 
@@ -928,12 +957,12 @@ export class NetworkSystem {
     }
   }
 
-  private applyBenchSeatsSnapshot(snapshot?: Record<string, [string | null, string | null]>): void {
+  private applyBenchSeatsSnapshot(snapshot?: Record<string, (string | null)[]>): void {
     this.benchSeats.clear();
     if (snapshot) {
       for (const [benchId, seats] of Object.entries(snapshot)) {
-        if (Array.isArray(seats) && seats.length >= 2) {
-          this.benchSeats.set(benchId, [seats[0] ?? null, seats[1] ?? null]);
+        if (Array.isArray(seats) && seats.length >= 1) {
+          this.benchSeats.set(benchId, seats.map((s) => s ?? null));
         }
       }
     }
@@ -942,16 +971,14 @@ export class NetworkSystem {
       rp.seatedBenchId = undefined;
       rp.seatedSeatIndex = undefined;
     }
-    for (const [benchId, [s0, s1]] of this.benchSeats.entries()) {
-      if (s0 && this.remotePlayers.has(s0)) {
-        const rp = this.remotePlayers.get(s0)!;
-        rp.seatedBenchId = benchId;
-        rp.seatedSeatIndex = 0;
-      }
-      if (s1 && this.remotePlayers.has(s1)) {
-        const rp = this.remotePlayers.get(s1)!;
-        rp.seatedBenchId = benchId;
-        rp.seatedSeatIndex = 1;
+    for (const [benchId, seats] of this.benchSeats.entries()) {
+      for (let seatIdx = 0; seatIdx < seats.length; seatIdx++) {
+        const occId = seats[seatIdx];
+        if (occId && this.remotePlayers.has(occId)) {
+          const rp = this.remotePlayers.get(occId)!;
+          rp.seatedBenchId = benchId;
+          rp.seatedSeatIndex = seatIdx;
+        }
       }
     }
   }
@@ -1243,6 +1270,22 @@ export class NetworkSystem {
     this.send({
       type: 'c:buy_farm_plot',
       payload: { txId: resolvedTxId, plotId },
+    });
+    return true;
+  }
+
+  /**
+   * Purchase an unowned Homestead Land Parcel via authoritative server Gold check
+   */
+  public buyLandParcel(parcelId: string, txId?: string): boolean {
+    if (!this.socket || this.socket.readyState !== WebSocket.OPEN) {
+      return false;
+    }
+    this.txSeq += 1;
+    const resolvedTxId = txId || `land_${Date.now()}_${this.txSeq}`;
+    this.send({
+      type: 'c:buy_land_parcel',
+      payload: { txId: resolvedTxId, parcelId },
     });
     return true;
   }
@@ -1592,7 +1635,7 @@ export class NetworkSystem {
   /**
    * Request sitting on a lakeside 2-seater bench
    */
-  public sitOnBench(benchId: string, seatIndex?: 0 | 1): void {
+  public sitOnBench(benchId: string, seatIndex?: number): void {
     this.send({
       type: 'c:bench_sit',
       payload: { benchId, seatIndex },
@@ -2401,6 +2444,7 @@ export class NetworkSystem {
     this.remotePlayers.clear();
     this.benchSeats.clear();
     this.farmPlotOwners = {};
+    this.landParcels = {};
     this.farmPlotWaterState = {};
     this.farmCropTiles = {};
     this.playerWaterUnits = 0;

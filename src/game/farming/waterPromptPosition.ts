@@ -162,77 +162,152 @@ export function computeContextualActionPromptLayout(
   };
 }
 
+export interface SafeAreaInsets {
+  top?: number;
+  right?: number;
+  bottom?: number;
+  left?: number;
+}
+
 export interface BuildHudLayout {
   left: number;
   top: number;
   width: number;
+  maxWidth: number;
   placement: 'bottom_right' | 'top_right' | 'top_left' | 'bottom_left';
 }
 
 /**
- * Positions the compact Build Mode HUD away from the player character, target placement tile,
- * TopNavHUD, and Mobile Virtual Joystick across Desktop & Mobile viewports.
+ * Computes a guaranteed non-clipping, non-blocking Build Mode HUD position across
+ * Desktop, Mobile Portrait (360x800, 390x844), and Mobile Landscape viewports,
+ * honoring safe-area insets and avoiding TopNavHUD, Mobile Joystick, Player, and Target Footprint.
  */
 export function computeNonBlockingBuildHudLayout(
   playerAnchor: PlayerScreenAnchor | null | undefined,
   targetAnchor: PlayerScreenAnchor | null | undefined,
-  options?: { isMobile?: boolean; cardWidth?: number; cardHeight?: number }
+  options?: {
+    isMobile?: boolean;
+    cardWidth?: number;
+    cardHeight?: number;
+    safeArea?: SafeAreaInsets;
+    targetFootprint?: { width: number; height: number };
+  }
 ): BuildHudLayout {
   const vw = Math.max(320, playerAnchor?.viewportWidth ?? targetAnchor?.viewportWidth ?? 1280);
-  const vh = Math.max(420, playerAnchor?.viewportHeight ?? targetAnchor?.viewportHeight ?? 720);
-  const isMobile = options?.isMobile ?? vw < 640;
-  const width = options?.cardWidth ?? (isMobile ? Math.min(222, vw - 166) : 254);
-  const height = options?.cardHeight ?? (isMobile ? 116 : 122);
+  const vh = Math.max(300, playerAnchor?.viewportHeight ?? targetAnchor?.viewportHeight ?? 720);
+  const isCompactLandscape = Boolean(options?.isMobile && vw > vh && vh <= 500);
+  const isNarrowPortrait = vw < 640;
+  const isMobile = options?.isMobile ?? (isNarrowPortrait || isCompactLandscape);
 
-  const marginX = isMobile ? 10 : 16;
-  const topY = isMobile ? 106 : 78;
-  const bottomY = Math.max(topY, vh - height - (isMobile ? 12 : 18));
+  const safeTop = Math.max(0, Math.round(options?.safeArea?.top ?? 0));
+  const safeRight = Math.max(0, Math.round(options?.safeArea?.right ?? 0));
+  const safeBottom = Math.max(0, Math.round(options?.safeArea?.bottom ?? 0));
+  const safeLeft = Math.max(0, Math.round(options?.safeArea?.left ?? 0));
+
+  const marginLeft = (isMobile ? 10 : 16) + safeLeft;
+  const marginRight = (isMobile ? 10 : 16) + safeRight;
+  const marginBottom = (isMobile ? 12 : 18) + safeBottom;
+  const topY = (isCompactLandscape ? 62 : isMobile ? 106 : 78) + safeTop;
+
+  const usableW = Math.max(180, vw - marginLeft - marginRight);
+  const defaultWidth = isNarrowPortrait
+    ? Math.min(220, usableW)
+    : isCompactLandscape
+    ? Math.min(260, usableW)
+    : Math.min(282, usableW);
+  const width = Math.max(180, Math.min(usableW, Math.round(options?.cardWidth ?? defaultWidth)));
+  const defaultHeight = isNarrowPortrait ? 132 : 124;
+  const height = Math.max(
+    88,
+    Math.min(Math.max(88, vh - topY - marginBottom), Math.round(options?.cardHeight ?? defaultHeight))
+  );
+
+  const bottomY = Math.max(topY, vh - height - marginBottom);
 
   const px = playerAnchor && Number.isFinite(playerAnchor.x) ? playerAnchor.x : vw * 0.5;
   const py = playerAnchor && Number.isFinite(playerAnchor.y) ? playerAnchor.y : vh * 0.5;
   const tx = targetAnchor && Number.isFinite(targetAnchor.x) ? targetAnchor.x : px;
   const ty = targetAnchor && Number.isFinite(targetAnchor.y) ? targetAnchor.y : py;
 
+  const fpW = Math.max(1, options?.targetFootprint?.width ?? 1);
+  const fpH = Math.max(1, options?.targetFootprint?.height ?? 1);
+  const targetHalfW = 36 + fpW * 18;
+  const targetHalfH = 26 + fpH * 14;
+
   const playerBox: ScreenRect = { left: px - 28, top: py - 46, width: 56, height: 68 };
-  const targetBox: ScreenRect = { left: tx - 46, top: ty - 42, width: 92, height: 74 };
+  const targetBox: ScreenRect = {
+    left: tx - targetHalfW,
+    top: ty - targetHalfH,
+    width: targetHalfW * 2,
+    height: targetHalfH * 1.75,
+  };
   const joystickAvoidBox: ScreenRect | null = isMobile
-    ? { left: 0, top: vh - 178, width: 158, height: 178 }
+    ? {
+        left: 0,
+        top: Math.max(0, vh - (isCompactLandscape ? 140 : 178) - safeBottom),
+        width: (isCompactLandscape ? 132 : 158) + safeLeft,
+        height: (isCompactLandscape ? 140 : 178) + safeBottom,
+      }
     : null;
 
-  const candidates: Array<{ left: number; top: number; placement: BuildHudLayout['placement']; priorityPenalty: number }> =
-    isMobile
-      ? [
-          { left: Math.max(marginX, vw - width - marginX), top: bottomY, placement: 'bottom_right', priorityPenalty: 0 },
-          { left: Math.max(marginX, vw - width - marginX), top: topY, placement: 'top_right', priorityPenalty: 10 },
-          { left: marginX, top: topY, placement: 'top_left', priorityPenalty: 20 },
-        ]
-      : [
-          { left: Math.max(marginX, vw - width - marginX), top: bottomY, placement: 'bottom_right', priorityPenalty: 0 },
-          { left: marginX, top: bottomY, placement: 'bottom_left', priorityPenalty: 5 },
-          { left: Math.max(marginX, vw - width - marginX), top: topY, placement: 'top_right', priorityPenalty: 12 },
-          { left: marginX, top: topY, placement: 'top_left', priorityPenalty: 18 },
-        ];
+  const rightX = Math.max(marginLeft, vw - marginRight - width);
+  const leftX = Math.min(rightX, marginLeft);
+
+  const candidates: Array<{
+    left: number;
+    top: number;
+    placement: BuildHudLayout['placement'];
+    priorityPenalty: number;
+  }> = isMobile
+    ? [
+        { left: rightX, top: bottomY, placement: 'bottom_right', priorityPenalty: 0 },
+        { left: rightX, top: topY, placement: 'top_right', priorityPenalty: 10 },
+        { left: leftX, top: topY, placement: 'top_left', priorityPenalty: 20 },
+        {
+          left: Math.min(rightX, (joystickAvoidBox ? joystickAvoidBox.width + 8 : leftX)),
+          top: bottomY,
+          placement: 'bottom_left',
+          priorityPenalty: 35,
+        },
+      ]
+    : [
+        { left: rightX, top: bottomY, placement: 'bottom_right', priorityPenalty: 0 },
+        { left: leftX, top: bottomY, placement: 'bottom_left', priorityPenalty: 5 },
+        { left: rightX, top: topY, placement: 'top_right', priorityPenalty: 12 },
+        { left: leftX, top: topY, placement: 'top_left', priorityPenalty: 18 },
+      ];
 
   let best = candidates[0];
   let bestScore = Number.POSITIVE_INFINITY;
 
   for (const c of candidates) {
-    const rect: ScreenRect = { left: c.left, top: c.top, width, height };
+    const clampedLeft = Math.max(marginLeft, Math.min(vw - marginRight - width, c.left));
+    const clampedTop = Math.max(topY, Math.min(vh - marginBottom - height, c.top));
+    const rect: ScreenRect = { left: clampedLeft, top: clampedTop, width, height };
     const score =
       overlapArea(rect, playerBox) * 5 +
       overlapArea(rect, targetBox) * 6 +
-      (joystickAvoidBox ? overlapArea(rect, joystickAvoidBox) * 10 : 0) +
+      (joystickAvoidBox ? overlapArea(rect, joystickAvoidBox) * 14 : 0) +
       c.priorityPenalty;
     if (score < bestScore) {
       bestScore = score;
-      best = c;
+      best = {
+        ...c,
+        left: clampedLeft,
+        top: clampedTop,
+      };
     }
   }
 
+  const finalLeft = Math.max(marginLeft, Math.min(vw - marginRight - width, Math.round(best.left)));
+  const finalTop = Math.max(topY, Math.min(vh - marginBottom - height, Math.round(best.top)));
+
   return {
-    left: Math.round(best.left),
-    top: Math.round(best.top),
+    left: finalLeft,
+    top: finalTop,
     width: Math.round(width),
+    maxWidth: Math.round(usableW),
     placement: best.placement,
   };
 }
+
