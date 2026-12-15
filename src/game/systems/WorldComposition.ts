@@ -396,7 +396,12 @@ export class WorldComposition {
 
         // 1. WATER SHORELINE COMPOSITION (Mirror Lake, Emerald Glade, Highland Spring, Silverbrook River)
         const isRiverWater = tile === 'water' && mapSystem.isSilverbrookRiverTile(tx, ty);
-        if (tile === 'water' && !usedWaterProps.has(coordKey) && !isNearBridge(tx, ty, isRiverWater ? 2 : 1)) {
+        if (
+          tile === 'water' &&
+          !isTileInNaturePark(tx, ty) &&
+          !usedWaterProps.has(coordKey) &&
+          !isNearBridge(tx, ty, isRiverWater ? 2 : 1)
+        ) {
           // Never cover fishing spot tiles or their immediate neighbors
           if (isNearResource(tx, ty, isRiverWater ? 2 : 1)) continue;
 

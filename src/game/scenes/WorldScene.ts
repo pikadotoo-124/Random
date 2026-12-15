@@ -32,9 +32,14 @@ import {
 } from '../data/LakesideBenches';
 import {
   NATURE_PARK_BENCHES,
+  NATURE_PARK_FOUNTAIN_CENTER,
+  NATURE_PARK_KOI_SEEDS,
   NATURE_PARK_PLAYGROUND,
   NATURE_PARK_PROPS,
   NATURE_PARK_REST_PLATFORMS,
+  NATURE_PARK_STEPPING_STONES,
+  NATURE_PARK_WATER_LILIES,
+  NATURE_PARK_WOOD_WALKWAYS,
   PLAYGROUND_GEOMETRY,
   computePlaygroundCoupledState,
   isTileInNaturePark,
@@ -194,6 +199,16 @@ export interface FishingHudState {
   sweetMax: number;
   timeLeftRatio: number;
 }
+
+const PARK_STEPPING_STONE_SET = new Set<string>(
+  NATURE_PARK_STEPPING_STONES.map(([tx, ty]) => `${tx}_${ty}`)
+);
+const PARK_WOOD_WALKWAY_SET = new Set<string>(
+  NATURE_PARK_WOOD_WALKWAYS.map(([tx, ty]) => `${tx}_${ty}`)
+);
+const PARK_WATER_LILY_MAP = new Map<string, 'obj_lilypad' | 'obj_lilypad_cluster'>(
+  NATURE_PARK_WATER_LILIES.map((l) => [`${l.tx}_${l.ty}`, l.key])
+);
 
 export class WorldScene extends Phaser.Scene {
   // Systems
@@ -962,7 +977,7 @@ export class WorldScene extends Phaser.Scene {
   private playerSettleMs = 0;
   private animatedWaterProps: Array<{
     sprite: Phaser.GameObjects.Image | Phaser.GameObjects.Sprite;
-    kind: 'shimmer' | 'reflection' | 'lily' | 'reed' | 'flow' | 'swirl' | 'rock_foam' | 'glint' | 'cascade' | 'riffle';
+    kind: 'shimmer' | 'reflection' | 'lily' | 'reed' | 'flow' | 'swirl' | 'rock_foam' | 'glint' | 'cascade' | 'riffle' | 'fountain_ripple';
     baseX: number;
     baseY: number;
     dirX?: number;
@@ -1001,6 +1016,7 @@ export class WorldScene extends Phaser.Scene {
     vx: number;
     vy: number;
     phase: number;
+    texPrefix: 'obj_swim_fish' | 'obj_swim_koi';
   }> = [];
   private jumpingFishEligibleTiles: Array<{ tx: number; ty: number }> = [];
   private jumpingFishPool: Array<{
@@ -1587,19 +1603,27 @@ export class WorldScene extends Phaser.Scene {
               this.mapSystem.getRoadTier(tx, ty) === 'none' &&
               isTileInNaturePark(tx, ty)
             ) {
-              if (
-                (tx === 68 && ty === 127) ||
-                (tx === 71 && ty === 126) ||
-                (tx === 71 && ty === 131) ||
-                (tx === 73 && ty === 128)
-              ) {
-                drawTileTex('fx_park_stepping_stones', px, py);
-              } else {
+              const coordKey = `${tx}_${ty}`;
+              const fountainDistX = Math.abs(tx - NATURE_PARK_FOUNTAIN_CENTER.tx);
+              const fountainDistY = Math.abs(ty - NATURE_PARK_FOUNTAIN_CENTER.ty);
+              if (fountainDistX <= 1 && fountainDistY <= 1) {
+                drawTileTex('fx_park_fountain_apron', px, py);
+              } else if (PARK_WOOD_WALKWAY_SET.has(coordKey)) {
+                drawTileTex('fx_park_wood_walkway', px, py);
+              } else if (PARK_STEPPING_STONE_SET.has(coordKey)) {
+                drawTileTex(
+                  (tx + ty) % 2 === 0 ? 'fx_park_stepping_stones' : 'fx_park_stepping_stones_alt',
+                  px,
+                  py
+                );
+              } else if (Math.hypot(tx - NATURE_PARK_FOUNTAIN_CENTER.tx, ty - NATURE_PARK_FOUNTAIN_CENTER.ty) > 1.8) {
                 const hPark = hash2D(tx, ty, 313);
-                if (hPark % 7 === 0) {
+                if (hPark % 8 === 0) {
                   drawTileTex(`fx_park_leaf_carpet_${hPark & 1}`, px, py);
-                } else if (hPark % 9 === 1) {
+                } else if (hPark % 11 === 1) {
                   drawTileTex(`fx_park_moss_tuft_${(hPark >> 2) & 1}`, px, py);
+                } else if (hPark % 13 === 3) {
+                  drawTileTex(`fx_park_tuft_${(hPark >> 3) & 1}`, px, py);
                 }
               }
             }
@@ -1838,14 +1862,16 @@ export class WorldScene extends Phaser.Scene {
           const flowVec = isRiver ? this.mapSystem.getRiverFlowScreenVector(tx, ty) : null;
           const flowCell = isRiver ? this.mapSystem.getRiverFlowCell(tx, ty) : null;
 
+          const parkLilyKey = PARK_WATER_LILY_MAP.get(`${tx}_${ty}`);
           if (
+            parkLilyKey ||
             (tx === 84 && ty === 21) ||
             (tx === 88 && ty === 24) ||
             (tx === 16 && ty === 64) ||
             (tx === 22 && ty === 66) ||
             (tx === 16 && ty === 14)
           ) {
-            const lily = this.add.sprite(x, y + 14, 'obj_lilypad');
+            const lily = this.add.sprite(x, y + 14, parkLilyKey ?? 'obj_lilypad');
             lily.setOrigin(0.5, 0.6);
             lily.setDepth(-19995);
             this.animatedWaterProps.push({
@@ -2012,7 +2038,7 @@ export class WorldScene extends Phaser.Scene {
             ty >= BUILDABLE_ZONE_BOUNDS.minY &&
             ty <= BUILDABLE_ZONE_BOUNDS.maxY;
 
-          if (!inTown && !inHomesteadLots) {
+          if (!inTown && !inHomesteadLots && !isTileInNaturePark(tx, ty)) {
             const nearSign = ZONE_SIGNPOSTS.some((s) => Math.hypot(s.tileX - tx, s.tileY - ty) <= 1.8);
             if (!nearSign) {
               const decor = getNatureDecorForTile(this.mapSystem, tx, ty);
@@ -2352,33 +2378,35 @@ export class WorldScene extends Phaser.Scene {
 
   private createAnimatedFish(): void {
     this.animatedFish = [];
-    const preferredSeeds: Array<[number, number, number, number]> = [
+    const preferredSeeds: Array<readonly [number, number, number, number, 'fish' | 'koi']> = [
       // Mirror Lake
-      [14, 58, 0.32, 0.14],
-      [18, 63, -0.26, 0.22],
-      [23, 60, 0.28, -0.18],
-      [27, 65, -0.34, -0.12],
-      [19, 68, 0.30, 0.10],
-      [13, 64, 0.22, -0.24],
-      [24, 55, -0.25, 0.20],
+      [14, 58, 0.32, 0.14, 'fish'],
+      [18, 63, -0.26, 0.22, 'fish'],
+      [23, 60, 0.28, -0.18, 'fish'],
+      [27, 65, -0.34, -0.12, 'fish'],
+      [19, 68, 0.30, 0.10, 'fish'],
+      [13, 64, 0.22, -0.24, 'fish'],
+      [24, 55, -0.25, 0.20, 'fish'],
       // Emerald Glade Lake (East Forest)
-      [82, 20, 0.28, 0.14],
-      [88, 22, -0.30, 0.15],
-      [85, 25, 0.24, -0.16],
-      [91, 20, -0.22, -0.18],
+      [82, 20, 0.28, 0.14, 'fish'],
+      [88, 22, -0.30, 0.15, 'fish'],
+      [85, 25, 0.24, -0.16, 'fish'],
+      [91, 20, -0.22, -0.18, 'fish'],
       // Highland Mountain Spring Lake (Northwest)
-      [15, 13, 0.26, 0.12],
-      [19, 15, -0.28, 0.14],
-      [21, 12, 0.20, -0.18],
+      [15, 13, 0.26, 0.12, 'fish'],
+      [19, 15, -0.28, 0.14, 'fish'],
+      [21, 12, 0.20, -0.18, 'fish'],
       // Silverbrook River
-      [104, 58, -0.22, 0.22],
-      [90, 65, -0.24, 0.20],
-      [74, 75, -0.22, 0.24],
-      [56, 88, -0.20, 0.24],
+      [104, 58, -0.22, 0.22, 'fish'],
+      [90, 65, -0.24, 0.20, 'fish'],
+      [74, 75, -0.22, 0.24, 'fish'],
+      [56, 88, -0.20, 0.24, 'fish'],
+      // Step 79 South Nature Park Circular Pond (koi & golden pond fish swimming underneath the bridge)
+      ...NATURE_PARK_KOI_SEEDS,
     ];
 
     for (let i = 0; i < preferredSeeds.length; i++) {
-      const [sx, sy, vx, vy] = preferredSeeds[i];
+      const [sx, sy, vx, vy, fishKind] = preferredSeeds[i];
       let waterTile: { tx: number; ty: number } | null = null;
       if (this.mapSystem.isTileInBounds(sx, sy) && this.mapSystem.getTile(sx, sy) === 'water') {
         waterTile = { tx: sx, ty: sy };
@@ -2397,12 +2425,14 @@ export class WorldScene extends Phaser.Scene {
       }
       if (!waterTile) continue;
 
+      const texPrefix: 'obj_swim_fish' | 'obj_swim_koi' =
+        fishKind === 'koi' ? 'obj_swim_koi' : 'obj_swim_fish';
       const { x, y } = MapSystem.tileToWorld(waterTile.tx, waterTile.ty);
-      const texKey = vx - vy >= 0 ? 'obj_swim_fish_r' : 'obj_swim_fish_l';
+      const texKey = vx - vy >= 0 ? `${texPrefix}_r` : `${texPrefix}_l`;
       const sprite = this.add.sprite(x, y + 16, texKey);
       sprite.setOrigin(0.5, 0.5);
-      sprite.setDepth(-19994);
-      sprite.setAlpha(0.88);
+      sprite.setDepth(-19995.5);
+      sprite.setAlpha(fishKind === 'koi' ? 0.94 : 0.88);
       this.animatedFish.push({
         sprite,
         tileX: waterTile.tx,
@@ -2410,6 +2440,7 @@ export class WorldScene extends Phaser.Scene {
         vx,
         vy,
         phase: i * 0.9,
+        texPrefix,
       });
     }
   }
@@ -3253,6 +3284,32 @@ export class WorldScene extends Phaser.Scene {
       }
       if (prop.solid) {
         this.mapSystem.setCollision(prop.tx, prop.ty, true);
+      }
+      if (prop.sway === 'flora') {
+        this.swayingFlora.push({
+          sprite,
+          wx: p.x,
+          wy: p.y + 16,
+          tileX: prop.tx,
+          tileY: prop.ty,
+          phase: (prop.tx * 0.61 + prop.ty * 0.43) % (Math.PI * 2),
+          amp: prop.swayAmp ?? 0.026,
+          pushEnergy: 0,
+          pushDir: 1,
+        });
+      }
+      if (prop.tex === 'obj_park_fountain') {
+        const rippleOverlay = this.add.sprite(p.x, p.y + 16, 'fx_park_fountain_ripple_0');
+        rippleOverlay.setOrigin(0.5, prop.originY);
+        rippleOverlay.setDepth(d + 36);
+        this.animatedWaterProps.push({
+          sprite: rippleOverlay,
+          kind: 'fountain_ripple',
+          baseX: p.x,
+          baseY: p.y + 16,
+          phase: 0,
+          speed: 0.0024,
+        });
       }
       if (prop.hasLanternGlow) {
         const gScale = prop.glowScale ?? 1.04;
@@ -8407,7 +8464,9 @@ export class WorldScene extends Phaser.Scene {
       const glide = 0.78 + 0.28 * Math.sin(time * 0.0028 + fish.phase);
       const lookX = Math.round(fish.tileX + fish.vx * 0.55);
       const lookY = Math.round(fish.tileY + fish.vy * 0.55);
-      const lookClear = this.mapSystem.isTileInBounds(lookX, lookY) && this.mapSystem.getTile(lookX, lookY) === 'water';
+      const lookTile = this.mapSystem.isTileInBounds(lookX, lookY) ? this.mapSystem.getTile(lookX, lookY) : null;
+      const lookClear =
+        lookTile === 'water' || (isTileInNaturePark(lookX, lookY) && lookTile === 'bridge');
 
       if (!lookClear) {
         const turnAngle = (fish.phase % 2 > 1 ? 1 : -1) * 1.35 * dt;
@@ -8423,10 +8482,11 @@ export class WorldScene extends Phaser.Scene {
       const nextY = fish.tileY + fish.vy * glide * dt;
       const checkX = Math.round(nextX);
       const checkY = Math.round(nextY);
+      const nextTile = this.mapSystem.isTileInBounds(checkX, checkY) ? this.mapSystem.getTile(checkX, checkY) : null;
 
       if (
-        this.mapSystem.isTileInBounds(checkX, checkY) &&
-        this.mapSystem.getTile(checkX, checkY) === 'water'
+        nextTile === 'water' ||
+        (isTileInNaturePark(checkX, checkY) && nextTile === 'bridge')
       ) {
         fish.tileX = nextX;
         fish.tileY = nextY;
@@ -8447,10 +8507,11 @@ export class WorldScene extends Phaser.Scene {
 
       const bobY = Math.sin(time * 0.0038 + fish.phase) * 1.5;
       fish.sprite.setPosition(x, y + 16 + bobY);
-      fish.sprite.setDepth(-4);
+      // Stay cleanly beneath wooden bridges (-19980) and floating lilypads (-19995), above water shimmer (-19997)
+      fish.sprite.setDepth(-19995.5);
       fish.sprite.setRotation(Math.sin(time * 0.005 + fish.phase) * 0.06);
 
-      const expectedTex = fish.vx - fish.vy >= 0 ? 'obj_swim_fish_r' : 'obj_swim_fish_l';
+      const expectedTex = fish.vx - fish.vy >= 0 ? `${fish.texPrefix}_r` : `${fish.texPrefix}_l`;
       if (fish.sprite.texture.key !== expectedTex) {
         fish.sprite.setTexture(expectedTex);
       }
@@ -8571,7 +8632,7 @@ export class WorldScene extends Phaser.Scene {
         if (item.sprite.visible) item.sprite.setVisible(false);
         continue;
       }
-      if (waterMode === 'minimal' && (item.kind === 'swirl' || item.kind === 'shimmer')) {
+      if (waterMode === 'minimal' && (item.kind === 'swirl' || item.kind === 'shimmer' || item.kind === 'fountain_ripple')) {
         if (item.sprite.visible) item.sprite.setVisible(false);
         continue;
       }
@@ -8590,7 +8651,14 @@ export class WorldScene extends Phaser.Scene {
         continue;
       }
 
-      if (item.kind === 'flow') {
+      if (item.kind === 'fountain_ripple') {
+        const frameIdx = Math.floor((time + item.phase * 1000) / 420) % 2;
+        const rippleKey = frameIdx === 0 ? 'fx_park_fountain_ripple_0' : 'fx_park_fountain_ripple_1';
+        if (item.sprite.texture.key !== rippleKey) {
+          item.sprite.setTexture(rippleKey);
+        }
+        item.sprite.setAlpha(0.72 + 0.24 * sunlightFactor);
+      } else if (item.kind === 'flow') {
         const cycle = ((time * item.speed + item.phase) % 1 + 1) % 1;
         const drift = (cycle - 0.5) * (10 + (item.speedMul ?? 1) * 3);
         item.sprite.setPosition(

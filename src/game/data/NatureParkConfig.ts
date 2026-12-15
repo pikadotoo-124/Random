@@ -286,14 +286,80 @@ export const NATURE_PARK_PLAYGROUND: readonly PlaygroundAttractionSpec[] = [
 ] as const;
 
 /**
- * Character-proportioned 2-seater park benches (widened seat offsets prevent player sprite clipping).
+ * Step 79: Shared Landscape Geometry Constants for South Nature Park
+ * Single source of truth for Circular Garden Pond, Wooden Pond Bridge, Central Fountain Plaza,
+ * Stepping-Stone Flower Walks, Wooden Garden Boardwalks & Pond Koi Swimming Seeds.
+ */
+export const NATURE_PARK_FOUNTAIN_CENTER = { tx: 69, ty: 128 } as const;
+
+export const NATURE_PARK_POND_SPEC = {
+  centerX: 81,
+  centerY: 130,
+  radius: 3.2,
+  bridgeRowY: 130,
+  bridgeMinX: 78,
+  bridgeMaxX: 84,
+} as const;
+
+export function isTileInNatureParkPondArea(tx: number, ty: number): boolean {
+  return (
+    Math.hypot(tx - NATURE_PARK_POND_SPEC.centerX, ty - NATURE_PARK_POND_SPEC.centerY) <=
+    NATURE_PARK_POND_SPEC.radius
+  );
+}
+
+export const NATURE_PARK_STEPPING_STONES: ReadonlyArray<readonly [number, number]> = [
+  // North-West Flower Garden Walk
+  [57, 121],
+  [58, 122],
+  [60, 122],
+  [61, 123],
+  [63, 123],
+  [64, 124],
+  // Central Lawn & Fountain Circular Accent Stones
+  [67, 127],
+  [71, 127],
+  [68, 130],
+  [72, 129],
+  [70, 131],
+  // South Flower Garden Curving Stones
+  [64, 135],
+  [67, 138],
+  [76, 136],
+] as const;
+
+export const NATURE_PARK_WOOD_WALKWAYS: ReadonlyArray<readonly [number, number]> = [
+  // Timber garden boardwalk segments near East Lawn & Pond Resting Deck
+  [75, 126],
+  [75, 127],
+  [78, 135],
+  [79, 135],
+  [80, 135],
+] as const;
+
+export const NATURE_PARK_KOI_SEEDS: ReadonlyArray<readonly [number, number, number, number, 'fish' | 'koi']> = [
+  [80, 128, 0.22, 0.14, 'koi'],
+  [82, 129, -0.20, 0.16, 'fish'],
+  [80, 131, 0.24, -0.15, 'fish'],
+  [82, 132, -0.22, -0.14, 'koi'],
+] as const;
+
+export const NATURE_PARK_WATER_LILIES: ReadonlyArray<{ tx: number; ty: number; key: 'obj_lilypad' | 'obj_lilypad_cluster' }> = [
+  { tx: 79, ty: 129, key: 'obj_lilypad_cluster' },
+  { tx: 83, ty: 128, key: 'obj_lilypad' },
+  { tx: 80, ty: 132, key: 'obj_lilypad' },
+  { tx: 83, ty: 131, key: 'obj_lilypad_cluster' },
+] as const;
+
+/**
+ * Character-proportioned 2-seater park benches arranged across shaded fountain, playground, and pondside viewpoints.
  */
 export const NATURE_PARK_BENCHES: readonly ParkSeatBenchDef[] = [
   {
     id: 'park_bench_plaza_north',
-    name: 'တောအုပ်မြက်ခင်း နားနေခုံ (မြောက်)',
+    name: 'ပန်းခြံရေပန်းမြောက်ဘက် နားနေခုံ',
     tileX: 67,
-    tileY: 124,
+    tileY: 125,
     facing: 'down',
     kind: 'world',
     textureKey: 'obj_park_bench',
@@ -306,8 +372,8 @@ export const NATURE_PARK_BENCHES: readonly ParkSeatBenchDef[] = [
   },
   {
     id: 'park_bench_plaza_south',
-    name: 'တောအုပ်မြက်ခင်း နားနေခုံ (တောင်)',
-    tileX: 74,
+    name: 'ပန်းခြံရေပန်းတောင်ဘက် နားနေခုံ',
+    tileX: 72,
     tileY: 132,
     facing: 'up',
     kind: 'world',
@@ -322,7 +388,7 @@ export const NATURE_PARK_BENCHES: readonly ParkSeatBenchDef[] = [
   {
     id: 'park_bench_playground',
     name: 'ကစားကွင်း ရှုခင်းကြည့်ထိုင်ခုံ',
-    tileX: 62,
+    tileX: 61,
     tileY: 136,
     facing: 'up',
     kind: 'world',
@@ -336,7 +402,7 @@ export const NATURE_PARK_BENCHES: readonly ParkSeatBenchDef[] = [
   },
   {
     id: 'park_bench_pond',
-    name: 'သဘာဝရေကန်ဘေး ထိုင်ခုံ',
+    name: 'ရေကန်ဝိုင်းအရိပ်ခို ထိုင်ခုံ',
     tileX: 83,
     tileY: 135,
     facing: 'left',
@@ -358,9 +424,9 @@ export const NATURE_PARK_BENCHES: readonly ParkSeatBenchDef[] = [
 export const NATURE_PARK_REST_PLATFORMS: readonly ParkSeatBenchDef[] = [
   {
     id: 'park_rest_blanket_main',
-    name: 'တောအုပ်မြက်ခင်း အပန်းဖြေ ဖျာကြီး (၄ ဦးထိုင်)',
+    name: 'သစ်ရိပ်မြက်ခင်း အပန်းဖြေ ဖျာကြီး (၄ ဦးထိုင်)',
     tileX: 73,
-    tileY: 124,
+    tileY: 123,
     facing: 'down',
     kind: 'world',
     maxOccupants: 4,
@@ -377,7 +443,7 @@ export const NATURE_PARK_REST_PLATFORMS: readonly ParkSeatBenchDef[] = [
   },
   {
     id: 'park_rest_deck_pond',
-    name: 'ကန်ဘေးသစ်သား နားနေစင်မြင့် (၄ ဦးထိုင်)',
+    name: 'ရေကန်ဘေးသစ်သား နားနေစင်မြင့် (၄ ဦးထိုင်)',
     tileX: 77,
     tileY: 135,
     facing: 'right',
@@ -432,68 +498,89 @@ export interface NatureParkPropSpec {
 }
 
 /**
- * Organic Forest-Glade Park Scenery:
- * - Multi-tile giant canopy trees (`obj_park_ancient_oak`, `obj_park_giant_willow`, `obj_park_tall_cedar`)
- *   whose trunk base collides on `(tx, ty)` while their 3–4 tile wide lush canopies overhang open paths
- * - Medium shade trees, shrubs, ferns, wildflowers, fallen logs, leaf litter & moss stones
- * - Asymmetric organic clustering framing a natural central meadow clearing (zero grid stiffness)
+ * Step 79 Master Landscape Design for South Nature Park:
+ * - Zero spiky Christmas-tree conifers; replaced with wide Broadleaf Elms, Ancient Oaks, Giant Willows & Blossom Canopies
+ * - Mixed leaf tones (light, deep, olive, warm yellow-green) & varied large/medium/small/flowering tree silhouettes
+ * - Dedicated sculpted landscape flower beds (7+ bloom colors) + flowering bushes framing curved garden paths & central fountain
+ * - Clear open Main Green Lawn, Shaded Resting Areas, and generous 2-3 tile walkable avenues
  */
 export const NATURE_PARK_PROPS: readonly NatureParkPropSpec[] = [
-  // Giant Multi-Tile Canopy Trees framing the woodland clearing (trunk tile solid, wide 3-4 tile canopy overhead)
-  { tx: 52, ty: 120, tex: 'obj_park_ancient_oak', originY: 0.89, solid: true, protectedProp: true, shadowScale: [2.15, 1.32] },
-  { tx: 51, ty: 132, tex: 'obj_park_tall_cedar', originY: 0.90, solid: true, protectedProp: true, shadowScale: [1.85, 1.15] },
-  { tx: 53, ty: 139, tex: 'obj_park_ancient_oak', originY: 0.89, solid: true, protectedProp: true, shadowScale: [2.15, 1.32] },
-  { tx: 63, ty: 118, tex: 'obj_park_tall_cedar', originY: 0.90, solid: true, protectedProp: true, shadowScale: [1.85, 1.15] },
-  { tx: 77, ty: 119, tex: 'obj_park_ancient_oak', originY: 0.89, solid: true, protectedProp: true, shadowScale: [2.15, 1.32] },
-  { tx: 87, ty: 121, tex: 'obj_park_tall_cedar', originY: 0.90, solid: true, protectedProp: true, shadowScale: [1.85, 1.15] },
-  { tx: 88, ty: 132, tex: 'obj_park_giant_willow', originY: 0.89, solid: true, protectedProp: true, shadowScale: [2.1, 1.28] },
-  { tx: 85, ty: 139, tex: 'obj_park_giant_willow', originY: 0.89, solid: true, protectedProp: true, shadowScale: [2.1, 1.28] },
-  { tx: 63, ty: 140, tex: 'obj_park_ancient_oak', originY: 0.89, solid: true, protectedProp: true, shadowScale: [2.15, 1.32] },
-  { tx: 75, ty: 140, tex: 'obj_park_tall_cedar', originY: 0.90, solid: true, protectedProp: true, shadowScale: [1.85, 1.15] },
+  // 1. Giant Multi-Tile Broadleaf, Willow & Blossom Canopy Backdrop Trees (3-4 tile canopy overhang)
+  { tx: 52, ty: 119, tex: 'obj_park_ancient_oak', originY: 0.89, solid: true, protectedProp: true, shadowScale: [2.15, 1.32] },
+  { tx: 51, ty: 130, tex: 'obj_park_broadleaf_elm', originY: 0.89, solid: true, protectedProp: true, shadowScale: [2.1, 1.28] },
+  { tx: 51, ty: 139, tex: 'obj_park_ancient_oak', originY: 0.89, solid: true, protectedProp: true, shadowScale: [2.15, 1.32] },
+  { tx: 62, ty: 118, tex: 'obj_park_broadleaf_elm', originY: 0.89, solid: true, protectedProp: true, shadowScale: [2.1, 1.28] },
+  { tx: 74, ty: 118, tex: 'obj_park_blossom_canopy', originY: 0.89, solid: true, protectedProp: true, shadowScale: [2.05, 1.26] },
+  { tx: 87, ty: 120, tex: 'obj_park_ancient_oak', originY: 0.89, solid: true, protectedProp: true, shadowScale: [2.15, 1.32] },
+  { tx: 88, ty: 130, tex: 'obj_park_giant_willow', originY: 0.89, solid: true, protectedProp: true, shadowScale: [2.1, 1.28] },
+  { tx: 86, ty: 138, tex: 'obj_park_giant_willow', originY: 0.89, solid: true, protectedProp: true, shadowScale: [2.1, 1.28] },
+  { tx: 63, ty: 140, tex: 'obj_park_broadleaf_elm', originY: 0.89, solid: true, protectedProp: true, shadowScale: [2.1, 1.28] },
+  { tx: 75, ty: 140, tex: 'obj_park_ancient_oak', originY: 0.89, solid: true, protectedProp: true, shadowScale: [2.15, 1.32] },
 
-  // Medium Shade Grove Trees & Saplings (asymmetric edge layering)
-  { tx: 54, ty: 123, tex: 'obj_tree_birch', originY: 0.88, solid: true, protectedProp: true, shadowScale: [1.35, 0.85] },
-  { tx: 55, ty: 136, tex: 'obj_tree_willow', originY: 0.88, solid: true, protectedProp: true, shadowScale: [1.4, 0.88] },
-  { tx: 65, ty: 121, tex: 'obj_tree_birch', originY: 0.88, solid: true, protectedProp: true, shadowScale: [1.35, 0.85] },
-  { tx: 79, ty: 123, tex: 'obj_tree', originY: 0.88, solid: true, protectedProp: true, shadowScale: [1.45, 0.9] },
-  { tx: 86, ty: 126, tex: 'obj_tree_birch', originY: 0.88, solid: true, protectedProp: true, shadowScale: [1.35, 0.85] },
-  { tx: 67, ty: 139, tex: 'obj_tree_birch', originY: 0.88, solid: true, protectedProp: true, shadowScale: [1.35, 0.85] },
+  // 2. Medium, Small & Flowering Garden Trees (asymmetric depth layering & shade)
+  { tx: 58, ty: 120, tex: 'obj_tree_blossom', originY: 0.88, solid: true, protectedProp: true, shadowScale: [1.38, 0.86] },
+  { tx: 63, ty: 122, tex: 'obj_park_garden_tree_small', originY: 0.88, solid: true, protectedProp: true, shadowScale: [1.22, 0.78] },
+  { tx: 54, ty: 125, tex: 'obj_tree_birch', originY: 0.88, solid: true, protectedProp: true, shadowScale: [1.35, 0.85] },
+  { tx: 54, ty: 134, tex: 'obj_tree_willow', originY: 0.88, solid: true, protectedProp: true, shadowScale: [1.4, 0.88] },
+  { tx: 80, ty: 119, tex: 'obj_park_golden_rain_tree', originY: 0.88, solid: true, protectedProp: true, shadowScale: [1.28, 0.82] },
+  { tx: 87, ty: 125, tex: 'obj_tree_blossom_1', originY: 0.88, solid: true, protectedProp: true, shadowScale: [1.35, 0.85] },
+  { tx: 81, ty: 138, tex: 'obj_tree_oak_1', originY: 0.88, solid: true, protectedProp: true, shadowScale: [1.42, 0.88] },
+  { tx: 67, ty: 139, tex: 'obj_park_golden_rain_tree', originY: 0.88, solid: true, protectedProp: true, shadowScale: [1.28, 0.82] },
+  { tx: 73, ty: 139, tex: 'obj_tree_birch_1', originY: 0.88, solid: true, protectedProp: true, shadowScale: [1.35, 0.85] },
 
-  // Cozy Forest Gazebo & Small Stone Birdbath/Fountain Accent (non-boxy organic placement)
-  { tx: 76, ty: 122, tex: 'obj_waterfront_gazebo', originY: 0.85, solid: true, protectedProp: true, shadowScale: [1.55, 0.95], hasLanternGlow: true, glowOffsetY: -28, glowScale: 1.35 },
-  { tx: 69, ty: 129, tex: 'obj_park_fountain', originY: 0.82, solid: true, protectedProp: true, shadowScale: [1.45, 0.9] },
+  // 3. Central Fountain Landmark & Shaded Forest Gazebo
+  { tx: 69, ty: 128, tex: 'obj_park_fountain', originY: 0.82, solid: true, protectedProp: true, shadowScale: [1.55, 0.96] },
+  { tx: 77, ty: 120, tex: 'obj_waterfront_gazebo', originY: 0.85, solid: true, protectedProp: true, shadowScale: [1.55, 0.95], hasLanternGlow: true, glowOffsetY: -28, glowScale: 1.35 },
 
-  // Warm Woodland Trail Lanterns
-  { tx: 56, ty: 118, tex: 'obj_lakeside_post_lantern', originY: 0.9, solid: true, protectedProp: true, shadowScale: [0.75, 0.5], hasLanternGlow: true, glowOffsetY: -28, glowScale: 1.05 },
-  { tx: 69, ty: 117, tex: 'obj_lakeside_post_lantern', originY: 0.9, solid: true, protectedProp: true, shadowScale: [0.75, 0.5], hasLanternGlow: true, glowOffsetY: -28, glowScale: 1.1 },
-  { tx: 72, ty: 117, tex: 'obj_lakeside_post_lantern', originY: 0.9, solid: true, protectedProp: true, shadowScale: [0.75, 0.5], hasLanternGlow: true, glowOffsetY: -28, glowScale: 1.1 },
+  // 4. Warm Garden & Bridge-Approach Lanterns
+  { tx: 57, ty: 118, tex: 'obj_lakeside_post_lantern', originY: 0.9, solid: true, protectedProp: true, shadowScale: [0.75, 0.5], hasLanternGlow: true, glowOffsetY: -28, glowScale: 1.05 },
+  { tx: 69, ty: 118, tex: 'obj_lakeside_post_lantern', originY: 0.9, solid: true, protectedProp: true, shadowScale: [0.75, 0.5], hasLanternGlow: true, glowOffsetY: -28, glowScale: 1.1 },
+  { tx: 72, ty: 118, tex: 'obj_lakeside_post_lantern', originY: 0.9, solid: true, protectedProp: true, shadowScale: [0.75, 0.5], hasLanternGlow: true, glowOffsetY: -28, glowScale: 1.1 },
   { tx: 83, ty: 118, tex: 'obj_lakeside_post_lantern', originY: 0.9, solid: true, protectedProp: true, shadowScale: [0.75, 0.5], hasLanternGlow: true, glowOffsetY: -28, glowScale: 1.05 },
-  { tx: 65, ty: 131, tex: 'obj_lakeside_post_lantern', originY: 0.9, solid: true, protectedProp: true, shadowScale: [0.75, 0.5], hasLanternGlow: true, glowOffsetY: -28, glowScale: 1.04 },
-  { tx: 75, ty: 129, tex: 'obj_lakeside_post_lantern', originY: 0.9, solid: true, protectedProp: true, shadowScale: [0.75, 0.5], hasLanternGlow: true, glowOffsetY: -28, glowScale: 1.04 },
-  { tx: 79, ty: 131, tex: 'obj_lakeside_post_lantern', originY: 0.9, solid: true, protectedProp: true, shadowScale: [0.75, 0.5], hasLanternGlow: true, glowOffsetY: -28, glowScale: 1.05 },
-  { tx: 69, ty: 141, tex: 'obj_lakeside_post_lantern', originY: 0.9, solid: true, protectedProp: true, shadowScale: [0.75, 0.5], hasLanternGlow: true, glowOffsetY: -28, glowScale: 1.05 },
-  { tx: 72, ty: 141, tex: 'obj_lakeside_post_lantern', originY: 0.9, solid: true, protectedProp: true, shadowScale: [0.75, 0.5], hasLanternGlow: true, glowOffsetY: -28, glowScale: 1.05 },
+  { tx: 65, ty: 130, tex: 'obj_lakeside_post_lantern', originY: 0.9, solid: true, protectedProp: true, shadowScale: [0.75, 0.5], hasLanternGlow: true, glowOffsetY: -28, glowScale: 1.04 },
+  { tx: 74, ty: 129, tex: 'obj_lakeside_post_lantern', originY: 0.9, solid: true, protectedProp: true, shadowScale: [0.75, 0.5], hasLanternGlow: true, glowOffsetY: -28, glowScale: 1.04 },
+  { tx: 77, ty: 131, tex: 'obj_lakeside_post_lantern', originY: 0.9, solid: true, protectedProp: true, shadowScale: [0.75, 0.5], hasLanternGlow: true, glowOffsetY: -28, glowScale: 1.08 },
+  { tx: 85, ty: 134, tex: 'obj_lakeside_post_lantern', originY: 0.9, solid: true, protectedProp: true, shadowScale: [0.75, 0.5], hasLanternGlow: true, glowOffsetY: -28, glowScale: 1.08 },
+  { tx: 69, ty: 140, tex: 'obj_lakeside_post_lantern', originY: 0.9, solid: true, protectedProp: true, shadowScale: [0.75, 0.5], hasLanternGlow: true, glowOffsetY: -28, glowScale: 1.05 },
+  { tx: 72, ty: 140, tex: 'obj_lakeside_post_lantern', originY: 0.9, solid: true, protectedProp: true, shadowScale: [0.75, 0.5], hasLanternGlow: true, glowOffsetY: -28, glowScale: 1.05 },
 
-  // Forest Understory: Shrubs, Ferns, Mossy Fallen Logs, Leaf Litter, Wildflowers & Bank Stones
-  { tx: 54, ty: 121, tex: 'obj_fern_tuft', originY: 0.78, solid: false, protectedProp: true, shadowScale: [0.85, 0.5], sway: 'flora', swayAmp: 0.04 },
+  // 5. Central Fountain Surrounding Flower Beds & Flowering Bushes (curated, asymmetrical, non-blocking borders)
+  { tx: 67, ty: 126, tex: 'obj_park_flowerbed_pastel', originY: 0.68, solid: false, protectedProp: true, shadowScale: [1.1, 0.65], sway: 'flora', swayAmp: 0.024 },
+  { tx: 71, ty: 126, tex: 'obj_park_flowerbed_vivid', originY: 0.68, solid: false, protectedProp: true, shadowScale: [1.1, 0.65], sway: 'flora', swayAmp: 0.024 },
+  { tx: 67, ty: 130, tex: 'obj_park_flowerbed_vivid', originY: 0.68, solid: false, protectedProp: true, shadowScale: [1.1, 0.65], sway: 'flora', swayAmp: 0.024 },
+  { tx: 71, ty: 130, tex: 'obj_park_flowerbed_pastel', originY: 0.68, solid: false, protectedProp: true, shadowScale: [1.1, 0.65], sway: 'flora', swayAmp: 0.024 },
+  { tx: 66, ty: 128, tex: 'obj_park_flowering_bush_pink', originY: 0.82, solid: true, protectedProp: true, shadowScale: [1.05, 0.64], sway: 'flora', swayAmp: 0.024 },
+  { tx: 72, ty: 128, tex: 'obj_park_flowering_bush_lilac', originY: 0.82, solid: true, protectedProp: true, shadowScale: [1.05, 0.64], sway: 'flora', swayAmp: 0.024 },
+
+  // 6. North-West & North-East Flower Garden Clusters (white, pink, yellow, purple, sky-blue, red & wildflowers)
+  { tx: 59, ty: 121, tex: 'obj_park_flowerbed_pastel', originY: 0.68, solid: false, protectedProp: true, shadowScale: [1.1, 0.65], sway: 'flora', swayAmp: 0.028 },
+  { tx: 61, ty: 121, tex: 'obj_park_flowering_bush_pink', originY: 0.82, solid: true, protectedProp: true, shadowScale: [1.05, 0.64], sway: 'flora', swayAmp: 0.025 },
+  { tx: 59, ty: 124, tex: 'obj_park_flowerbed_vivid', originY: 0.68, solid: false, protectedProp: true, shadowScale: [1.1, 0.65], sway: 'flora', swayAmp: 0.028 },
+  { tx: 62, ty: 124, tex: 'obj_park_flowerbed_meadow', originY: 0.68, solid: false, protectedProp: true, shadowScale: [1.05, 0.62], sway: 'flora', swayAmp: 0.03 },
+  { tx: 63, ty: 125, tex: 'obj_park_flowering_bush_sun', originY: 0.82, solid: true, protectedProp: true, shadowScale: [1.05, 0.64], sway: 'flora', swayAmp: 0.025 },
+  { tx: 74, ty: 122, tex: 'obj_park_flowerbed_pastel', originY: 0.68, solid: false, protectedProp: true, shadowScale: [1.1, 0.65], sway: 'flora', swayAmp: 0.028 },
+  { tx: 76, ty: 122, tex: 'obj_park_flowering_bush_lilac', originY: 0.82, solid: true, protectedProp: true, shadowScale: [1.05, 0.64], sway: 'flora', swayAmp: 0.025 },
+  { tx: 79, ty: 121, tex: 'obj_park_flowerbed_meadow', originY: 0.68, solid: false, protectedProp: true, shadowScale: [1.05, 0.62], sway: 'flora', swayAmp: 0.03 },
+
+  // 7. Circular Pond & Resting Area Floral Framing + Woodland Understory
+  { tx: 78, ty: 127, tex: 'obj_park_flowerbed_vivid', originY: 0.68, solid: false, protectedProp: true, shadowScale: [1.1, 0.65], sway: 'flora', swayAmp: 0.028 },
+  { tx: 82, ty: 126, tex: 'obj_park_flowering_bush_pink', originY: 0.82, solid: true, protectedProp: true, shadowScale: [1.05, 0.64], sway: 'flora', swayAmp: 0.024 },
+  { tx: 86, ty: 128, tex: 'obj_park_flowerbed_pastel', originY: 0.68, solid: false, protectedProp: true, shadowScale: [1.1, 0.65], sway: 'flora', swayAmp: 0.028 },
+  { tx: 86, ty: 132, tex: 'obj_park_flowering_bush_sun', originY: 0.82, solid: true, protectedProp: true, shadowScale: [1.05, 0.64], sway: 'flora', swayAmp: 0.024 },
+  { tx: 82, ty: 135, tex: 'obj_park_flowerbed_meadow', originY: 0.68, solid: false, protectedProp: true, shadowScale: [1.05, 0.62], sway: 'flora', swayAmp: 0.03 },
+  { tx: 78, ty: 134, tex: 'obj_park_flowerbed_pastel', originY: 0.68, solid: false, protectedProp: true, shadowScale: [1.1, 0.65], sway: 'flora', swayAmp: 0.028 },
+  { tx: 77, ty: 132, tex: 'obj_fern_tuft', originY: 0.78, solid: false, protectedProp: true, shadowScale: [0.85, 0.5], sway: 'flora', swayAmp: 0.04 },
+  { tx: 84, ty: 133, tex: 'obj_mossy_bank_stone', originY: 0.74, solid: true, protectedProp: true, shadowScale: [0.95, 0.58] },
+
+  // 8. South Flower Promenade & Woodland Details
+  { tx: 65, ty: 136, tex: 'obj_park_flowerbed_vivid', originY: 0.68, solid: false, protectedProp: true, shadowScale: [1.1, 0.65], sway: 'flora', swayAmp: 0.028 },
+  { tx: 68, ty: 138, tex: 'obj_park_flowerbed_pastel', originY: 0.68, solid: false, protectedProp: true, shadowScale: [1.1, 0.65], sway: 'flora', swayAmp: 0.028 },
+  { tx: 74, ty: 138, tex: 'obj_park_flowerbed_vivid', originY: 0.68, solid: false, protectedProp: true, shadowScale: [1.1, 0.65], sway: 'flora', swayAmp: 0.028 },
+  { tx: 77, ty: 138, tex: 'obj_park_flowering_bush_lilac', originY: 0.82, solid: true, protectedProp: true, shadowScale: [1.05, 0.64], sway: 'flora', swayAmp: 0.024 },
+  { tx: 60, ty: 138, tex: 'obj_park_flowerbed_meadow', originY: 0.68, solid: false, protectedProp: true, shadowScale: [1.05, 0.62], sway: 'flora', swayAmp: 0.03 },
+  { tx: 54, ty: 136, tex: 'obj_mossy_log', originY: 0.78, solid: true, protectedProp: true, shadowScale: [1.15, 0.68] },
   { tx: 53, ty: 126, tex: 'obj_shore_bush', originY: 0.80, solid: true, protectedProp: true, shadowScale: [1.0, 0.6], sway: 'flora', swayAmp: 0.03 },
-  { tx: 52, ty: 134, tex: 'obj_fallen_leaves', originY: 0.72, solid: false, protectedProp: true, shadowScale: [0.9, 0.5] },
-  { tx: 54, ty: 137, tex: 'obj_mossy_log', originY: 0.78, solid: true, protectedProp: true, shadowScale: [1.15, 0.68] },
-  { tx: 61, ty: 120, tex: 'obj_shore_bush', originY: 0.82, solid: true, protectedProp: true, shadowScale: [0.95, 0.58], sway: 'flora', swayAmp: 0.025 },
-  { tx: 64, ty: 121, tex: 'obj_fern_tuft', originY: 0.78, solid: false, protectedProp: true, shadowScale: [0.85, 0.5], sway: 'flora', swayAmp: 0.04 },
-  { tx: 65, ty: 125, tex: 'obj_meadow_blossoms', originY: 0.76, solid: false, protectedProp: true, shadowScale: [0.9, 0.55], sway: 'flora', swayAmp: 0.035 },
-  { tx: 67, ty: 127, tex: 'obj_wildflower_clump', originY: 0.76, solid: false, protectedProp: true, shadowScale: [0.9, 0.55], sway: 'flora', swayAmp: 0.035 },
-  { tx: 72, ty: 127, tex: 'obj_meadow_blossoms', originY: 0.76, solid: false, protectedProp: true, shadowScale: [0.9, 0.55], sway: 'flora', swayAmp: 0.035 },
-  { tx: 67, ty: 133, tex: 'obj_fern_tuft', originY: 0.78, solid: false, protectedProp: true, shadowScale: [0.85, 0.5], sway: 'flora', swayAmp: 0.04 },
-  { tx: 73, ty: 134, tex: 'obj_wildflower_clump', originY: 0.76, solid: false, protectedProp: true, shadowScale: [0.9, 0.55], sway: 'flora', swayAmp: 0.035 },
-  { tx: 78, ty: 120, tex: 'obj_fallen_leaves', originY: 0.72, solid: false, protectedProp: true, shadowScale: [0.9, 0.5] },
-  { tx: 81, ty: 121, tex: 'obj_shore_bush', originY: 0.82, solid: true, protectedProp: true, shadowScale: [0.95, 0.58], sway: 'flora', swayAmp: 0.025 },
-  { tx: 85, ty: 123, tex: 'obj_fern_tuft', originY: 0.78, solid: false, protectedProp: true, shadowScale: [0.85, 0.5], sway: 'flora', swayAmp: 0.04 },
-  { tx: 86, ty: 129, tex: 'obj_mossy_bank_stone', originY: 0.74, solid: true, protectedProp: true, shadowScale: [0.95, 0.58] },
-  { tx: 85, ty: 135, tex: 'obj_meadow_stones', originY: 0.76, solid: true, protectedProp: true, shadowScale: [0.95, 0.58] },
-  { tx: 78, ty: 138, tex: 'obj_mossy_log', originY: 0.78, solid: true, protectedProp: true, shadowScale: [1.15, 0.68] },
-  { tx: 65, ty: 139, tex: 'obj_meadow_blossoms', originY: 0.76, solid: false, protectedProp: true, shadowScale: [0.9, 0.55], sway: 'flora', swayAmp: 0.035 },
-  { tx: 74, ty: 139, tex: 'obj_wildflower_clump', originY: 0.76, solid: false, protectedProp: true, shadowScale: [0.9, 0.55], sway: 'flora', swayAmp: 0.035 },
-  { tx: 57, ty: 138, tex: 'obj_meadow_stones', originY: 0.76, solid: false, protectedProp: true, shadowScale: [0.9, 0.55] },
-  { tx: 60, ty: 123, tex: 'obj_fallen_leaves', originY: 0.72, solid: false, protectedProp: true, shadowScale: [0.9, 0.5] },
+  { tx: 54, ty: 121, tex: 'obj_fern_tuft', originY: 0.78, solid: false, protectedProp: true, shadowScale: [0.85, 0.5], sway: 'flora', swayAmp: 0.04 },
+  { tx: 86, ty: 135, tex: 'obj_meadow_stones', originY: 0.76, solid: true, protectedProp: true, shadowScale: [0.95, 0.58] },
 ] as const;
+

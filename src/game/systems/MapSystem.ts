@@ -16,7 +16,7 @@ import {
   WEST_LAGOON_CONFIG,
   ZONES,
 } from '../constants';
-import { isTileInNaturePark, NATURE_PARK_BOUNDS } from '../data/NatureParkConfig';
+import { isTileInNaturePark, NATURE_PARK_BOUNDS, NATURE_PARK_POND_SPEC } from '../data/NatureParkConfig';
 import { TileType, ZoneDefinition } from '../types';
 
 export type RiverZoneKind = 'pool' | 'run' | 'riffle' | 'cascade';
@@ -412,8 +412,25 @@ export class MapSystem {
       SOUTH_MEADOW_POND_CONFIG.radiusY,
       2.4
     );
-    // Ornamental Woodland Pond inside South Nature Park East Glade (tx: 79..83, ty: 129..133)
-    carveOrganicPond(81.5, 131, 2.2, 1.75, 0.35, true);
+    // Circular Garden Pond inside South Nature Park East Glade (center: 81, 130; grass/timber border, no boxy sand patch)
+    {
+      const { centerX: pcx, centerY: pcy, radius: pRad } = NATURE_PARK_POND_SPEC;
+      const minX = Math.floor(pcx - pRad - 1);
+      const maxX = Math.ceil(pcx + pRad + 1);
+      const minY = Math.floor(pcy - pRad - 1);
+      const maxY = Math.ceil(pcy + pRad + 1);
+      for (let py = minY; py <= maxY; py++) {
+        for (let px = minX; px <= maxX; px++) {
+          if (!this.isTileInBounds(px, py)) continue;
+          const dist = Math.hypot(px - pcx, py - pcy);
+          if (dist <= pRad) {
+            this.setTile(px, py, 'water');
+            this.setCollision(px, py, true);
+            this.setWaterDepth(px, py, Math.max(0.22, Math.min(1, 1 - dist / (pRad + 0.35))));
+          }
+        }
+      }
+    }
 
     // 4. Towering Mountain Ridges & Cliff Plateaus (Northern, Western, & Southern Mountain Rims)
     for (let y = 0; y <= 6; y++) {
@@ -930,68 +947,123 @@ export class MapSystem {
       this.carveRoadTile(x, 166, 'trail');
     }
 
-    // C. Compact Organic South Nature Park Woodland Paths & Homestead Connectors (tx: 50..90, ty: 116..142)
-    // West playground woodland trail curving softly from Homestead x=56 into Playground Glade & south clearing
-    for (let y = 112; y <= 125; y++) {
+    // C. Step 79 Master Landscape Design: Curved Garden Trails & Walkable Wooden Pond Bridge (tx: 50..90, ty: 116..142)
+    // 1. West Playground Woodland Trail curving smoothly from Homestead x=56 into Playground Glade & South Promenade
+    for (let y = 112; y <= 120; y++) {
       this.carveRoadTile(56, y, 'trail');
     }
-    for (let y = 125; y <= 126; y++) {
-      this.carveRoadTile(57, y, 'trail');
+    for (let y = 121; y <= 130; y++) {
+      this.carveRoadTile(55, y, 'trail');
     }
-    for (let x = 55; x <= 62; x++) {
+    for (let y = 131; y <= 136; y++) {
+      this.carveRoadTile(56, y, 'trail');
+    }
+    for (let x = 57; x <= 62; x++) {
       this.carveRoadTile(x, 131, 'trail');
     }
-    this.carveRoadTile(55, 127, 'trail');
-    this.carveRoadTile(55, 128, 'trail');
-    this.carveRoadTile(55, 129, 'trail');
-    this.carveRoadTile(55, 130, 'trail');
-    for (let y = 132; y <= 137; y++) {
-      this.carveRoadTile(56, y, 'trail');
-    }
-    for (let x = 57; x <= 70; x++) {
+    for (let x = 57; x <= 69; x++) {
       this.carveRoadTile(x, 137, 'trail');
     }
 
-    // Central entrance from Homestead (x=70..71) curving organically around lush grassy fountain clearing (no blocky cobble!)
-    for (let y = 112; y <= 122; y++) {
+    // 2. Central Garden Promenade from Homestead (x=70..71) curving organically around Main Lawn & Central Fountain (69, 128)
+    for (let y = 112; y <= 120; y++) {
       this.carveRoadTile(70, y, 'main');
       this.carveRoadTile(71, y, 'main');
     }
-    for (let x = 66; x <= 72; x++) {
-      this.carveRoadTile(x, 122, 'trail');
+    // West Fountain Promenade Arc
+    for (let x = 67; x <= 69; x++) {
+      this.carveRoadTile(x, 121, 'trail');
     }
-    for (let y = 123; y <= 137; y++) {
-      const curveX = y >= 127 && y <= 132 ? 66 : 67;
-      this.carveRoadTile(curveX, y, 'trail');
+    this.carveRoadTile(66, 122, 'trail');
+    for (let y = 123; y <= 126; y++) {
+      this.carveRoadTile(65, y, 'trail');
     }
-    // Exit south cleanly through Southern Woodland Gate down to South Frontier Avenue (y=166)
+    for (let y = 127; y <= 131; y++) {
+      this.carveRoadTile(64, y, 'trail');
+    }
+    for (let y = 132; y <= 134; y++) {
+      this.carveRoadTile(65, y, 'trail');
+    }
+    this.carveRoadTile(66, 135, 'trail');
+    this.carveRoadTile(67, 135, 'trail');
+    this.carveRoadTile(68, 136, 'trail');
+    this.carveRoadTile(69, 136, 'trail');
+
+    // East Fountain Promenade Arc linking directly to West Pond Bridge Approach (77, 130)
+    this.carveRoadTile(72, 121, 'trail');
+    this.carveRoadTile(74, 121, 'trail');
+    this.carveRoadTile(75, 121, 'trail');
+    this.carveRoadTile(75, 122, 'trail');
+    this.carveRoadTile(75, 123, 'trail');
+    for (let y = 124; y <= 128; y++) {
+      this.carveRoadTile(76, y, 'trail');
+    }
+    this.carveRoadTile(76, 129, 'trail');
+    this.carveRoadTile(77, 129, 'trail');
+    this.carveRoadTile(76, 130, 'trail');
+    this.carveRoadTile(77, 130, 'trail');
+    for (let y = 131; y <= 134; y++) {
+      this.carveRoadTile(75, y, 'trail');
+    }
+    this.carveRoadTile(74, 135, 'trail');
+    this.carveRoadTile(72, 136, 'trail');
+    this.carveRoadTile(73, 136, 'trail');
+
+    // South Woodland Exit down to South Frontier Avenue (y=166)
     for (let y = 137; y <= 166; y++) {
       this.carveRoadTile(70, y, 'main');
       this.carveRoadTile(71, y, 'main');
     }
 
-    // East pondside curve entering from Homestead x=84, weaving by Gazebo & Pond Deck back to Central Path
-    for (let y = 112; y <= 124; y++) {
+    // 3. East Gazebo & Circular Pond Garden Path (from Homestead x=84) + Walkable Wooden Pond Bridge
+    for (let y = 112; y <= 121; y++) {
       this.carveRoadTile(84, y, 'trail');
     }
-    for (let x = 78; x <= 84; x++) {
-      this.carveRoadTile(x, 125, 'trail');
+    for (let x = 80; x <= 83; x++) {
+      this.carveRoadTile(x, 122, 'trail');
     }
-    for (let y = 126; y <= 133; y++) {
+    for (let y = 123; y <= 125; y++) {
+      this.carveRoadTile(79, y, 'trail');
+    }
+    this.carveRoadTile(78, 125, 'trail');
+    for (let y = 126; y <= 128; y++) {
       this.carveRoadTile(77, y, 'trail');
     }
-    for (let x = 71; x <= 77; x++) {
-      this.carveRoadTile(x, 133, 'trail');
+    // East bank loop curving cleanly around Circular Pond & meeting Bridge East Approach (85, 130)
+    for (let y = 122; y <= 124; y++) {
+      this.carveRoadTile(84, y, 'trail');
     }
-    // Gentle West Commons <-> Park footpath connector just south of playground glade
+    for (let y = 125; y <= 133; y++) {
+      this.carveRoadTile(85, y, 'trail');
+    }
+    this.carveRoadTile(84, 134, 'trail');
+    for (let x = 81; x <= 83; x++) {
+      this.carveRoadTile(x, 136, 'trail');
+    }
+    for (let x = 72; x <= 80; x++) {
+      this.carveRoadTile(x, 137, 'trail');
+    }
+
+    // Walkable Wooden Bridge across the center of the Circular Pond (tx: 78..84, ty: 130)
+    for (let bx = NATURE_PARK_POND_SPEC.bridgeMinX; bx <= NATURE_PARK_POND_SPEC.bridgeMaxX; bx++) {
+      const by = NATURE_PARK_POND_SPEC.bridgeRowY;
+      if (this.isTileInBounds(bx, by)) {
+        this.setTile(bx, by, 'bridge');
+        this.setCollision(bx, by, false);
+        this.setRoadTier(bx, by, 'trail');
+      }
+    }
+
+    // 4. Gentle West Commons <-> Park footpath connector just south of playground glade
     this.carveRoadTile(49, 142, 'trail');
     this.carveRoadTile(50, 142, 'trail');
     this.carveRoadTile(50, 141, 'trail');
     this.carveRoadTile(51, 141, 'trail');
     this.carveRoadTile(52, 141, 'trail');
-    for (let x = 52; x <= 56; x++) {
+    for (let x = 53; x <= 55; x++) {
       this.carveRoadTile(x, 138, 'trail');
     }
+    this.carveRoadTile(52, 138, 'trail');
     this.carveRoadTile(52, 139, 'trail');
     this.carveRoadTile(52, 140, 'trail');
   }

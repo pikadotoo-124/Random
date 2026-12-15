@@ -4,6 +4,7 @@
  */
 
 import { TileType } from '../types';
+import { isTileInNaturePark } from '../data/NatureParkConfig';
 import { MapSystem } from './MapSystem';
 
 export interface OverlayInstruction {
@@ -268,6 +269,22 @@ export function getTileTransitionOverlays(mapSystem: MapSystem, tx: number, ty: 
     }
     if (!landSW && !landNW && isLand(tW)) {
       overlays.push({ key: `fx_shore_out_${shoreKind(tW)}_w`, depthOffset: 0.37 });
+    }
+
+    // Step 79: Wooden timber retaining border & water shadow around South Nature Park circular pond
+    if (isTileInNaturePark(tx, ty)) {
+      if (landNW) overlays.push({ key: 'fx_pond_timber_nw', depthOffset: 0.42 });
+      if (landNE) overlays.push({ key: 'fx_pond_timber_ne', depthOffset: 0.42 });
+      if (landSE) overlays.push({ key: 'fx_pond_timber_se', depthOffset: 0.42 });
+      if (landSW) overlays.push({ key: 'fx_pond_timber_sw', depthOffset: 0.42 });
+      if (landNW && landNE) overlays.push({ key: 'fx_pond_timber_in_n', depthOffset: 0.43 });
+      if (landNE && landSE) overlays.push({ key: 'fx_pond_timber_in_e', depthOffset: 0.43 });
+      if (landSE && landSW) overlays.push({ key: 'fx_pond_timber_in_s', depthOffset: 0.43 });
+      if (landSW && landNW) overlays.push({ key: 'fx_pond_timber_in_w', depthOffset: 0.43 });
+      if (!landNW && !landNE && isLand(tN)) overlays.push({ key: 'fx_pond_timber_out_n', depthOffset: 0.41 });
+      if (!landNE && !landSE && isLand(tE)) overlays.push({ key: 'fx_pond_timber_out_e', depthOffset: 0.41 });
+      if (!landSE && !landSW && isLand(tS)) overlays.push({ key: 'fx_pond_timber_out_s', depthOffset: 0.41 });
+      if (!landSW && !landNW && isLand(tW)) overlays.push({ key: 'fx_pond_timber_out_w', depthOffset: 0.41 });
     }
 
     return overlays;

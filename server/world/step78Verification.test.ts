@@ -196,7 +196,8 @@ function testCoupledPlaygroundAnimationsAndTreeSorting(): void {
     (p) =>
       p.tex === 'obj_park_ancient_oak' ||
       p.tex === 'obj_park_giant_willow' ||
-      p.tex === 'obj_park_tall_cedar'
+      p.tex === 'obj_park_broadleaf_elm' ||
+      p.tex === 'obj_park_blossom_canopy'
   );
   assert.ok(giantTrees.length >= 8, 'At least 8 giant 3-4 tile forest canopy trees');
 

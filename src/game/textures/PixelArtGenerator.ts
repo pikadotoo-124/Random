@@ -1171,6 +1171,77 @@ export class PixelArtGenerator {
           ctx.fillRect(px, py, 2, 1.3);
         }
       });
+
+      // --- 7. STEP 79: WOODEN GARDEN POND RETAINING BORDER (WITH WATER SHADOW & REFLECTION) ---
+      makeCanvas(`fx_pond_timber_${dir}`, (ctx) => {
+        this.setIsoUVTransform(ctx);
+        // Water-contact shadow + soft sky reflection band in the pond beside the timber beam
+        traceEdgeBand(ctx, dir, 6.2, 0.35, 0.9);
+        ctx.fillStyle = 'rgba(2, 16, 34, 0.30)';
+        ctx.fill();
+
+        traceEdgeBand(ctx, dir, 5.2, 0.3, 0.4);
+        ctx.fillStyle = 'rgba(186, 230, 253, 0.34)';
+        ctx.fill();
+
+        // Dark mortised timber under-edge
+        traceEdgeBand(ctx, dir, 3.8, 0.25, 0.3);
+        ctx.fillStyle = '#4a2810';
+        ctx.fill();
+
+        // Weathered warm cedar timber retaining log top
+        traceEdgeBand(ctx, dir, 2.7, 0.2, 0.2);
+        ctx.fillStyle = '#9a6334';
+        ctx.fill();
+
+        traceEdgeBand(ctx, dir, 1.5, 0.15, 0.1);
+        ctx.fillStyle = '#b77f47';
+        ctx.fill();
+
+        // Wooden retaining pegs & mossy bank tufts
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        pMap[dir].forEach(([fx, fy], idx) => {
+          ctx.fillStyle = '#3b210d';
+          ctx.fillRect(fx - 1, fy - 1.5, 2.4, 2.6);
+          ctx.fillStyle = '#d6a15c';
+          ctx.fillRect(fx - 0.6, fy - 1.7, 1.6, 1.1);
+          if (idx === 1) {
+            ctx.fillStyle = '#4d7c0f';
+            ctx.fillRect(fx + 2, fy - 1, 2.2, 1.4);
+          }
+        });
+      });
+    }
+
+    for (const corner of corners) {
+      makeCanvas(`fx_pond_timber_in_${corner}`, (ctx) => {
+        this.setIsoUVTransform(ctx);
+        traceConcaveCove(ctx, corner, 11.4);
+        ctx.fillStyle = 'rgba(2, 16, 34, 0.28)';
+        ctx.fill();
+        traceConcaveCove(ctx, corner, 9.6);
+        ctx.fillStyle = '#4a2810';
+        ctx.fill();
+        traceConcaveCove(ctx, corner, 8.2);
+        ctx.fillStyle = '#9a6334';
+        ctx.fill();
+        traceConcaveCove(ctx, corner, 6.7);
+        ctx.fillStyle = '#b77f47';
+        ctx.fill();
+      });
+
+      makeCanvas(`fx_pond_timber_out_${corner}`, (ctx) => {
+        this.setIsoUVTransform(ctx);
+        traceConvexTip(ctx, corner, 5.2);
+        ctx.fillStyle = 'rgba(2, 16, 34, 0.26)';
+        ctx.fill();
+        traceConvexTip(ctx, corner, 3.8);
+        ctx.fillStyle = '#4a2810';
+        ctx.fill();
+        traceConvexTip(ctx, corner, 2.8);
+        ctx.fillStyle = '#9a6334';
+        ctx.fill();
+      });
     }
   }
 
@@ -3219,6 +3290,63 @@ export class PixelArtGenerator {
         ctx.fillRect(13, 6.8, 5, 1);
         ctx.fillStyle = '#0f172a';
         ctx.fillRect(19, 7.2, 1.2, 1.2);
+
+        textures.addCanvas(key, canvas);
+      }
+    }
+
+    // 7B. Vivid Tri-Color Garden Koi Carp Sprites (Left & Right) for South Nature Park Circular Pond (28x16)
+    for (const dir of ['r', 'l'] as const) {
+      const key = `obj_swim_koi_${dir}`;
+      if (!textures.exists(key)) {
+        const canvas = document.createElement('canvas');
+        canvas.width = 28;
+        canvas.height = 16;
+        const ctx = canvas.getContext('2d')!;
+        if (dir === 'l') {
+          ctx.translate(28, 0);
+          ctx.scale(-1, 1);
+        }
+
+        ctx.strokeStyle = 'rgba(186, 230, 253, 0.58)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(8, 8, 6.2, Math.PI * 0.65, Math.PI * 1.35);
+        ctx.stroke();
+
+        // Soft underwater shadow
+        ctx.fillStyle = 'rgba(12, 74, 110, 0.42)';
+        ctx.beginPath();
+        ctx.ellipse(15, 9.8, 6.8, 3.1, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Flowing pearl-white & vermilion tail fin
+        ctx.fillStyle = '#fef2f2';
+        ctx.beginPath();
+        ctx.moveTo(10, 8);
+        ctx.lineTo(4.5, 4.4);
+        ctx.lineTo(6.2, 8);
+        ctx.lineTo(4.5, 11.6);
+        ctx.closePath();
+        ctx.fill();
+
+        // Pearl-white koi body + bright scarlet-orange & charcoal-gold dorsal spots
+        ctx.fillStyle = '#fff7ed';
+        ctx.beginPath();
+        ctx.ellipse(15.5, 8, 6.4, 2.9, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#ef4444';
+        ctx.beginPath();
+        ctx.ellipse(18.2, 7.6, 2.5, 1.8, 0.2, 0, Math.PI * 2);
+        ctx.ellipse(13.2, 8.2, 2.0, 1.6, -0.2, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = '#fbbf24';
+        ctx.fillRect(15.2, 6.5, 2.2, 1.3);
+        ctx.fillStyle = '#1e293b';
+        ctx.fillRect(14.0, 7.2, 1.2, 1.2);
+        ctx.fillRect(19.6, 7.1, 1.1, 1.1);
 
         textures.addCanvas(key, canvas);
       }
@@ -13803,58 +13931,355 @@ export class PixelArtGenerator {
       textures.addCanvas('obj_park_giant_willow', c);
     }
 
-    if (!textures.exists('obj_park_tall_cedar')) {
+    // Broadleaf Chestnut/Linden Canopy (replaces old spiky conifer so zero Christmas-tree silhouettes appear anywhere in Park)
+    const drawBroadleafCanopyTree = (
+      key: string,
+      w: number,
+      h: number,
+      palette: {
+        deep: string;
+        olive: string;
+        mid: string;
+        light: string;
+        warm: string;
+        blossom?: readonly [string, string, string];
+      }
+    ) => {
+      if (textures.exists(key)) return;
       const c = document.createElement('canvas');
-      c.width = 122;
-      c.height = 170;
+      c.width = w;
+      c.height = h;
       const ctx = c.getContext('2d')!;
+      const cx = Math.round(w * 0.5);
+      const baseY = h - 16;
 
-      const sh = ctx.createRadialGradient(61, 152, 6, 61, 152, 44);
-      sh.addColorStop(0, 'rgba(15, 23, 42, 0.36)');
+      // Ground contact shadow + moss/petal ring
+      const sh = ctx.createRadialGradient(cx, baseY, 7, cx, baseY, Math.round(w * 0.37));
+      sh.addColorStop(0, 'rgba(15, 23, 42, 0.38)');
       sh.addColorStop(1, 'rgba(15, 23, 42, 0)');
       ctx.fillStyle = sh;
       ctx.beginPath();
-      ctx.ellipse(61, 152, 42, 14, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx, baseY, Math.round(w * 0.36), 16, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.fillStyle = '#451a03';
-      ctx.fillRect(54, 114, 14, 40);
+      // Thick gnarled trunk with spreading main boughs reaching into the crown
+      ctx.fillStyle = '#3f1c08';
+      ctx.beginPath();
+      ctx.moveTo(cx - 17, baseY + 2);
+      ctx.quadraticCurveTo(cx - 9, baseY - 22, cx - 8, baseY - 58);
+      ctx.lineTo(cx - 24, baseY - 78);
+      ctx.lineTo(cx - 19, baseY - 82);
+      ctx.lineTo(cx - 4, baseY - 65);
+      ctx.lineTo(cx + 4, baseY - 65);
+      ctx.lineTo(cx + 21, baseY - 80);
+      ctx.lineTo(cx + 25, baseY - 75);
+      ctx.lineTo(cx + 8, baseY - 58);
+      ctx.quadraticCurveTo(cx + 10, baseY - 22, cx + 18, baseY + 2);
+      ctx.lineTo(cx + 6, baseY);
+      ctx.lineTo(cx, baseY + 4);
+      ctx.lineTo(cx - 6, baseY);
+      ctx.closePath();
+      ctx.fill();
+
       ctx.fillStyle = '#78350f';
-      ctx.fillRect(57, 116, 6, 36);
+      ctx.fillRect(cx - 5, baseY - 52, 7, 50);
+      ctx.fillStyle = '#9a4c18';
+      ctx.fillRect(cx - 3, baseY - 48, 3, 44);
+
+      // Root moss & fallen leaf flecks
       ctx.fillStyle = '#4d7c0f';
-      ctx.fillRect(51, 148, 7, 4);
-      ctx.fillRect(64, 149, 7, 4);
+      ctx.beginPath();
+      ctx.ellipse(cx - 12, baseY - 1, 7, 3, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx + 12, baseY, 7, 3, 0, 0, Math.PI * 2);
+      ctx.fill();
 
-      // Layered evergreen conifer boughs (bottom-up)
-      for (const [yBot, halfW, h, darkCol, lightCol] of [
-        [124, 49, 36, '#064e3b', '#15803d'],
-        [102, 44, 34, '#065f46', '#16a34a'],
-        [80, 36, 32, '#047857', '#22c55e'],
-        [58, 28, 30, '#059669', '#4ade80'],
-        [38, 19, 26, '#10b981', '#86efac'],
-      ] as const) {
-        ctx.fillStyle = darkCol;
+      // Natural layered multi-tone Round & Broadleaf Foliage (deep, olive, mid, light, warm yellow-green)
+      const blobs: Array<[number, number, number, string]> = [
+        [cx, baseY - 82, 42, palette.deep],
+        [cx - 33, baseY - 74, 28, palette.deep],
+        [cx + 34, baseY - 73, 27, palette.deep],
+        [cx - 19, baseY - 96, 31, palette.olive],
+        [cx + 20, baseY - 95, 30, palette.olive],
+        [cx, baseY - 102, 34, palette.mid],
+        [cx - 32, baseY - 82, 23, palette.olive],
+        [cx + 31, baseY - 81, 22, palette.mid],
+        [cx - 12, baseY - 108, 24, palette.light],
+        [cx + 14, baseY - 104, 21, palette.light],
+        [cx - 26, baseY - 90, 16, palette.warm],
+        [cx + 4, baseY - 114, 17, palette.warm],
+        [cx + 24, baseY - 89, 13, palette.warm],
+      ];
+      for (const [bx, by, br, col] of blobs) {
+        ctx.fillStyle = col;
         ctx.beginPath();
-        ctx.moveTo(61, yBot - h);
-        ctx.lineTo(61 + halfW, yBot);
-        ctx.quadraticCurveTo(61, yBot + 6, 61 - halfW, yBot);
-        ctx.closePath();
-        ctx.fill();
-
-        ctx.fillStyle = lightCol;
-        ctx.beginPath();
-        ctx.moveTo(61, yBot - h + 2);
-        ctx.lineTo(61 + halfW * 0.55, yBot - 4);
-        ctx.lineTo(61 - halfW * 0.72, yBot - 3);
-        ctx.closePath();
+        ctx.arc(bx, by, br, 0, Math.PI * 2);
         ctx.fill();
       }
 
-      textures.addCanvas('obj_park_tall_cedar', c);
+      if (palette.blossom) {
+        const [b0, b1, b2] = palette.blossom;
+        const clusters: Array<[number, number, number, string]> = [
+          [cx - 34, baseY - 86, 6, b0],
+          [cx - 20, baseY - 104, 7, b1],
+          [cx - 4, baseY - 115, 6.5, b2],
+          [cx + 16, baseY - 106, 7, b0],
+          [cx + 31, baseY - 84, 6, b1],
+          [cx - 14, baseY - 84, 5.5, b2],
+          [cx + 12, baseY - 86, 5.5, b0],
+          [cx + 2, baseY - 95, 5, b1],
+        ];
+        for (const [fx, fy, fr, fcol] of clusters) {
+          ctx.fillStyle = fcol;
+          ctx.beginPath();
+          ctx.arc(fx, fy, fr, 0, Math.PI * 2);
+          ctx.arc(fx + 3, fy - 2, fr * 0.65, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        // Fallen blossom petals around root shadow
+        ctx.fillStyle = b1;
+        ctx.fillRect(cx - 24, baseY + 1, 3, 1.5);
+        ctx.fillRect(cx + 18, baseY + 2, 3, 1.5);
+        ctx.fillStyle = b2;
+        ctx.fillRect(cx - 7, baseY + 4, 2.5, 1.5);
+      }
+
+      textures.addCanvas(key, c);
+    };
+
+    drawBroadleafCanopyTree('obj_park_broadleaf_elm', 144, 158, {
+      deep: '#14532d',
+      olive: '#3f6212',
+      mid: '#15803d',
+      light: '#65a30d',
+      warm: '#a3e635',
+    });
+
+    drawBroadleafCanopyTree('obj_park_blossom_canopy', 138, 152, {
+      deep: '#1e4620',
+      olive: '#3f701b',
+      mid: '#4d8b31',
+      light: '#84cc16',
+      warm: '#bef264',
+      blossom: ['#f472b6', '#fbcfe8', '#fdf2f8'],
+    });
+
+    // Replace legacy tall cedar key with a natural Round-Canopy Broadleaf tree so no Christmas-tree spike exists
+    drawBroadleafCanopyTree('obj_park_tall_cedar', 134, 154, {
+      deep: '#164e2e',
+      olive: '#3f6212',
+      mid: '#228b3c',
+      light: '#65a30d',
+      warm: '#bef264',
+    });
+
+    const drawSoftTreeShadow = (ctx: CanvasRenderingContext2D, cx: number, cy: number, rx: number, ry: number) => {
+      const shadowGrad = ctx.createRadialGradient(cx + 4, cy + 1, 4, cx + 4, cy + 1, rx);
+      shadowGrad.addColorStop(0, 'rgba(15, 23, 42, 0.42)');
+      shadowGrad.addColorStop(0.65, 'rgba(15, 23, 42, 0.18)');
+      shadowGrad.addColorStop(1, 'rgba(15, 23, 42, 0)');
+      ctx.fillStyle = shadowGrad;
+      ctx.beginPath();
+      ctx.ellipse(cx + 4, cy + 1, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+    };
+
+    // Small & Medium Ornamental Garden Trees (varied size & golden-flowering variety)
+    if (!textures.exists('obj_park_garden_tree_small')) {
+      const c = document.createElement('canvas');
+      c.width = 64;
+      c.height = 78;
+      const ctx = c.getContext('2d')!;
+      drawSoftTreeShadow(ctx, 32, 69, 20, 7.5);
+      ctx.fillStyle = '#4e2a12';
+      ctx.fillRect(29, 42, 6, 27);
+      ctx.fillStyle = '#78350f';
+      ctx.fillRect(30.5, 44, 2.5, 24);
+      ctx.fillStyle = '#4d7c0f';
+      ctx.fillRect(26, 67, 4, 2.5);
+      ctx.fillRect(35, 67, 4, 2.5);
+
+      for (const [bx, by, br, col] of [
+        [32, 33, 18, '#1e3a12'],
+        [21, 37, 12, '#3f6212'],
+        [43, 37, 12, '#365314'],
+        [32, 26, 16, '#4d7c0f'],
+        [24, 31, 10, '#65a30d'],
+        [40, 31, 10, '#84cc16'],
+        [31, 19, 10, '#a3e635'],
+      ] as const) {
+        ctx.fillStyle = col;
+        ctx.beginPath();
+        ctx.arc(bx, by, br, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      textures.addCanvas('obj_park_garden_tree_small', c);
     }
 
-    // 9H. Organic Nature Park Ground Decals (baked into ground chunks to break tile uniformity)
-    const drawParkGroundDecal = (key: string, variant: number, kind: 'leaves' | 'moss' | 'stones') => {
+    if (!textures.exists('obj_park_golden_rain_tree')) {
+      const c = document.createElement('canvas');
+      c.width = 68;
+      c.height = 82;
+      const ctx = c.getContext('2d')!;
+      drawSoftTreeShadow(ctx, 34, 72, 22, 8);
+      ctx.fillStyle = '#5c3317';
+      ctx.fillRect(31, 44, 6, 28);
+      ctx.fillStyle = '#854d0e';
+      ctx.fillRect(32.5, 46, 2.5, 25);
+      ctx.fillStyle = '#fde047';
+      ctx.fillRect(26, 72, 2.5, 1.5);
+      ctx.fillRect(39, 71, 2.5, 1.5);
+
+      for (const [bx, by, br, col] of [
+        [34, 34, 19, '#365314'],
+        [22, 37, 13, '#4d7c0f'],
+        [46, 37, 13, '#4d7c0f'],
+        [34, 25, 17, '#65a30d'],
+        [26, 30, 11, '#84cc16'],
+        [42, 30, 10, '#84cc16'],
+      ] as const) {
+        ctx.fillStyle = col;
+        ctx.beginPath();
+        ctx.arc(bx, by, br, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      for (const [gx, gy, gr, gcol] of [
+        [22, 29, 4.5, '#facc15'],
+        [33, 18, 5.2, '#fde047'],
+        [44, 28, 4.5, '#facc15'],
+        [29, 34, 4.2, '#fef08a'],
+        [39, 36, 4.0, '#fde047'],
+        [25, 23, 3.6, '#fef9c3'],
+      ] as const) {
+        ctx.fillStyle = gcol;
+        ctx.beginPath();
+        ctx.arc(gx, gy, gr, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      textures.addCanvas('obj_park_golden_rain_tree', c);
+    }
+
+    // 9H. Dedicated Landscape Flower Beds & Flowering Bushes (7+ Flower Colors, Mixed Heights, Non-Grid Organic Clusters)
+    const drawLandscapeFlowerBed = (
+      key: string,
+      bloomPalette: ReadonlyArray<string>,
+      seedOffset: number
+    ) => {
+      if (textures.exists(key)) return;
+      const c = document.createElement('canvas');
+      c.width = 58;
+      c.height = 36;
+      const ctx = c.getContext('2d')!;
+
+      // Soft mossy garden soil cushion
+      ctx.fillStyle = 'rgba(20, 40, 15, 0.24)';
+      ctx.beginPath();
+      ctx.ellipse(29, 25, 25, 9, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#4a3520';
+      ctx.beginPath();
+      ctx.ellipse(29, 24, 22, 7.6, -0.05, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Varied grass tufts & leafy base foliage (not straight rows!)
+      const leafTones = ['#166534', '#3f701b', '#4d7c0f', '#65a30d', '#84cc16'];
+      for (let i = 0; i < 16; i++) {
+        const angle = (i * 2.39996 + seedOffset) % (Math.PI * 2);
+        const rad = 5 + ((i * 7 + seedOffset * 3) % 15);
+        const lx = 29 + Math.cos(angle) * rad * 1.28;
+        const ly = 22 + Math.sin(angle) * rad * 0.44;
+        const hBlade = 4 + (i % 4);
+        ctx.fillStyle = leafTones[i % leafTones.length];
+        ctx.beginPath();
+        ctx.ellipse(lx, ly, 4.2, 2.3, (i % 3) * 0.3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillRect(lx - 0.8, ly - hBlade, 1.6, hBlade);
+      }
+
+      // Multi-height, multi-color blossom clusters + fallen petals
+      for (let i = 0; i < 14; i++) {
+        const angle = (i * 1.97 + seedOffset * 1.3) % (Math.PI * 2);
+        const rad = 3 + ((i * 5 + seedOffset * 7) % 16);
+        const fx = 29 + Math.cos(angle) * rad * 1.24;
+        const stemH = 2.5 + ((i * 3 + seedOffset) % 5);
+        const fy = 21 + Math.sin(angle) * rad * 0.42 - stemH;
+        const col = bloomPalette[(i + seedOffset) % bloomPalette.length];
+        const sz = i % 3 === 0 ? 2.5 : i % 3 === 1 ? 2.0 : 1.6;
+
+        ctx.fillStyle = '#3f701b';
+        ctx.fillRect(fx - 0.5, fy, 1, stemH + 1);
+        ctx.fillStyle = col;
+        ctx.beginPath();
+        ctx.arc(fx, fy, sz, 0, Math.PI * 2);
+        ctx.fill();
+        if (i % 2 === 0) {
+          ctx.fillStyle = '#fef08a';
+          ctx.fillRect(fx - 0.5, fy - 0.5, 1, 1);
+        }
+      }
+      // Fallen petals & leaf flecks at rim
+      ctx.fillStyle = bloomPalette[0];
+      ctx.fillRect(14, 27, 2, 1.2);
+      ctx.fillStyle = bloomPalette[1 % bloomPalette.length];
+      ctx.fillRect(42, 26, 2, 1.2);
+
+      textures.addCanvas(key, c);
+    };
+
+    // White, Pink, Sky Blue & Lavender pastel border
+    drawLandscapeFlowerBed('obj_park_flowerbed_pastel', ['#ffffff', '#f9a8d4', '#7dd3fc', '#c084fc', '#fbcfe8'], 1);
+    // Red, Yellow, Purple & White vivid cluster
+    drawLandscapeFlowerBed('obj_park_flowerbed_vivid', ['#ef4444', '#facc15', '#a855f7', '#f8fafc', '#fb7185'], 4);
+    // Light Blue, Butter Yellow, Pink & White wildflower drift
+    drawLandscapeFlowerBed('obj_park_flowerbed_meadow', ['#93c5fd', '#fde047', '#f472b6', '#ffffff', '#ddd6fe'], 7);
+
+    const drawFloweringBush = (key: string, blooms: ReadonlyArray<string>) => {
+      if (textures.exists(key)) return;
+      const c = document.createElement('canvas');
+      c.width = 46;
+      c.height = 40;
+      const ctx = c.getContext('2d')!;
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.26)';
+      ctx.beginPath();
+      ctx.ellipse(23, 32, 18, 6.8, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      for (const [bx, by, br, col] of [
+        [23, 22, 14, '#14532d'],
+        [13, 25, 9, '#166534'],
+        [33, 25, 9, '#166534'],
+        [23, 19, 12, '#3f701b'],
+        [15, 21, 8, '#4d7c0f'],
+        [31, 21, 8, '#65a30d'],
+        [22, 15, 7, '#84cc16'],
+      ] as const) {
+        ctx.fillStyle = col;
+        ctx.beginPath();
+        ctx.arc(bx, by, br, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      const spots: ReadonlyArray<readonly [number, number]> = [
+        [12, 22], [17, 16], [23, 13], [29, 17], [34, 23], [21, 23], [27, 25], [16, 26],
+      ];
+      spots.forEach(([sx, sy], idx) => {
+        ctx.fillStyle = blooms[idx % blooms.length];
+        ctx.beginPath();
+        ctx.arc(sx, sy, idx % 2 === 0 ? 2.3 : 1.8, 0, Math.PI * 2);
+        ctx.fill();
+      });
+      textures.addCanvas(key, c);
+    };
+
+    drawFloweringBush('obj_park_flowering_bush_pink', ['#f472b6', '#fbcfe8', '#ffffff']);
+    drawFloweringBush('obj_park_flowering_bush_lilac', ['#a855f7', '#d8b4fe', '#93c5fd']);
+    drawFloweringBush('obj_park_flowering_bush_sun', ['#facc15', '#fb7185', '#fef08a']);
+
+    // 9I. Organic Nature Park Ground Decals & Garden Walkways (baked into ground chunks to break tile uniformity)
+    const drawParkGroundDecal = (
+      key: string,
+      variant: number,
+      kind: 'leaves' | 'moss' | 'stones' | 'tuft' | 'woodwalk' | 'fountain_apron'
+    ) => {
       if (textures.exists(key)) return;
       const c = document.createElement('canvas');
       c.width = 64;
@@ -13891,13 +14316,78 @@ export class PixelArtGenerator {
         for (let i = 0; i < 6; i++) {
           ctx.fillRect(16 + ((i * 17 + variant * 9) % 32), 10 + ((i * 7) % 12), 2, 2);
         }
-      } else {
-        // Soft natural stepping stones over lush turf
-        for (const [sx, sy, rx, ry] of [
-          [24, 13, 6, 3.2],
-          [38, 17, 7, 3.5],
-          [30, 21, 5.5, 2.8],
+      } else if (kind === 'tuft') {
+        ctx.fillStyle = 'rgba(101, 163, 13, 0.22)';
+        ctx.beginPath();
+        ctx.ellipse(32, 17, 15, 6.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+        for (let i = 0; i < 7; i++) {
+          const tx = 18 + ((i * 9 + variant * 7) % 28);
+          const ty = 11 + ((i * 5 + variant * 3) % 10);
+          ctx.fillStyle = i % 2 === 0 ? '#4d7c0f' : '#84cc16';
+          ctx.fillRect(tx, ty, 1.4, 3.2);
+          ctx.fillRect(tx + 1.8, ty + 0.8, 1.2, 2.4);
+        }
+      } else if (kind === 'woodwalk') {
+        // Warm cedar garden boardwalk slats nested seamlessly into turf
+        ctx.fillStyle = 'rgba(20, 40, 15, 0.18)';
+        ctx.beginPath();
+        ctx.ellipse(32, 16.5, 22, 9.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+        for (let i = -2; i <= 2; i++) {
+          const bx = 32 + i * 7.5;
+          const by = 16 + i * 2.1;
+          ctx.fillStyle = '#4a2810';
+          ctx.beginPath();
+          ctx.ellipse(bx, by + 1, 5.8, 2.8, -0.42, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = i % 2 === 0 ? '#a16b3b' : '#8d5b30';
+          ctx.beginPath();
+          ctx.ellipse(bx, by, 5.4, 2.5, -0.42, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#c89662';
+          ctx.fillRect(bx - 2, by - 0.8, 3.5, 0.9);
+        }
+      } else if (kind === 'fountain_apron') {
+        // Organic circular pebble & sandstone surround fading softly into turf
+        const gr = ctx.createRadialGradient(32, 16, 4, 32, 16, 26);
+        gr.addColorStop(0, 'rgba(214, 211, 209, 0.72)');
+        gr.addColorStop(0.65, 'rgba(168, 162, 158, 0.44)');
+        gr.addColorStop(1, 'rgba(168, 162, 158, 0)');
+        ctx.fillStyle = gr;
+        ctx.beginPath();
+        ctx.ellipse(32, 16, 26, 12.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+        for (const [sx, sy, rx, ry, col] of [
+          [23, 13, 5.2, 2.6, '#d6d3d1'],
+          [39, 14, 5.5, 2.7, '#e7e5e4'],
+          [31, 19, 6.0, 2.8, '#cbd5e1'],
+          [21, 19, 4.4, 2.2, '#a8a29e'],
+          [42, 19, 4.5, 2.2, '#d6d3d1'],
         ] as const) {
+          ctx.fillStyle = col;
+          ctx.beginPath();
+          ctx.ellipse(sx, sy, rx, ry, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.fillStyle = '#65a30d';
+        ctx.fillRect(27, 15, 2, 1.5);
+        ctx.fillRect(36, 18, 2, 1.5);
+      } else {
+        // Soft natural stepping stones over lush turf (2 subtle variants)
+        const stones =
+          variant === 0
+            ? ([
+                [24, 13, 6, 3.2],
+                [38, 17, 7, 3.5],
+                [30, 21, 5.5, 2.8],
+              ] as const)
+            : ([
+                [22, 17, 6.2, 3.1],
+                [34, 13, 6.4, 3.2],
+                [40, 20, 5.2, 2.7],
+              ] as const);
+        for (const [sx, sy, rx, ry] of stones) {
           ctx.fillStyle = 'rgba(15, 23, 42, 0.16)';
           ctx.beginPath();
           ctx.ellipse(sx + 1, sy + 1, rx, ry, 0, 0, Math.PI * 2);
@@ -13920,65 +14410,143 @@ export class PixelArtGenerator {
     drawParkGroundDecal('fx_park_leaf_carpet_1', 1, 'leaves');
     drawParkGroundDecal('fx_park_moss_tuft_0', 0, 'moss');
     drawParkGroundDecal('fx_park_moss_tuft_1', 1, 'moss');
+    drawParkGroundDecal('fx_park_tuft_0', 0, 'tuft');
+    drawParkGroundDecal('fx_park_tuft_1', 1, 'tuft');
     drawParkGroundDecal('fx_park_stepping_stones', 0, 'stones');
+    drawParkGroundDecal('fx_park_stepping_stones_alt', 1, 'stones');
+    drawParkGroundDecal('fx_park_wood_walkway', 0, 'woodwalk');
+    drawParkGroundDecal('fx_park_fountain_apron', 0, 'fountain_apron');
 
-    // 10. South Nature Park Stone Reflecting Fountain (84x70, originY=0.82)
+    // 10. South Nature Park Stone Reflecting Fountain Landmark (92x78, originY=0.82) + Animated Water Overlay
     if (!textures.exists('obj_park_fountain')) {
       const c = document.createElement('canvas');
-      c.width = 84;
-      c.height = 70;
+      c.width = 92;
+      c.height = 78;
       const ctx = c.getContext('2d')!;
 
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.30)';
+      // Soft ground shadow
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
       ctx.beginPath();
-      ctx.ellipse(42, 56, 33, 12, 0, 0, Math.PI * 2);
+      ctx.ellipse(46, 62, 37, 13.5, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Stone basin outer wall
+      // Stepped stone plinth & masonry wall
+      ctx.fillStyle = '#57534e';
+      ctx.beginPath();
+      ctx.ellipse(46, 56, 34, 15.2, 0, 0, Math.PI * 2);
+      ctx.fill();
       ctx.fillStyle = '#78716c';
       ctx.beginPath();
-      ctx.ellipse(42, 49, 30, 14, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#d6d3d1';
-      ctx.beginPath();
-      ctx.ellipse(42, 44, 30, 13, 0, 0, Math.PI * 2);
+      ctx.ellipse(46, 53, 33, 14.5, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Sparkling turquoise water pool
-      ctx.fillStyle = '#0284c7';
+      // Subtle masonry seams & moss footing flecks
+      ctx.strokeStyle = 'rgba(28, 25, 23, 0.36)';
+      ctx.lineWidth = 1;
+      for (const bx of [22, 33, 46, 59, 70]) {
+        ctx.beginPath();
+        ctx.moveTo(bx, 55);
+        ctx.lineTo(bx, 62);
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#65a30d';
+      ctx.fillRect(20, 58, 4.5, 2);
+      ctx.fillRect(66, 58, 4, 2);
+      ctx.fillRect(43, 63, 5, 2);
+
+      // Chiseled limestone rim
+      ctx.fillStyle = '#e7e5e4';
       ctx.beginPath();
-      ctx.ellipse(42, 44.5, 24, 9.8, 0, 0, Math.PI * 2);
+      ctx.ellipse(46, 48.5, 31.5, 13.4, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#a8a29e';
+      ctx.beginPath();
+      ctx.ellipse(46, 49.2, 29, 12.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Sparkling turquoise water pool with gradient depth
+      const poolGrad = ctx.createRadialGradient(46, 48.5, 3, 46, 49.5, 26);
+      poolGrad.addColorStop(0, '#7dd3fc');
+      poolGrad.addColorStop(0.65, '#0284c7');
+      poolGrad.addColorStop(1, '#0c4a6e');
+      ctx.fillStyle = poolGrad;
+      ctx.beginPath();
+      ctx.ellipse(46, 49.5, 26, 10.4, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Tiered stone pedestal & upper shell bowl
+      ctx.fillStyle = '#78716c';
+      ctx.fillRect(41.5, 27, 9, 22);
+      ctx.fillStyle = '#d6d3d1';
+      ctx.fillRect(42.5, 28, 3.5, 19);
+      ctx.fillStyle = '#a8a29e';
+      ctx.beginPath();
+      ctx.ellipse(46, 30.5, 14.5, 6.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#f5f5f4';
+      ctx.beginPath();
+      ctx.ellipse(46, 28.5, 13.5, 5.4, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = '#38bdf8';
       ctx.beginPath();
-      ctx.ellipse(40, 44, 17, 6.4, 0, 0, Math.PI * 2);
+      ctx.ellipse(46, 28.5, 9.8, 3.8, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Tiered stone pedestal & upper bowl
-      ctx.fillStyle = '#a8a29e';
-      ctx.fillRect(37.5, 24, 9, 20);
-      ctx.fillStyle = '#e7e5e4';
-      ctx.beginPath();
-      ctx.ellipse(42, 27, 13, 5.8, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#7dd3fc';
-      ctx.beginPath();
-      ctx.ellipse(42, 26.5, 10, 4.2, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Top finial & water spray arcs
+      // Top finial & static base water arcs
       ctx.fillStyle = '#d6d3d1';
-      ctx.fillRect(40, 16, 4, 10);
-      ctx.strokeStyle = '#e0f2fe';
+      ctx.fillRect(44, 17, 4, 11);
+      ctx.fillStyle = '#f5f5f4';
+      ctx.beginPath();
+      ctx.arc(46, 16, 2.8, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = 'rgba(224, 242, 254, 0.86)';
       ctx.lineWidth = 1.6;
       ctx.beginPath();
-      ctx.moveTo(42, 16);
-      ctx.quadraticCurveTo(33, 18, 30, 38);
-      ctx.moveTo(42, 16);
-      ctx.quadraticCurveTo(51, 18, 54, 38);
+      ctx.moveTo(46, 15);
+      ctx.quadraticCurveTo(36, 15, 32, 43);
+      ctx.moveTo(46, 15);
+      ctx.quadraticCurveTo(56, 15, 60, 43);
+      ctx.moveTo(39, 29);
+      ctx.quadraticCurveTo(34, 37, 33, 47);
+      ctx.moveTo(53, 29);
+      ctx.quadraticCurveTo(58, 37, 59, 47);
       ctx.stroke();
 
       textures.addCanvas('obj_park_fountain', c);
+    }
+
+    // Animated Fountain Ripple & Mist Shimmer Frames (lightweight 2-frame water sparkle overlay)
+    for (let frame = 0; frame < 2; frame++) {
+      const rKey = `fx_park_fountain_ripple_${frame}`;
+      if (!textures.exists(rKey)) {
+        const c = document.createElement('canvas');
+        c.width = 92;
+        c.height = 78;
+        const ctx = c.getContext('2d')!;
+        const rOffset = frame * 3.5;
+
+        ctx.strokeStyle = 'rgba(224, 242, 254, 0.72)';
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.ellipse(46, 49.5, 11 + rOffset, 4.4 + rOffset * 0.4, 0, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.strokeStyle = 'rgba(186, 230, 253, 0.48)';
+        ctx.beginPath();
+        ctx.ellipse(46, 49.5, 19 - rOffset * 0.7, 7.6 - rOffset * 0.3, 0, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.fillStyle = '#ffffff';
+        const sparkPts =
+          frame === 0
+            ? ([[46, 11], [31, 43], [60, 43], [33, 48], [59, 48]] as const)
+            : ([[44, 12], [48, 12], [35, 39], [57, 39], [40, 49], [52, 49]] as const);
+        for (const [sx, sy] of sparkPts) {
+          ctx.fillRect(sx, sy, 2, 1.6);
+        }
+        textures.addCanvas(rKey, c);
+      }
     }
 
     // 11. South Nature Park Checkered Picnic Blanket & Basket (64x40, originY=0.65)
