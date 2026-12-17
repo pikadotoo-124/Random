@@ -172,19 +172,21 @@ function testContextualProximityWateringPrompt(): void {
     null
   );
 
-  // 2. Stranger standing near owner's plot -> null
-  assert.equal(
-    computeNearbyPlotWaterPrompt({
-      playerX: plot1.bounds.minX,
-      playerY: plot1.bounds.minY,
-      effectiveUid: 'uid_stranger',
-      farmPlotOwners: owners,
-      farmCropTiles: cropsMixed,
-      waterUnits: 12,
-      maxWaterUnits: 20,
-    }),
-    null
-  );
+  // 2. Neighbor standing near owner's plot -> cooperative helper prompt shown (isOwner: false)
+  const helperPrompt = computeNearbyPlotWaterPrompt({
+    playerX: plot1.bounds.minX,
+    playerY: plot1.bounds.minY,
+    effectiveUid: 'uid_stranger',
+    farmPlotOwners: owners,
+    farmCropTiles: cropsMixed,
+    waterUnits: 8,
+    maxWaterUnits: 10,
+  });
+  assert.ok(helperPrompt);
+  assert.equal(helperPrompt?.isOwner, false);
+  assert.equal(helperPrompt?.ownerName, 'Farmer A');
+  assert.equal(helperPrompt?.dryCount, 1);
+  assert.equal(helperPrompt?.canWaterNow, true);
 
   // 3. Unowned plot -> null
   assert.equal(

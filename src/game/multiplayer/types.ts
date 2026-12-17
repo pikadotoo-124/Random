@@ -11,6 +11,10 @@ import {
   FarmPlotOwnersMap,
   FarmPlotWaterStateMap,
   FarmPlotWaterStateRecord,
+  FenceRotation,
+  HouseInteriorPrivacy,
+  HouseInteriorRecord,
+  InteriorFurnitureType,
   InventorySlot,
   ItemId,
   LandParcelOwnerRecord,
@@ -18,6 +22,7 @@ import {
   MailboxParcel,
   NightMushroomNodeSnapshot,
   PlacedBuilding,
+  PlacedInteriorFurniture,
   PlantedCropTileState,
   PublicPlayerProfile,
   TitleDefinition,
@@ -44,6 +49,7 @@ export interface PlayerPresenceState {
   seatedSeatIndex?: number;
   acceptsVoiceCalls?: boolean;
   isInVoiceCall?: boolean;
+  interiorHouseId?: string | null;
   color: string;
   lastUpdate: number;
 }
@@ -136,6 +142,7 @@ export type ClientMessage =
         isMoving: boolean;
         action?: 'idle' | 'gathering' | 'building' | 'fishing';
         actionTool?: ActionToolKind;
+        interiorHouseId?: string | null;
       };
     }
   | {
@@ -424,6 +431,45 @@ export type ClientMessage =
       payload?: {
         txId?: string;
       };
+    }
+  | {
+      type: 'c:enter_house';
+      payload: {
+        buildingId: string;
+      };
+    }
+  | {
+      type: 'c:exit_house';
+      payload?: {
+        buildingId?: string;
+      };
+    }
+  | {
+      type: 'c:set_house_privacy';
+      payload: {
+        houseId: string;
+        visitorPrivacy: HouseInteriorPrivacy;
+      };
+    }
+  | {
+      type: 'c:interior_place_furniture';
+      payload: {
+        houseId: string;
+        txId?: string;
+        furnitureId?: string;
+        type: InteriorFurnitureType;
+        tileX: number;
+        tileY: number;
+        rotation?: FenceRotation | number;
+      };
+    }
+  | {
+      type: 'c:interior_remove_furniture';
+      payload: {
+        houseId: string;
+        txId?: string;
+        furnitureId: string;
+      };
     };
 
 export type ServerMessage =
@@ -468,6 +514,7 @@ export type ServerMessage =
         isMoving: boolean;
         action?: 'idle' | 'gathering' | 'building' | 'fishing';
         actionTool?: ActionToolKind;
+        interiorHouseId?: string | null;
       };
     }
   | {
@@ -1027,4 +1074,65 @@ export type ServerMessage =
   | {
       type: 's:daily_reward_claim_result';
       payload: DailyRewardClaimResult;
+    }
+  | {
+      type: 's:house_enter_result';
+      payload: {
+        ok: boolean;
+        buildingId: string;
+        interior?: HouseInteriorRecord;
+        occupants?: PlayerPresenceState[];
+        code?: string;
+        reason?: string;
+      };
+    }
+  | {
+      type: 's:house_exit_result';
+      payload: {
+        ok: boolean;
+        buildingId?: string;
+        exitTileX: number;
+        exitTileY: number;
+        code?: string;
+        reason?: string;
+      };
+    }
+  | {
+      type: 's:house_interior_sync';
+      payload: {
+        houseId: string;
+        interior: HouseInteriorRecord;
+        inventorySlots?: InventorySlot[];
+        lastAction?: 'place' | 'move' | 'remove' | 'privacy' | 'sync';
+        furniture?: PlacedInteriorFurniture;
+      };
+    }
+  | {
+      type: 's:house_privacy_updated';
+      payload: {
+        ok: boolean;
+        houseId: string;
+        visitorPrivacy: HouseInteriorPrivacy;
+        code?: string;
+        reason?: string;
+      };
+    }
+  | {
+      type: 's:house_furniture_rejected';
+      payload: {
+        houseId: string;
+        code: string;
+        reason: string;
+        interior?: HouseInteriorRecord;
+        inventorySlots?: InventorySlot[];
+      };
+    }
+  | {
+      type: 's:house_evicted';
+      payload: {
+        houseId: string;
+        exitTileX: number;
+        exitTileY: number;
+        reason: string;
+      };
     };

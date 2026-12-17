@@ -241,7 +241,7 @@ async function testSeedShopSplitAndServerEnforcement(): Promise<void> {
 }
 
 async function testWellWaterCapacityRefillAndSelectiveBatch(): Promise<void> {
-  assert.equal(calculateMaxWaterCapacity(0), 0);
+  assert.equal(calculateMaxWaterCapacity(0), 10);
   assert.equal(calculateMaxWaterCapacity(1), 20);
   assert.equal(calculateMaxWaterCapacity(2), 30);
   assert.equal(calculateMaxWaterCapacity(3), 40);
@@ -254,10 +254,11 @@ async function testWellWaterCapacityRefillAndSelectiveBatch(): Promise<void> {
   const ledger = new FarmPlotServerLedger();
   ledger.hydrateFromStorage({}, { uid_farmer: 10000 }, { uid_farmer: [] }, {});
 
-  // 0 plots owned -> cannot fetch from well
+  // Step 80: 0 plots owned -> cooperative helper gets BASE_HELPER_WATER_CAPACITY = 10 from well
   const zeroPlotFetch = await ledger.fetchWaterFromWellAtomic({ uid: 'uid_farmer', txId: 'well_0' });
-  assert.equal(zeroPlotFetch.ok, false);
-  assert.equal(zeroPlotFetch.code, 'NO_FARM_PLOT_OWNED');
+  assert.equal(zeroPlotFetch.ok, true);
+  assert.equal(zeroPlotFetch.waterUnits, 10);
+  assert.equal(zeroPlotFetch.maxWaterUnits, 10);
 
   // Hydrate 1 owned plot -> maxUnits 20
   ledger.hydrateFromStorage(

@@ -33,6 +33,22 @@ export type DecorativePathBuildingType =
   | 'path_stone_rustic'
   | 'path_wood_walkway';
 
+export type HouseBuildingType = 'house_small' | 'house_medium' | 'house_large';
+
+export type HouseInteriorPrivacy = 'owner_only' | 'everyone';
+
+export type InteriorFurnitureType =
+  | 'furn_bed_cozy'
+  | 'furn_table_wood'
+  | 'furn_chair_wood'
+  | 'furn_sofa_cozy'
+  | 'furn_bookshelf'
+  | 'furn_fireplace'
+  | 'furn_plant_potted'
+  | 'furn_rug_warm'
+  | 'furn_lamp_warm'
+  | 'furn_cabinet_oak';
+
 export type ItemId =
   | 'wood'
   | 'stone'
@@ -99,6 +115,7 @@ export type ItemId =
   | 'house_sign'
   | 'wooden_mailbox'
   | DecorativePathBuildingType
+  | InteriorFurnitureType
   | CropSeedItemId
   | CropHarvestItemId;
 
@@ -182,6 +199,25 @@ export interface PlacedBuilding {
   placedBy: string;
   createdAt: number;
   storage?: InventorySlot[];
+}
+
+export interface PlacedInteriorFurniture {
+  id: string;
+  type: InteriorFurnitureType;
+  tileX: number;
+  tileY: number;
+  rotation: FenceRotation;
+  isStarter?: boolean;
+}
+
+export interface HouseInteriorRecord {
+  houseId: string;
+  houseType: HouseBuildingType;
+  ownerId: string;
+  ownerName: string;
+  visitorPrivacy: HouseInteriorPrivacy;
+  furniture: PlacedInteriorFurniture[];
+  updatedAt: number;
 }
 
 export interface ResourceNode {
@@ -509,7 +545,6 @@ export interface PlayerProfile {
 }
 
 export type CollectionCategoryId = 'homes' | 'vehicles' | 'other';
-export type HouseBuildingType = 'house_small' | 'house_medium' | 'house_large';
 export type CollectionVehicleCategoryId = 'horse' | 'motorcycle' | 'bicycle';
 export type FutureMovementMode = 'WALK' | 'MOUNT' | 'MOTORCYCLE' | 'BICYCLE';
 

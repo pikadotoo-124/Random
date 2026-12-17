@@ -20,6 +20,7 @@ import { MAP_CONFIG } from './src/game/constants';
 import {
   FarmCropTilesMap,
   FarmPlotWaterStateMap,
+  HouseInteriorRecord,
   LampBuildingType,
   LandParcelsMap,
   PlacedBuilding,
@@ -56,6 +57,19 @@ import {
 } from './server/farm/firestoreGoldSync';
 import { EconomyPersistPayload, FarmPlotServerLedger } from './server/farm/farmPlotService';
 import { LandParcelService } from './server/land/landParcelService';
+import {
+  isHouseType,
+  normalizeHousePrivacy,
+} from './src/game/data/HouseInteriorCatalog';
+import {
+  buildFurnitureCandidate,
+  canDismantleHouseInteriorCheck,
+  canPlayerEnterHouseInterior,
+  getHouseOccupants,
+  getOrCreateHouseInteriorRecord,
+  hydrateHouseInteriorsMap,
+  resolveSafeOutdoorExitForHouse,
+} from './server/house/houseInteriorService';
 import {
   FirestorePlayerSaveDocs,
   FirestoreSaveWriterResult,
@@ -229,6 +243,11 @@ export async function createServer(options?: {
     }
   }
   landParcelService.reconcileWithBuildings(placedBuildings);
+  const persistedHouseInteriors = await localSaveStorage.get('houseInteriors');
+  const houseInteriors: Record<string, HouseInteriorRecord> = hydrateHouseInteriorsMap(
+    persistedHouseInteriors,
+    placedBuildings
+  );
   const saveFoundation = new PlayerSaveFoundationService();
   let farmPlotWaterState: FarmPlotWaterStateMap = {};
   let farmCropTiles: FarmCropTilesMap = {};
@@ -815,6 +834,7 @@ export async function createServer(options?: {
               isInVoiceCall:
                 Boolean(voiceSignaling.getCallForPlayer(verifiedUid)) &&
                 !resolvedVoicePrivacy.hideActiveCallStatus,
+              interiorHouseId: null,
               color: gender === 'female' ? '#10b981' : '#3b82f6',
               lastUpdate: Date.now(),
             };
@@ -950,6 +970,7 @@ export async function createServer(options?: {
                 isMoving: msg.payload.isMoving,
                 action,
                 actionTool,
+                interiorHouseId: player.interiorHouseId ?? null,
               },
             }, ws);
             break;
@@ -1296,6 +1317,13 @@ export async function createServer(options?: {
               return;
             }
 
+            if (!isMove && isHouseType(broadcastBuilding.type)) {
+              const { created } = getOrCreateHouseInteriorRecord(houseInteriors, broadcastBuilding);
+              if (created) {
+                await localSaveStorage.put('houseInteriors', houseInteriors);
+              }
+            }
+
             if (!isMove) {
               ws.send(JSON.stringify({
                 type: 's:inventory_sync',
@@ -1351,6 +1379,29 @@ export async function createServer(options?: {
             if (idx === -1) return;
             const target = placedBuildings[idx];
 
+            const interiorCheck = canDismantleHouseInteriorCheck(target, houseInteriors[buildingId]);
+            if (!interiorCheck.allowed) {
+              ws.send(JSON.stringify({
+                type: 's:dismantle_rejected',
+                payload: {
+                  buildingId,
+                  code: interiorCheck.code || 'HOUSE_INTERIOR_NOT_EMPTY',
+                  message: interiorCheck.reason || 'အိမ်ထဲတွင် ကိုယ်ပိုင်ပရိဘောဂများ ရှိနေပါသေးသည်',
+                  building: target,
+                  inventorySlots: farmLedger.getPlayerInventory(playerId),
+                },
+              }));
+              ws.send(JSON.stringify({
+                type: 's:error',
+                payload: {
+                  code: interiorCheck.code || 'HOUSE_INTERIOR_NOT_EMPTY',
+                  message: interiorCheck.reason || 'အိမ်ထဲတွင် ကိုယ်ပိုင်ပရိဘောဂများ ရှိနေပါသေးသည်',
+                },
+              }));
+              return;
+            }
+
+            const prevInterior = houseInteriors[buildingId];
             const dismantleRes = await farmLedger.commitDismantleWithWorldAtomic({
               uid: playerId,
               buildingType: target.type,
@@ -1361,13 +1412,26 @@ export async function createServer(options?: {
               commitWorld: () => {
                 const currentIdx = placedBuildings.findIndex((b) => b.id === buildingId);
                 if (currentIdx !== -1) placedBuildings.splice(currentIdx, 1);
+                if (houseInteriors[buildingId]) {
+                  delete houseInteriors[buildingId];
+                }
               },
               rollbackWorld: () => {
                 if (!placedBuildings.some((b) => b.id === buildingId)) {
                   placedBuildings.splice(Math.min(idx, placedBuildings.length), 0, target);
                 }
+                if (prevInterior) {
+                  houseInteriors[buildingId] = prevInterior;
+                }
               },
-              persist: options?.persistEconomy,
+              persist: async (economy) => {
+                if (prevInterior) {
+                  await localSaveStorage.put('houseInteriors', houseInteriors);
+                }
+                if (options?.persistEconomy) {
+                  await options.persistEconomy(economy);
+                }
+              },
             });
 
             if (!dismantleRes.ok) {
@@ -1389,6 +1453,38 @@ export async function createServer(options?: {
                 },
               }));
               return;
+            }
+
+            if (isHouseType(target.type)) {
+              const exitPos = resolveSafeOutdoorExitForHouse(target);
+              for (const occ of getHouseOccupants(players.values(), buildingId)) {
+                occ.interiorHouseId = null;
+                occ.positionX = exitPos.tileX;
+                occ.positionY = exitPos.tileY;
+                occ.movementState = 'idle';
+                occ.lastUpdate = Date.now();
+                sendToPlayer(occ.playerId, {
+                  type: 's:house_evicted',
+                  payload: {
+                    houseId: buildingId,
+                    exitTileX: exitPos.tileX,
+                    exitTileY: exitPos.tileY,
+                    reason: 'အိမ်ကို ဖျက်သိမ်းလိုက်သဖြင့် အပြင်သို့ ပြန်ထွက်ပေးလိုက်ပါသည်',
+                  },
+                });
+                broadcast({
+                  type: 's:player_moved',
+                  payload: {
+                    playerId: occ.playerId,
+                    x: occ.positionX,
+                    y: occ.positionY,
+                    direction: occ.facingDirection,
+                    isMoving: false,
+                    action: 'idle',
+                    interiorHouseId: null,
+                  },
+                });
+              }
             }
 
             releaseBenchById(buildingId, true);
@@ -2868,6 +2964,446 @@ export async function createServer(options?: {
               type: 's:daily_reward_claim_result',
               payload: res,
             }));
+            break;
+          }
+
+          case 'c:enter_house': {
+            const playerId = sockets.get(ws);
+            if (!playerId) return;
+            const player = players.get(playerId);
+            if (!player) return;
+
+            const buildingId = typeof msg.payload?.buildingId === 'string' ? msg.payload.buildingId.trim() : '';
+            const building = placedBuildings.find((b) => b.id === buildingId);
+            const existingInterior = building && isHouseType(building.type)
+              ? getOrCreateHouseInteriorRecord(houseInteriors, building)
+              : null;
+            if (existingInterior?.created) {
+              await localSaveStorage.put('houseInteriors', houseInteriors);
+            }
+
+            const access = canPlayerEnterHouseInterior({
+              building,
+              interior: existingInterior?.interior,
+              playerId,
+            });
+            if (!access.allowed || !building || !existingInterior) {
+              ws.send(JSON.stringify({
+                type: 's:house_enter_result',
+                payload: {
+                  ok: false,
+                  buildingId,
+                  code: access.code || 'HOUSE_ENTER_DENIED',
+                  reason: access.reason || 'အိမ်ထဲသို့ ဝင်ရောက်၍မရပါ',
+                },
+              }));
+              return;
+            }
+
+            if (player.seatedBenchId) {
+              releasePlayerBenchSeat(playerId, true);
+            }
+
+            player.interiorHouseId = building.id;
+            player.movementState = 'idle';
+            player.animationState = 'none';
+            player.lastUpdate = Date.now();
+
+            const occupants = getHouseOccupants(players.values(), building.id);
+            ws.send(JSON.stringify({
+              type: 's:house_enter_result',
+              payload: {
+                ok: true,
+                buildingId: building.id,
+                interior: existingInterior.interior,
+                occupants,
+              },
+            }));
+
+            broadcast({
+              type: 's:player_moved',
+              payload: {
+                playerId,
+                x: player.positionX,
+                y: player.positionY,
+                direction: player.facingDirection,
+                isMoving: false,
+                action: 'idle',
+                interiorHouseId: building.id,
+              },
+            }, ws);
+            break;
+          }
+
+          case 'c:exit_house': {
+            const playerId = sockets.get(ws);
+            if (!playerId) return;
+            const player = players.get(playerId);
+            if (!player) return;
+
+            const targetHouseId =
+              player.interiorHouseId ||
+              (typeof msg.payload?.buildingId === 'string' ? msg.payload.buildingId.trim() : '');
+            const building = targetHouseId
+              ? placedBuildings.find((b) => b.id === targetHouseId)
+              : undefined;
+            const exitPos = building
+              ? resolveSafeOutdoorExitForHouse(building)
+              : { tileX: player.positionX, tileY: player.positionY };
+
+            player.interiorHouseId = null;
+            player.positionX = exitPos.tileX;
+            player.positionY = exitPos.tileY;
+            player.facingDirection = 'down';
+            player.movementState = 'idle';
+            player.animationState = 'none';
+            player.lastUpdate = Date.now();
+
+            ws.send(JSON.stringify({
+              type: 's:house_exit_result',
+              payload: {
+                ok: true,
+                buildingId: targetHouseId || undefined,
+                exitTileX: exitPos.tileX,
+                exitTileY: exitPos.tileY,
+              },
+            }));
+
+            broadcast({
+              type: 's:player_moved',
+              payload: {
+                playerId,
+                x: exitPos.tileX,
+                y: exitPos.tileY,
+                direction: 'down',
+                isMoving: false,
+                action: 'idle',
+                interiorHouseId: null,
+              },
+            }, ws);
+            break;
+          }
+
+          case 'c:set_house_privacy': {
+            const playerId = sockets.get(ws);
+            if (!playerId) return;
+            const houseId = typeof msg.payload?.houseId === 'string' ? msg.payload.houseId.trim() : '';
+            const building = placedBuildings.find((b) => b.id === houseId);
+            if (!building || !isHouseType(building.type)) {
+              ws.send(JSON.stringify({
+                type: 's:house_privacy_updated',
+                payload: {
+                  ok: false,
+                  houseId,
+                  visitorPrivacy: 'owner_only',
+                  code: 'HOUSE_NOT_FOUND',
+                  reason: 'အိမ်အဆောက်အအုံ ရှာမတွေ့ပါ',
+                },
+              }));
+              return;
+            }
+            if ((building.ownerId || '') !== playerId) {
+              ws.send(JSON.stringify({
+                type: 's:house_privacy_updated',
+                payload: {
+                  ok: false,
+                  houseId,
+                  visitorPrivacy: houseInteriors[houseId]?.visitorPrivacy || 'owner_only',
+                  code: 'FORBIDDEN_OWNER_ONLY',
+                  reason: '🔒 အိမ်ပိုင်ရှင်သာ ဝင်ခွင့်စနစ်ကို ပြောင်းလဲနိုင်ပါသည်',
+                },
+              }));
+              return;
+            }
+
+            const { interior } = getOrCreateHouseInteriorRecord(houseInteriors, building);
+            const nextPrivacy = normalizeHousePrivacy(msg.payload?.visitorPrivacy);
+            interior.visitorPrivacy = nextPrivacy;
+            interior.updatedAt = Date.now();
+            await localSaveStorage.put('houseInteriors', houseInteriors);
+
+            ws.send(JSON.stringify({
+              type: 's:house_privacy_updated',
+              payload: {
+                ok: true,
+                houseId,
+                visitorPrivacy: nextPrivacy,
+              },
+            }));
+
+            if (nextPrivacy === 'owner_only') {
+              const exitPos = resolveSafeOutdoorExitForHouse(building);
+              for (const occ of getHouseOccupants(players.values(), houseId)) {
+                if (occ.playerId === playerId) continue;
+                occ.interiorHouseId = null;
+                occ.positionX = exitPos.tileX;
+                occ.positionY = exitPos.tileY;
+                occ.movementState = 'idle';
+                occ.lastUpdate = Date.now();
+                sendToPlayer(occ.playerId, {
+                  type: 's:house_evicted',
+                  payload: {
+                    houseId,
+                    exitTileX: exitPos.tileX,
+                    exitTileY: exitPos.tileY,
+                    reason: '🔒 အိမ်ပိုင်ရှင်မှ ဧည့်သည်ဝင်ခွင့်ကို ပိတ်လိုက်သဖြင့် အပြင်သို့ ပြန်ထွက်ပေးလိုက်ပါသည်',
+                  },
+                });
+                broadcast({
+                  type: 's:player_moved',
+                  payload: {
+                    playerId: occ.playerId,
+                    x: occ.positionX,
+                    y: occ.positionY,
+                    direction: occ.facingDirection,
+                    isMoving: false,
+                    action: 'idle',
+                    interiorHouseId: null,
+                  },
+                });
+              }
+            }
+
+            for (const occ of getHouseOccupants(players.values(), houseId)) {
+              sendToPlayer(occ.playerId, {
+                type: 's:house_interior_sync',
+                payload: {
+                  houseId,
+                  interior,
+                  lastAction: 'privacy',
+                },
+              });
+            }
+            break;
+          }
+
+          case 'c:interior_place_furniture': {
+            const playerId = sockets.get(ws);
+            if (!playerId) return;
+            const houseId = typeof msg.payload?.houseId === 'string' ? msg.payload.houseId.trim() : '';
+            const building = placedBuildings.find((b) => b.id === houseId);
+            if (!building || !isHouseType(building.type)) {
+              ws.send(JSON.stringify({
+                type: 's:house_furniture_rejected',
+                payload: {
+                  houseId,
+                  code: 'HOUSE_NOT_FOUND',
+                  reason: 'အိမ်အဆောက်အအုံ ရှာမတွေ့ပါ',
+                  inventorySlots: farmLedger.getPlayerInventory(playerId),
+                },
+              }));
+              return;
+            }
+            if ((building.ownerId || '') !== playerId) {
+              ws.send(JSON.stringify({
+                type: 's:house_furniture_rejected',
+                payload: {
+                  houseId,
+                  code: 'FORBIDDEN_OWNER_ONLY',
+                  reason: '🔒 အိမ်ပိုင်ရှင်သာ အတွင်းပရိဘောဂ ပြင်ဆင်နိုင်ပါသည်',
+                  interior: houseInteriors[houseId],
+                  inventorySlots: farmLedger.getPlayerInventory(playerId),
+                },
+              }));
+              return;
+            }
+
+            const { interior } = getOrCreateHouseInteriorRecord(houseInteriors, building);
+            const prep = buildFurnitureCandidate({
+              interior,
+              furnitureId: msg.payload?.furnitureId,
+              type: msg.payload?.type,
+              tileX: msg.payload?.tileX,
+              tileY: msg.payload?.tileY,
+              rotation: msg.payload?.rotation,
+            });
+            if (!prep.ok || !prep.candidate) {
+              ws.send(JSON.stringify({
+                type: 's:house_furniture_rejected',
+                payload: {
+                  houseId,
+                  code: prep.code || 'PLACEMENT_INVALID',
+                  reason: prep.reason || 'ဤနေရာတွင် ပရိဘောဂ ချ၍မရပါ',
+                  interior,
+                  inventorySlots: farmLedger.getPlayerInventory(playerId),
+                },
+              }));
+              return;
+            }
+
+            const candidate = prep.candidate;
+            const commitRes = await farmLedger.commitInteriorFurniturePlaceAtomic({
+              uid: playerId,
+              furnitureType: candidate.type,
+              isMove: prep.isMove,
+              commitInterior: () => {
+                if (prep.isMove && prep.existingIndex !== -1) {
+                  interior.furniture[prep.existingIndex] = candidate;
+                } else {
+                  interior.furniture.push(candidate);
+                }
+                interior.updatedAt = Date.now();
+              },
+              rollbackInterior: () => {
+                if (prep.isMove && prep.prevItem && prep.existingIndex !== -1) {
+                  interior.furniture[prep.existingIndex] = prep.prevItem;
+                } else if (!prep.isMove) {
+                  const rmIdx = interior.furniture.findIndex((f) => f.id === candidate.id);
+                  if (rmIdx !== -1) interior.furniture.splice(rmIdx, 1);
+                }
+              },
+              persist: async (economy) => {
+                await localSaveStorage.put('houseInteriors', houseInteriors);
+                if (options?.persistEconomy) {
+                  await options.persistEconomy(economy);
+                }
+              },
+            });
+
+            if (!commitRes.ok) {
+              ws.send(JSON.stringify({
+                type: 's:house_furniture_rejected',
+                payload: {
+                  houseId,
+                  code: commitRes.code || 'FURNITURE_REJECTED',
+                  reason: commitRes.reason || 'ပရိဘောဂ ထားရှိ၍မရပါ',
+                  interior,
+                  inventorySlots: commitRes.inventorySlots,
+                },
+              }));
+              return;
+            }
+
+            if (!prep.isMove) {
+              ws.send(JSON.stringify({
+                type: 's:inventory_sync',
+                payload: {
+                  ok: true,
+                  inventorySlots: commitRes.inventorySlots,
+                },
+              }));
+            }
+
+            for (const occ of getHouseOccupants(players.values(), houseId)) {
+              sendToPlayer(occ.playerId, {
+                type: 's:house_interior_sync',
+                payload: {
+                  houseId,
+                  interior,
+                  ...(occ.playerId === playerId ? { inventorySlots: commitRes.inventorySlots } : {}),
+                  lastAction: prep.isMove ? 'move' : 'place',
+                  furniture: candidate,
+                },
+              });
+            }
+            break;
+          }
+
+          case 'c:interior_remove_furniture': {
+            const playerId = sockets.get(ws);
+            if (!playerId) return;
+            const houseId = typeof msg.payload?.houseId === 'string' ? msg.payload.houseId.trim() : '';
+            const furnitureId = typeof msg.payload?.furnitureId === 'string' ? msg.payload.furnitureId.trim() : '';
+            const building = placedBuildings.find((b) => b.id === houseId);
+            if (!building || !isHouseType(building.type)) {
+              ws.send(JSON.stringify({
+                type: 's:house_furniture_rejected',
+                payload: {
+                  houseId,
+                  code: 'HOUSE_NOT_FOUND',
+                  reason: 'အိမ်အဆောက်အအုံ ရှာမတွေ့ပါ',
+                  inventorySlots: farmLedger.getPlayerInventory(playerId),
+                },
+              }));
+              return;
+            }
+            if ((building.ownerId || '') !== playerId) {
+              ws.send(JSON.stringify({
+                type: 's:house_furniture_rejected',
+                payload: {
+                  houseId,
+                  code: 'FORBIDDEN_OWNER_ONLY',
+                  reason: '🔒 အိမ်ပိုင်ရှင်သာ ပရိဘောဂ ဖယ်ရှားနိုင်ပါသည်',
+                  interior: houseInteriors[houseId],
+                  inventorySlots: farmLedger.getPlayerInventory(playerId),
+                },
+              }));
+              return;
+            }
+
+            const { interior } = getOrCreateHouseInteriorRecord(houseInteriors, building);
+            const fIdx = interior.furniture.findIndex((f) => f.id === furnitureId);
+            if (fIdx === -1) {
+              ws.send(JSON.stringify({
+                type: 's:house_furniture_rejected',
+                payload: {
+                  houseId,
+                  code: 'FURNITURE_NOT_FOUND',
+                  reason: 'ပရိဘောဂ ရှာမတွေ့ပါ',
+                  interior,
+                  inventorySlots: farmLedger.getPlayerInventory(playerId),
+                },
+              }));
+              return;
+            }
+
+            const removed = interior.furniture[fIdx];
+            const removeRes = await farmLedger.commitInteriorFurnitureRemoveAtomic({
+              uid: playerId,
+              furnitureType: removed.type,
+              isStarter: Boolean(removed.isStarter),
+              commitInterior: () => {
+                const cur = interior.furniture.findIndex((f) => f.id === furnitureId);
+                if (cur !== -1) interior.furniture.splice(cur, 1);
+                interior.updatedAt = Date.now();
+              },
+              rollbackInterior: () => {
+                if (!interior.furniture.some((f) => f.id === furnitureId)) {
+                  interior.furniture.splice(Math.min(fIdx, interior.furniture.length), 0, removed);
+                }
+              },
+              persist: async (economy) => {
+                await localSaveStorage.put('houseInteriors', houseInteriors);
+                if (options?.persistEconomy) {
+                  await options.persistEconomy(economy);
+                }
+              },
+            });
+
+            if (!removeRes.ok) {
+              ws.send(JSON.stringify({
+                type: 's:house_furniture_rejected',
+                payload: {
+                  houseId,
+                  code: removeRes.code || 'REMOVE_REJECTED',
+                  reason: removeRes.reason || 'ပရိဘောဂ ပြန်သိမ်း၍မရပါ',
+                  interior,
+                  inventorySlots: removeRes.inventorySlots,
+                },
+              }));
+              return;
+            }
+
+            ws.send(JSON.stringify({
+              type: 's:inventory_sync',
+              payload: {
+                ok: true,
+                inventorySlots: removeRes.inventorySlots,
+              },
+            }));
+
+            for (const occ of getHouseOccupants(players.values(), houseId)) {
+              sendToPlayer(occ.playerId, {
+                type: 's:house_interior_sync',
+                payload: {
+                  houseId,
+                  interior,
+                  ...(occ.playerId === playerId ? { inventorySlots: removeRes.inventorySlots } : {}),
+                  lastAction: 'remove',
+                  furniture: removed,
+                },
+              });
+            }
             break;
           }
         }

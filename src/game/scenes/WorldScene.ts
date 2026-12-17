@@ -98,8 +98,9 @@ import {
 } from '../player/jumpController';
 import { findAttachableCornerPost } from '../systems/LandOwnershipSystem';
 import {
+  computeFarmPlotHudInfo,
   computeNearbyPlotWaterPrompt,
-  formatFarmSignboardText,
+  FarmPlotHudInfo,
   getFarmPlotAtTile,
   getFarmPlotFencePerimeterTiles,
   getFarmPlotInnerPlantingBounds,
@@ -155,6 +156,7 @@ import {
   FARMING_SERVICE_ZONE,
 } from '../farming/wateringConfig';
 import { PixelArtGenerator } from '../textures/PixelArtGenerator';
+import { isHouseType, isPlayerNearHouseDoor } from '../data/HouseInteriorCatalog';
 import { isDomTextInputFocused } from '../utils/domInputGuard';
 import {
   ActionToolKind,
@@ -349,6 +351,7 @@ export class WorldScene extends Phaser.Scene {
   public onPlantingSeedChange?: (seedItemId: CropSeedItemId | null) => void;
   private nearbyHarvestCrop: PlantedCropTileState | null = null;
   private nearbyDryCrop: PlantedCropTileState | null = null;
+  private nearbyDryCropIsHelper = false;
   private seedPreviewHighlight: Phaser.GameObjects.Sprite | null = null;
   private seedPreviewSprite: Phaser.GameObjects.Sprite | null = null;
   private seedTargetTile: { tx: number; ty: number } = { tx: 30, ty: 30 };
@@ -366,16 +369,19 @@ export class WorldScene extends Phaser.Scene {
 
   // Step 64: Selective Crop Watering Mode & House Sign Owner Labels
   public selectiveWateringActive = false;
+  private activeWateringPlotId: string | null = null;
   private selectedWaterTiles: Map<string, { tx: number; ty: number }> = new Map();
   private wateringOverlayGfx: Phaser.GameObjects.Graphics | null = null;
   private buildingSignLabels: Map<string, Phaser.GameObjects.Text> = new Map();
   private buildingLampOverlays: Map<string, Phaser.GameObjects.Image> = new Map();
   private buildingMailBadges: Map<string, Phaser.GameObjects.Image> = new Map();
   private lastNearbyWaterPromptKey = '';
+  private lastNearbyFarmPlotHudKey = '';
   private lastWaterPromptAnchorKey = '';
   private lastPlayerScreenAnchorKey = '';
   private lastBuildTargetAnchorKey = '';
   public onNearbyWaterPromptChange?: (prompt: NearbyPlotWaterPrompt | null) => void;
+  public onNearbyFarmPlotHudChange?: (info: FarmPlotHudInfo | null) => void;
   public onPlayerWaterPromptAnchorChange?: (anchor: PlayerScreenAnchor | null) => void;
   public onPlayerScreenAnchorChange?: (anchor: PlayerScreenAnchor | null) => void;
   public onBuildTargetScreenAnchorChange?: (anchor: PlayerScreenAnchor | null) => void;
@@ -1036,7 +1042,16 @@ export class WorldScene extends Phaser.Scene {
   private nextFishJumpAt = 0;
 
   // Interaction prompt callback to React UI
-  public onInteractionChange?: (prompt: { type: string; title: string; subtitle: string; actionKey: string; targetId?: string } | null) => void;
+  public onInteractionChange?: (
+    prompt: {
+      type: string;
+      title: string;
+      subtitle: string;
+      actionKey: string;
+      targetId?: string;
+      manageBuilding?: { id: string; title: string; isGate: boolean } | null;
+    } | null
+  ) => void;
   public onTileHover?: (tileX: number, tileY: number, zoneName: string) => void;
   public onPlayerMove?: (tileX: number, tileY: number, zoneName: string) => void;
   public onZoneEntered?: (zone: ZoneDefinition) => void;
@@ -1065,6 +1080,7 @@ export class WorldScene extends Phaser.Scene {
   public onPlacementNotice?: (message: string, tone?: 'info' | 'warning' | 'error') => void;
   public onSelectPlacedBuilding?: (building: PlacedBuilding) => void;
   public onOpenMailbox?: (building: PlacedBuilding) => void;
+  public onRequestEnterHouse?: (building: PlacedBuilding) => void;
   public onToggleGate?: (buildingId: string) => void;
   public onSelectFarmPlot?: (plot: FarmPlotDefinition) => void;
   public onSelectLandParcel?: (parcel: LandParcelDefinition) => void;
@@ -1103,8 +1119,12 @@ export class WorldScene extends Phaser.Scene {
   public isNearCampfire = false;
   public nearbyStorageChest: PlacedBuilding | null = null;
   public nearbyPlacedBuilding: PlacedBuilding | null = null;
+  public nearbyEnterableHouse: PlacedBuilding | null = null;
+  private nearbyEnterableHouseDist = Number.POSITIVE_INFINITY;
+  private nearbyPlacedBuildingDist = Number.POSITIVE_INFINITY;
   public nearbyNonSolidDecor: PlacedBuilding | null = null;
   public nearbyGateBuilding: PlacedBuilding | null = null;
+  public nearbyManageableBuilding: PlacedBuilding | null = null;
   public nearbyDoubleBench: TwoSeaterBenchDef | null = null;
   public nearbyVillageNpc: { role: string; title: string; subtitle: string; message: string } | null = null;
   public nearbySignpost: ZoneSignpostDef | null = null;
@@ -1220,6 +1240,9 @@ export class WorldScene extends Phaser.Scene {
     this.isNearClothingShop = false;
     this.nearbyFarmPlot = null;
     this.nearbyLandParcel = null;
+    this.nearbyEnterableHouse = null;
+    this.nearbyEnterableHouseDist = Number.POSITIVE_INFINITY;
+    this.nearbyPlacedBuildingDist = Number.POSITIVE_INFINITY;
     this.pendingDismantles.clear();
     this.farmPlotLabels.clear();
     this.farmPlotSignSprites.clear();
@@ -1779,6 +1802,33 @@ export class WorldScene extends Phaser.Scene {
             }
           }
 
+          // Flowing creek current streaks underneath bridges crossing Silverbrook Creek (sits cleanly beneath deck)
+          const bridgeFlowVec =
+            this.mapSystem.getRiverFlowScreenVector(tx, ty) ||
+            this.mapSystem.getRiverFlowScreenVector(tx + 1, ty) ||
+            this.mapSystem.getRiverFlowScreenVector(tx - 1, ty) ||
+            this.mapSystem.getRiverFlowScreenVector(tx, ty + 1) ||
+            this.mapSystem.getRiverFlowScreenVector(tx, ty - 1);
+          if (bridgeFlowVec && (tx + ty) % 2 === 0) {
+            const streakKey = (tx + ty) % 2 === 0 ? 'fx_river_flow_streak_0' : 'fx_river_flow_streak_1';
+            const streak = this.add.image(x, y + 16, streakKey);
+            streak.setOrigin(0.5, 0.5);
+            streak.setDepth(-19996.5);
+            streak.setAlpha(0.75);
+            streak.setRotation(Math.atan2(bridgeFlowVec.sy, bridgeFlowVec.sx));
+            this.animatedWaterProps.push({
+              sprite: streak,
+              kind: 'flow',
+              baseX: x,
+              baseY: y + 16,
+              dirX: bridgeFlowVec.sx,
+              dirY: bridgeFlowVec.sy,
+              speedMul: bridgeFlowVec.speedMul,
+              phase: ((tx * 17 + ty * 13) % 100) / 100,
+              speed: 0.00036 * bridgeFlowVec.speedMul,
+            });
+          }
+
           // Warm abutment lantern glow & subtle water shimmer at main and rustic bridge entrances for dusk/night ambiance
           const shouldLightAbutment =
             isAbutmentEnd &&
@@ -1888,7 +1938,9 @@ export class WorldScene extends Phaser.Scene {
             (tx === 12 && ty === 60) ||
             (tx === 24 && ty === 70) ||
             (tx === 86 && ty === 67) ||
-            (tx === 66 && ty === 79)
+            (tx === 66 && ty === 79) ||
+            (tx === 114 && ty === 38) ||
+            (tx === 33 && ty === 123)
           ) {
             const reed = this.add.sprite(x, y + 16, 'obj_water_reed');
             reed.setOrigin(0.5, 0.88);
@@ -1901,7 +1953,14 @@ export class WorldScene extends Phaser.Scene {
               phase: (tx * 0.9 + ty * 0.5) % (Math.PI * 2),
               speed: 0.0028,
             });
-          } else if ((tx === 86 && ty === 20) || (tx === 20 && ty === 58) || (tx === 70 && ty === 76) || (tx === 52 && ty === 92)) {
+          } else if (
+            (tx === 86 && ty === 20) ||
+            (tx === 20 && ty === 58) ||
+            (tx === 70 && ty === 76) ||
+            (tx === 52 && ty === 92) ||
+            (tx === 115 && ty === 22) ||
+            (tx === 24 && ty === 146)
+          ) {
             const foam = this.add.image(x, y + 16, 'fx_river_rock_foam');
             foam.setOrigin(0.5, 0.5);
             foam.setDepth(-19996.5);
@@ -2331,49 +2390,15 @@ export class WorldScene extends Phaser.Scene {
         }
       }
 
-      const signAnchorX = plot.signTile ? plot.signTile.x : (minX + maxX) / 2;
-      const signAnchorY = plot.signTile ? plot.signTile.y : minY - 0.55;
-      const badgePos = MapSystem.tileToWorld(signAnchorX, signAnchorY);
-      const badgeOffsetY = plot.signTile ? -26 : 4;
-      const baseLabelText = formatFarmSignboardText(
-        plot,
-        owner,
-        effectiveUid,
-        FARM_PLOT_PURCHASES_LOCKED
-      );
-      const labelText = isWateredToday
-        ? `${baseLabelText}\n${waterRec?.source === 'rain' ? '💧 မိုးရေဖြင့် ရေလောင်းပြီး' : '💧 ရေလောင်းပြီး'}`
-        : baseLabelText;
-      const textColor = isMine ? '#bbf7d0' : owner ? '#bae6fd' : '#fde68a';
-      const bgColor = isMine
-        ? 'rgba(6, 78, 59, 0.92)'
-        : owner
-        ? 'rgba(12, 74, 110, 0.92)'
-        : 'rgba(38, 26, 14, 0.92)';
-
-      let badge = this.farmPlotLabels.get(plot.id);
-      if (!badge) {
-        badge = createCrispWorldText(
-          this,
-          badgePos.x,
-          badgePos.y + badgeOffsetY,
-          labelText,
-          'farmPlot',
-          {
-            color: textColor,
-            backgroundColor: bgColor,
-          }
-        )
-          .setOrigin(0.5, 1)
-          .setDepth(25034);
-        this.farmPlotLabels.set(plot.id, badge);
-      } else {
-        badge.setPosition(Math.round(badgePos.x), Math.round(badgePos.y + badgeOffsetY));
-        badge.setText(labelText);
-        badge.setColor(textColor);
-        badge.setBackgroundColor(bgColor);
-      }
+      // Step 80: Keep world uncluttered — clear any legacy permanent multi-line world text boxes.
+      // Ownership & owner name render cleanly on proximity via the progressive HUD pill & plot modal.
     }
+
+    for (const badge of this.farmPlotLabels.values()) {
+      badge.destroy();
+    }
+    this.farmPlotLabels.clear();
+    this.updateNearbyFarmPlotHudInfo();
   }
 
   private createAnimatedFish(): void {
@@ -2396,11 +2421,14 @@ export class WorldScene extends Phaser.Scene {
       [15, 13, 0.26, 0.12, 'fish'],
       [19, 15, -0.28, 0.14, 'fish'],
       [21, 12, 0.20, -0.18, 'fish'],
-      // Silverbrook River
+      // Silverbrook River (Highland springhead -> Homestead -> South Meadow outflow)
+      [115, 34, -0.16, 0.26, 'fish'],
       [104, 58, -0.22, 0.22, 'fish'],
       [90, 65, -0.24, 0.20, 'fish'],
       [74, 75, -0.22, 0.24, 'fish'],
       [56, 88, -0.20, 0.24, 'fish'],
+      [33, 127, -0.18, 0.26, 'fish'],
+      [25, 139, -0.20, 0.24, 'fish'],
       // Step 79 South Nature Park Circular Pond (koi & golden pond fish swimming underneath the bridge)
       ...NATURE_PARK_KOI_SEEDS,
     ];
@@ -4352,6 +4380,48 @@ export class WorldScene extends Phaser.Scene {
     };
   }
 
+  public teleportAfterHouseExit(tileX: number, tileY: number): void {
+    const safe = this.mapSystem.findNearestWalkableTile(tileX, tileY);
+    const nextX = safe.snapped
+      ? safe.tileX
+      : Math.max(this.mapSystem.minX, Math.min(this.mapSystem.maxX, tileX));
+    const nextY = safe.snapped
+      ? safe.tileY
+      : Math.max(this.mapSystem.minY, Math.min(this.mapSystem.maxY, tileY));
+
+    this.playerTileX = nextX;
+    this.playerTileY = nextY;
+    this.lastValidWalkableX = nextX;
+    this.lastValidWalkableY = nextY;
+    this.playerDirection = 'down';
+    this.isMoving = false;
+    this.smoothMoveX = 0;
+    this.smoothMoveY = 0;
+    this.wasMovingLastFrame = false;
+    this.localJumpStartedAt = 0;
+    this.lastEmittedTargetId = null;
+    this.forceCullNextFrame = true;
+
+    const wp = MapSystem.tileToWorld(nextX, nextY);
+    if (this.playerSprite) {
+      this.playerSprite.setPosition(wp.x, wp.y + 16);
+      this.playerSprite.setDepth((nextX + nextY) * 100 + 52);
+      this.playerSprite.setFrame(this.getDirectionRowOffset('down'));
+      this.syncLayerTransformsToBase(
+        this.playerClothingLayerSlots,
+        this.playerSprite,
+        (nextX + nextY) * 100 + 52
+      );
+    }
+    this.playerNameText?.setPosition(Math.round(wp.x), Math.round(wp.y - 32));
+    if (this.cameras?.main) {
+      this.camFollowX = wp.x;
+      this.camFollowY = wp.y;
+      this.cameras.main.centerOn(wp.x, wp.y);
+    }
+    this.checkNearbyInteractions();
+  }
+
   private createPlayer(): void {
     // Safety walkability check so saved player coordinates never spawn inside water, cliffs, trees, or structures
     const safeSpawn = this.mapSystem.findNearestWalkableTile(this.playerTileX, this.playerTileY);
@@ -4512,6 +4582,7 @@ export class WorldScene extends Phaser.Scene {
         const layerSprite = this.add.sprite(baseSprite.x, baseSprite.y, desiredTex, frameIndex);
         layerSprite.setOrigin(0.5, 0.90);
         layerSprite.setScale(baseSprite.scaleX, baseSprite.scaleY);
+        layerSprite.setVisible(baseSprite.visible);
         layerMap[slot] = layerSprite;
       } else if (existing.texture.key !== desiredTex) {
         existing.setTexture(desiredTex, frameIndex);
@@ -4640,6 +4711,13 @@ export class WorldScene extends Phaser.Scene {
         lastSeatedBenchId: null,
       };
       this.remotePlayerSprites.set(id, entry);
+    }
+    if (peer.interiorHouseId) {
+      entry.sprite.setVisible(false);
+      entry.toolSprite.setVisible(false);
+      entry.nameText.setVisible(false);
+      this.remotePlayerShadows.get(id)?.setVisible(false);
+      this.syncLayerTransformsToBase(entry.clothingLayers, entry.sprite, 0);
     }
     return entry;
   }
@@ -5715,10 +5793,12 @@ export class WorldScene extends Phaser.Scene {
 
         if (clickedBuilding) {
           const isPathTile = isDecorativePathType(clickedBuilding.type);
-          const isExplicitManageGesture =
+          const isForceManageGesture =
             pointer.rightButtonDown() ||
-            Boolean((pointer.event as MouseEvent | undefined)?.shiftKey) ||
-            Math.hypot(this.playerTileX - clickedBuilding.tileX, this.playerTileY - clickedBuilding.tileY) <= 0.95;
+            Boolean((pointer.event as MouseEvent | undefined)?.shiftKey);
+          const isExplicitManageGesture =
+            isForceManageGesture ||
+            Math.hypot(this.playerTileX - clickedBuilding.tileX, this.playerTileY - clickedBuilding.tileY) <= 1.38;
 
           // For walkable decorative paths, left-click ahead lets the player walk naturally along the path;
           // right-click, Shift+click, or tapping right beside/under your feet opens Move / Rotate / Dismantle.
@@ -5728,16 +5808,16 @@ export class WorldScene extends Phaser.Scene {
               this.playerTileY - (clickedBuilding.tileY + clickedBuilding.height / 2)
             );
             if (dist <= 3.5) {
-              if (clickedBuilding.type === 'wooden_mailbox') {
-                SoundSynth.playSuccess();
-                this.onOpenMailbox?.(clickedBuilding);
-                return;
-              }
               const isOwner = this.buildingSystem.isPersonalBuilding(
                 clickedBuilding,
                 this.networkSystem.localPlayerId || undefined,
                 this.playerProfile.name
               );
+              if (clickedBuilding.type === 'wooden_mailbox' && !(isOwner && isForceManageGesture)) {
+                SoundSynth.playSuccess();
+                this.onOpenMailbox?.(clickedBuilding);
+                return;
+              }
               if (!isOwner) {
                 this.spawnFloatingText(
                   clickedBuilding.tileX,
@@ -5770,10 +5850,13 @@ export class WorldScene extends Phaser.Scene {
             const isOwner = Boolean(
               effectiveUid && (plotOwner ? plotOwner.ownerId === effectiveUid : clickedCrop.ownerId === effectiveUid)
             );
+            const canCooperativeWater = Boolean(
+              !isOwner && plotOwner && clickedCrop.stage < 4 && !clickedCrop.wateredToday
+            );
             const spec = getCropById(clickedCrop.cropId);
             if (isOwner && clickedCrop.stage >= 4) {
               void this.triggerCropHarvest(clickedCrop);
-            } else if (isOwner && !clickedCrop.wateredToday) {
+            } else if ((isOwner || canCooperativeWater) && clickedCrop.stage < 4 && !clickedCrop.wateredToday) {
               void this.triggerCropWater(clickedCrop);
             } else if (spec) {
               const pct = Math.round((clickedCrop.growthProgressRatio || 0) * 100);
@@ -7682,6 +7765,27 @@ export class WorldScene extends Phaser.Scene {
     return true;
   }
 
+  public openManageForBuilding(buildingId: string): boolean {
+    const target = this.buildingSystem?.buildings.find((b) => b.id === buildingId);
+    if (!target) return false;
+    const isOwner = this.buildingSystem.isPersonalBuilding(
+      target,
+      this.networkSystem.localPlayerId || undefined,
+      this.playerProfile.name
+    );
+    if (!isOwner) return false;
+    SoundSynth.playRustle();
+    this.onSelectPlacedBuilding?.(target);
+    return true;
+  }
+
+  public openNearbyFarmPlotModal(): boolean {
+    if (!this.nearbyFarmPlot || !this.onSelectFarmPlot) return false;
+    SoundSynth.playRustle();
+    this.onSelectFarmPlot(this.nearbyFarmPlot);
+    return true;
+  }
+
   public triggerInteraction(): void {
     if (this.isGathering) return;
 
@@ -7764,7 +7868,20 @@ export class WorldScene extends Phaser.Scene {
       return;
     }
 
-    // 3B. Placed Building check (Mailbox, Storage, Cottage, Fence, Lantern, Campfire)
+    // 3B. Personal/Visitor House Front Door Entry (takes priority over generic house manage unless standing closer to mailbox/storage)
+    const placedIsUtilityCloser =
+      this.nearbyPlacedBuilding &&
+      (this.nearbyPlacedBuilding.type === 'wooden_mailbox' ||
+        this.nearbyPlacedBuilding.type === 'storage_box') &&
+      this.nearbyPlacedBuildingDist < this.nearbyEnterableHouseDist;
+
+    if (this.nearbyEnterableHouse && !placedIsUtilityCloser) {
+      SoundSynth.playRustle();
+      this.onRequestEnterHouse?.(this.nearbyEnterableHouse);
+      return;
+    }
+
+    // 3C. Placed Building check (Mailbox, Storage, Cottage, Fence, Lantern, Campfire)
     if (this.nearbyPlacedBuilding) {
       if (this.nearbyPlacedBuilding.type === 'wooden_mailbox') {
         SoundSynth.playSuccess();
@@ -9294,6 +9411,20 @@ export class WorldScene extends Phaser.Scene {
 
     for (const [id, peer] of this.networkSystem.remotePlayers) {
       const entry = this.getOrCreateRemoteSprite(id, peer);
+      const rShadow = this.remotePlayerShadows.get(id);
+
+      // Step 81: Hide indoor peers from outdoor world rendering cleanly
+      if (peer.interiorHouseId) {
+        peer.tileX = peer.targetTileX;
+        peer.tileY = peer.targetTileY;
+        if (entry.sprite.visible) entry.sprite.setVisible(false);
+        if (entry.toolSprite.visible) entry.toolSprite.setVisible(false);
+        if (entry.nameText.visible) entry.nameText.setVisible(false);
+        if (rShadow?.visible) rShadow.setVisible(false);
+        this.syncLayerTransformsToBase(entry.clothingLayers, entry.sprite, 0);
+        continue;
+      }
+
       const prevTileX = peer.tileX;
       const prevTileY = peer.tileY;
 
@@ -9319,7 +9450,6 @@ export class WorldScene extends Phaser.Scene {
       const rBench = peer.seatedBenchId
         ? resolveBenchDef(peer.seatedBenchId, this.buildingSystem.buildings)
         : undefined;
-      const rShadow = this.remotePlayerShadows.get(id);
 
       let targetScreenX = rx;
       let targetScreenY = ry + 16;
@@ -9721,11 +9851,24 @@ export class WorldScene extends Phaser.Scene {
   private emitInteractionPrompt(
     prompt: { type: string; title: string; subtitle: string; actionKey: string; targetId: string } | null
   ): void {
-    const nextId = prompt ? prompt.targetId : null;
+    const manageable =
+      prompt &&
+      prompt.type !== 'building_manage' &&
+      prompt.type !== 'decor_manage' &&
+      this.nearbyManageableBuilding
+        ? {
+            id: this.nearbyManageableBuilding.id,
+            title:
+              getModularBuildingSpec(this.nearbyManageableBuilding.type).shortName ||
+              getModularBuildingSpec(this.nearbyManageableBuilding.type).title,
+            isGate: isFenceGateType(this.nearbyManageableBuilding.type),
+          }
+        : null;
+    const nextId = prompt ? `${prompt.targetId}|${manageable?.id || ''}` : null;
     if (nextId === this.lastEmittedTargetId) return;
     this.lastEmittedTargetId = nextId;
     if (this.onInteractionChange) {
-      this.onInteractionChange(prompt);
+      this.onInteractionChange(prompt ? { ...prompt, manageBuilding: manageable } : null);
     }
   }
 
@@ -9811,20 +9954,31 @@ export class WorldScene extends Phaser.Scene {
       };
     }
 
-    // D. Nearby Personal Placed Buildings, Interactive Mailboxes & Fence Gates
+    // D. Nearby Personal Placed Buildings, House Doors, Interactive Mailboxes & Fence Gates
     this.isNearCampfire = false;
     this.nearbyStorageChest = null;
     this.nearbyPlacedBuilding = null;
+    this.nearbyEnterableHouse = null;
     this.nearbyNonSolidDecor = null;
     this.nearbyGateBuilding = null;
+    this.nearbyManageableBuilding = null;
     let closestGateDist = Number.POSITIVE_INFINITY;
     let closestPlacedDist = Number.POSITIVE_INFINITY;
+    let closestHouseDoorDist = Number.POSITIVE_INFINITY;
     let closestNonSolidDist = Number.POSITIVE_INFINITY;
+    let closestManageableDist = Number.POSITIVE_INFINITY;
     for (const b of this.buildingSystem.buildings) {
       const centerX = b.tileX + b.width / 2;
       const centerY = b.tileY + b.height / 2;
       const dist = Math.hypot(ptx - centerX, pty - centerY);
       const radius = Math.max(1.85, Math.max(b.width, b.height) * 0.72);
+      if (isHouseType(b.type)) {
+        const doorCheck = isPlayerNearHouseDoor(b, ptx, pty);
+        if (doorCheck.near && doorCheck.distance < closestHouseDoorDist) {
+          closestHouseDoorDist = doorCheck.distance;
+          this.nearbyEnterableHouse = b;
+        }
+      }
       if (dist <= radius) {
         const isMine = this.buildingSystem.isPersonalBuilding(
           b,
@@ -9839,8 +9993,13 @@ export class WorldScene extends Phaser.Scene {
           this.nearbyGateBuilding = b;
         }
         const bSpec = getModularBuildingSpec(b.type);
+        const isNonSolidOnly = Boolean(bSpec.isNonSolid && bSpec.isInteractive === false);
+        if (isMine && (!isNonSolidOnly || dist <= 1.38) && dist < closestManageableDist) {
+          closestManageableDist = dist;
+          this.nearbyManageableBuilding = b;
+        }
         const allowAutoWalkPrompt =
-          !isSeatableBuildingType(b.type) && !(bSpec.isNonSolid && bSpec.isInteractive === false);
+          !isSeatableBuildingType(b.type) && !isNonSolidOnly;
         if ((isMine || b.type === 'wooden_mailbox') && allowAutoWalkPrompt && dist < closestPlacedDist) {
           closestPlacedDist = dist;
           this.nearbyPlacedBuilding = b;
@@ -9849,12 +10008,14 @@ export class WorldScene extends Phaser.Scene {
           } else {
             this.nearbyStorageChest = null;
           }
-        } else if (isMine && bSpec.isNonSolid && bSpec.isInteractive === false && dist <= 1.28 && dist < closestNonSolidDist) {
+        } else if (isMine && isNonSolidOnly && dist <= 1.38 && dist < closestNonSolidDist) {
           closestNonSolidDist = dist;
           this.nearbyNonSolidDecor = b;
         }
       }
     }
+    this.nearbyEnterableHouseDist = closestHouseDoorDist;
+    this.nearbyPlacedBuildingDist = closestPlacedDist;
 
     // E. Nearby Resource Node, All 2-Seater Fixed/Placed Benches, Zone Signposts, Farming Plots & Step 60 Wildlife/Mushrooms
     const nearbyNode = this.resourceSystem.getNearbyNode(ptx, pty, 1.65);
@@ -9874,6 +10035,7 @@ export class WorldScene extends Phaser.Scene {
       }
     }
     this.updateNearbyWaterPrompt();
+    this.updateNearbyFarmPlotHudInfo();
 
     this.nearbyServerWildlife = null;
     let bestWildlifeDist = 2.75;
@@ -9903,9 +10065,13 @@ export class WorldScene extends Phaser.Scene {
 
     this.nearbyHarvestCrop = null;
     this.nearbyDryCrop = null;
+    this.nearbyDryCropIsHelper = false;
     const effectiveCropUid = this.networkSystem.localPlayerId || this.playerProfile.name;
     let bestHarvestDist = 1.65;
-    let bestDryDist = 1.65;
+    let bestOwnDryDist = 1.65;
+    let bestHelperDryDist = 1.65;
+    let bestOwnDryCrop: PlantedCropTileState | null = null;
+    let bestHelperDryCrop: PlantedCropTileState | null = null;
     for (const entry of this.cropTileVisuals.values()) {
       const c = entry.state;
       const plot = getFarmPlotAtTile(c.tx, c.ty);
@@ -9913,15 +10079,26 @@ export class WorldScene extends Phaser.Scene {
       const isMineCrop = Boolean(
         effectiveCropUid && (plotOwner ? plotOwner.ownerId === effectiveCropUid : c.ownerId === effectiveCropUid)
       );
-      if (!isMineCrop) continue;
       const d = Math.hypot(ptx - c.tx, pty - c.ty);
-      if (c.stage >= 4 && d <= bestHarvestDist) {
+      if (isMineCrop && c.stage >= 4 && d <= bestHarvestDist) {
         bestHarvestDist = d;
         this.nearbyHarvestCrop = c;
-      } else if (c.stage < 4 && !c.wateredToday && d <= bestDryDist) {
-        bestDryDist = d;
-        this.nearbyDryCrop = c;
+      } else if (c.stage < 4 && !c.wateredToday) {
+        if (isMineCrop && d <= bestOwnDryDist) {
+          bestOwnDryDist = d;
+          bestOwnDryCrop = c;
+        } else if (!isMineCrop && plotOwner && d <= bestHelperDryDist) {
+          bestHelperDryDist = d;
+          bestHelperDryCrop = c;
+        }
       }
+    }
+    if (bestOwnDryCrop) {
+      this.nearbyDryCrop = bestOwnDryCrop;
+      this.nearbyDryCropIsHelper = false;
+    } else if (bestHelperDryCrop) {
+      this.nearbyDryCrop = bestHelperDryCrop;
+      this.nearbyDryCropIsHelper = true;
     }
 
     if (this.activeSeedItemId) {
@@ -10014,7 +10191,7 @@ export class WorldScene extends Phaser.Scene {
         title: '💧 ရွာရေတွင်း (Water Well)',
         subtitle:
           waterMax <= 0
-            ? 'စိုက်ပျိုးမြေကွက် ဝယ်ယူပြီးမှ ရေခပ်နိုင်မည်'
+            ? '💧 ရေခပ်၍မရသေးပါ'
             : waterUnits >= waterMax
             ? `ရေပုံးပြည့်နေပါသည် (${waterUnits}/${waterMax})`
             : `ရေခပ်ရန် [E] (${waterUnits}/${waterMax})`,
@@ -10070,12 +10247,44 @@ export class WorldScene extends Phaser.Scene {
     } else if (this.nearbyDryCrop) {
       const crop = this.nearbyDryCrop;
       const spec = getCropById(crop.cropId);
+      const cropPlot = getFarmPlotAtTile(crop.tx, crop.ty);
+      const cropOwnerLabel =
+        (cropPlot ? this.buildingSystem.farmPlotOwners[cropPlot.id]?.ownerName : undefined) ||
+        crop.ownerName ||
+        'အခြားသူ';
       this.emitInteractionPrompt({
         type: 'crop_water',
-        title: spec ? `💧 ${spec.nameMy} ရေလောင်းမည်` : '💧 အပင်ရေလောင်းမည်',
-        subtitle: 'ယနေ့ ရေမလောင်းရသေးပါ — [E] နှိပ်ပါ',
+        title: this.nearbyDryCropIsHelper
+          ? spec
+            ? `💧 ${spec.nameMy} ရေလောင်းကူညီရန်`
+            : '💧 ရေလောင်းကူညီရန်'
+          : spec
+          ? `💧 ${spec.nameMy} ရေလောင်းမည်`
+          : '💧 အပင်ရေလောင်းမည်',
+        subtitle: this.nearbyDryCropIsHelper
+          ? `${cropOwnerLabel} ၏ စိုက်ခင်း — [E] နှိပ်ပါ`
+          : 'ယနေ့ ရေမလောင်းရသေးပါ — [E] နှိပ်ပါ',
         actionKey: 'E',
-        targetId: `crop_water_${crop.key}_${crop.stage}`,
+        targetId: `crop_water_${crop.key}_${crop.stage}_${this.nearbyDryCropIsHelper ? 'help' : 'own'}`,
+      });
+    } else if (
+      this.nearbyEnterableHouse &&
+      !(
+        this.nearbyPlacedBuilding &&
+        (this.nearbyPlacedBuilding.type === 'wooden_mailbox' ||
+          this.nearbyPlacedBuilding.type === 'storage_box') &&
+        closestPlacedDist < closestHouseDoorDist
+      )
+    ) {
+      const house = this.nearbyEnterableHouse;
+      const bSpec = getModularBuildingSpec(house.type);
+      const ownerDisplay = (house.placedBy || 'ပိုင်ရှင်').trim() || 'ပိုင်ရှင်';
+      this.emitInteractionPrompt({
+        type: 'house_enter',
+        title: bSpec.shortName || bSpec.title,
+        subtitle: `🚪 အိမ်ထဲဝင်ရန် (${ownerDisplay})`,
+        actionKey: 'E',
+        targetId: `house_enter_${house.id}`,
       });
     } else if (this.nearbyPlacedBuilding) {
       const b = this.nearbyPlacedBuilding;
@@ -10734,6 +10943,7 @@ export class WorldScene extends Phaser.Scene {
       this.emitSelectiveWateringState();
     }
     this.updateNearbyWaterPrompt();
+    this.updateNearbyFarmPlotHudInfo();
   }
 
   private updateCropVisualAnimations(time: number): void {
@@ -10985,11 +11195,38 @@ export class WorldScene extends Phaser.Scene {
       maxWaterUnits: this.networkSystem?.playerMaxWaterUnits ?? 0,
     });
     const nextKey = prompt
-      ? `${prompt.plotId}|${prompt.dryCount}|${prompt.plantedCount}|${prompt.availableWater}|${prompt.maxWater}`
+      ? `${prompt.plotId}|${prompt.isOwner ? 1 : 0}|${prompt.dryCount}|${prompt.plantedCount}|${prompt.availableWater}|${prompt.maxWater}`
       : 'none';
     if (nextKey !== this.lastNearbyWaterPromptKey) {
       this.lastNearbyWaterPromptKey = nextKey;
       this.onNearbyWaterPromptChange?.(prompt);
+    }
+  }
+
+  private updateNearbyFarmPlotHudInfo(): void {
+    if (!this.onNearbyFarmPlotHudChange) return;
+    const effectiveUid = this.networkSystem?.localPlayerId || this.playerProfile?.name;
+    const activeDayKey =
+      this.atmosphereSystem?.getCurrentClockSnapshot().rainDayKey ||
+      this.networkSystem?.worldClock?.rainDayKey ||
+      '';
+    const info = computeFarmPlotHudInfo({
+      plot: this.nearbyFarmPlot,
+      effectiveUid,
+      farmPlotOwners: this.buildingSystem?.farmPlotOwners,
+      farmCropTiles: this.networkSystem?.farmCropTiles,
+      waterRecord: this.nearbyFarmPlot
+        ? this.networkSystem?.farmPlotWaterState?.[this.nearbyFarmPlot.id]
+        : undefined,
+      activeDayKey,
+      purchaseLocked: FARM_PLOT_PURCHASES_LOCKED,
+    });
+    const nextKey = info
+      ? `${info.plotId}|${info.ownerId || 'free'}|${info.ownerName || ''}|${info.plantedCount}|${info.dryCount}|${info.readyCount}|${info.isWateredToday ? 1 : 0}`
+      : 'none';
+    if (nextKey !== this.lastNearbyFarmPlotHudKey) {
+      this.lastNearbyFarmPlotHudKey = nextKey;
+      this.onNearbyFarmPlotHudChange(info);
     }
   }
 
@@ -11136,6 +11373,7 @@ export class WorldScene extends Phaser.Scene {
       this.stowWaterBucket();
     }
     this.selectiveWateringActive = enabled;
+    this.activeWateringPlotId = enabled && preselectPlotId ? preselectPlotId : null;
     this.selectedWaterTiles.clear();
     this.placementCooldown = Date.now() + 220;
 
@@ -11143,7 +11381,7 @@ export class WorldScene extends Phaser.Scene {
       const avail = Math.max(0, this.networkSystem?.playerWaterUnits ?? 0);
       if (avail > 0) {
         const plot = FARM_PLOTS.find((p) => p.id === preselectPlotId);
-        const ownedDry = this.getOwnedCropStatesList()
+        const plotDry = this.getWaterableCropStatesList(preselectPlotId)
           .filter((c) => {
             if (c.stage >= 4 || c.wateredToday) return false;
             if (!plot) return c.plotId === preselectPlotId;
@@ -11156,7 +11394,7 @@ export class WorldScene extends Phaser.Scene {
             );
           })
           .sort((a, b) => a.ty - b.ty || a.tx - b.tx);
-        for (const c of ownedDry.slice(0, avail)) {
+        for (const c of plotDry.slice(0, avail)) {
           this.selectedWaterTiles.set(`${c.tx},${c.ty}`, { tx: c.tx, ty: c.ty });
         }
       }
@@ -11175,17 +11413,24 @@ export class WorldScene extends Phaser.Scene {
     this.emitSelectiveWateringState();
   }
 
-  private getOwnedCropStatesList(): PlantedCropTileState[] {
-    const effectiveUid = this.networkSystem?.localPlayerId || this.playerProfile?.name;
+  private getWaterableCropStatesList(focusPlotId?: string | null): PlantedCropTileState[] {
     const owners = this.buildingSystem?.farmPlotOwners || {};
     const map = this.networkSystem?.farmCropTiles || {};
     const list: PlantedCropTileState[] = [];
+    const targetPlotId = focusPlotId ?? this.activeWateringPlotId;
     for (const crop of Object.values(map)) {
       if (!crop) continue;
       const plot = getFarmPlotAtTile(crop.tx, crop.ty);
-      const plotOwner = plot ? owners[plot.id] : undefined;
-      const isMine = Boolean(effectiveUid && (plotOwner ? plotOwner.ownerId === effectiveUid : crop.ownerId === effectiveUid));
-      if (isMine) list.push(crop);
+      if (!plot) continue;
+      const plotOwner = owners[plot.id];
+      if (!plotOwner) continue;
+      if (targetPlotId && plot.id !== targetPlotId) {
+        // Always include player's own crops OR focused neighbor plot crops
+        const effectiveUid = this.networkSystem?.localPlayerId || this.playerProfile?.name;
+        const isMine = Boolean(effectiveUid && plotOwner.ownerId === effectiveUid);
+        if (!isMine) continue;
+      }
+      list.push(crop);
     }
     return list;
   }
@@ -11193,8 +11438,8 @@ export class WorldScene extends Phaser.Scene {
   private emitSelectiveWateringState(): void {
     const currentWater = Math.max(0, this.networkSystem?.playerWaterUnits ?? 0);
     const maxCapacity = Math.max(0, this.networkSystem?.playerMaxWaterUnits ?? 0);
-    const ownedCrops = this.getOwnedCropStatesList();
-    const plantedCount = ownedCrops.length;
+    const waterableCrops = this.getWaterableCropStatesList(this.activeWateringPlotId);
+    const plantedCount = waterableCrops.length;
 
     // Prune selections that are no longer valid dry crops or exceed water
     for (const [k, pos] of Array.from(this.selectedWaterTiles.entries())) {
@@ -11256,8 +11501,8 @@ export class WorldScene extends Phaser.Scene {
       g.strokePath();
     };
 
-    const ownedCrops = this.getOwnedCropStatesList();
-    for (const c of ownedCrops) {
+    const waterableCrops = this.getWaterableCropStatesList(this.activeWateringPlotId);
+    for (const c of waterableCrops) {
       const key = `${c.tx},${c.ty}`;
       if (c.stage >= 4) {
         drawIsoTile(c.tx, c.ty, 0xfde047, 0.08, 0xfde047, 0.36, 1.5);
@@ -11274,7 +11519,6 @@ export class WorldScene extends Phaser.Scene {
   private handleSelectiveWaterTileClick(tx: number, ty: number): void {
     const key = `${tx},${ty}`;
     const crop = this.cropTileVisuals.get(key)?.state || this.networkSystem?.farmCropTiles?.[key];
-    const effectiveUid = this.networkSystem?.localPlayerId || this.playerProfile?.name;
     const plot = getFarmPlotAtTile(tx, ty);
     const plotOwner = plot ? this.buildingSystem?.farmPlotOwners?.[plot.id] : undefined;
 
@@ -11284,10 +11528,9 @@ export class WorldScene extends Phaser.Scene {
       return;
     }
 
-    const isOwner = Boolean(effectiveUid && (plotOwner ? plotOwner.ownerId === effectiveUid : crop.ownerId === effectiveUid));
-    if (!isOwner) {
+    if (!plot || !plotOwner) {
       SoundSynth.playRustle();
-      this.spawnFloatingText(tx, ty, 'သင်ပိုင်ဆိုင်သော မြေကွက်မဟုတ်ပါ', '#f87171');
+      this.spawnFloatingText(tx, ty, 'ပိုင်ဆိုင်သူရှိသော မြေကွက်အတွင်း၌သာ ရေလောင်းနိုင်ပါသည်', '#f87171');
       return;
     }
 

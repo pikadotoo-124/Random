@@ -20,6 +20,7 @@ import {
 } from './types';
 import { CROP_CATALOG_LIST } from './farming/cropCatalog';
 import { NATURE_PARK_BOUNDS } from './data/NatureParkConfig';
+import { INTERIOR_FURNITURE_CATALOG, INTERIOR_FURNITURE_TYPES } from './data/HouseInteriorCatalog';
 
 export const MAP_CONFIG = {
   MIN_X: -64,
@@ -1206,6 +1207,24 @@ export const ITEMS: Record<ItemId, ItemDefinition> = {
     maxStack: 99,
   },
   ...(Object.fromEntries(
+    INTERIOR_FURNITURE_TYPES.map((furnType) => {
+      const spec = INTERIOR_FURNITURE_CATALOG[furnType];
+      return [
+        furnType,
+        {
+          id: furnType,
+          name: spec.title,
+          category: 'building' as const,
+          description: spec.description,
+          icon: spec.icon,
+          sellPrice: spec.sellPrice,
+          buyPrice: spec.buyPrice,
+          maxStack: 20,
+        } satisfies ItemDefinition,
+      ];
+    })
+  ) as Record<string, ItemDefinition>),
+  ...(Object.fromEntries(
     CROP_CATALOG_LIST.flatMap((crop) => [
       [
         crop.seedItemId,
@@ -1311,6 +1330,11 @@ export const MERCHANT_CATALOG: ShopCatalogEntry[] = [
   { id: 'path_dirt_natural', price: 6, category: 'decoration' },
   { id: 'path_stone_rustic', price: 10, category: 'decoration' },
   { id: 'path_wood_walkway', price: 12, category: 'decoration' },
+  ...INTERIOR_FURNITURE_TYPES.map((furnType) => ({
+    id: furnType as ItemId,
+    price: INTERIOR_FURNITURE_CATALOG[furnType].buyPrice,
+    category: 'decoration' as const,
+  })),
 
   // 3. Garden & Plants (Flowers, Trees, Bushes, Garden Pebbles & Flower Baskets)
   { id: 'decor_flower_pot', price: 15, category: 'garden_plants' },
@@ -1594,6 +1618,25 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
       { item: 'fiber', quantity: 1 },
     ],
   },
+  ...INTERIOR_FURNITURE_TYPES.map((furnType): CraftingRecipe => {
+    const spec = INTERIOR_FURNITURE_CATALOG[furnType];
+    const largePiece =
+      furnType === 'furn_bed_cozy' ||
+      furnType === 'furn_sofa_cozy' ||
+      furnType === 'furn_bookshelf' ||
+      furnType === 'furn_fireplace' ||
+      furnType === 'furn_cabinet_oak';
+    return {
+      id: `craft_${furnType}`,
+      resultItem: furnType,
+      resultCount: 1,
+      ingredients: spec.craftIngredients.map((ing) => ({
+        item: ing.itemId,
+        quantity: ing.quantity,
+      })),
+      ...(largePiece ? { requiresWorkbench: true } : {}),
+    };
+  }),
 ];
 
 export const ZONES: ZoneDefinition[] = [

@@ -16,6 +16,7 @@ import {
   WEST_LAGOON_CONFIG,
   ZONES,
 } from '../constants';
+import { HOMESTEAD_PARCELS } from '../data/HomesteadParcels';
 import { isTileInNaturePark, NATURE_PARK_BOUNDS, NATURE_PARK_POND_SPEC } from '../data/NatureParkConfig';
 import { TileType, ZoneDefinition } from '../types';
 
@@ -485,28 +486,82 @@ export class MapSystem {
       }
     }
 
-    // 5. Silverbrook Creek flowing naturally from Farming District side (38, 114) across Build Zone -> (114, 54)
-    // Preserves the exact corridor, all bridges, Overlook Pier (88..91, 69), fishing spot (89, 68), and all 5 Farm Plots.
+    // 5. Silverbrook Creek flowing continuously downhill from NE Mountain Foothill Springhead (116.2, 13.5)
+    // across Homestead District (114, 54 -> 38, 118.065) into South Meadow Pond (20.5, 153.5).
+    // Preserves the exact Homestead corridor, Overlook Pier (88..91, 69), fishing spot (89, 68),
+    // all 5 Farm Plots, all 23 Homestead Parcels, Town Center, and South Nature Park.
     const riverSamples: Array<{
       x: number;
       y: number;
       prog: number;
       legacyProg: number;
+      widthFactor: number;
       tx: number;
       ty: number;
       curvature: number;
     }> = [];
-    const RIVER_SAMPLES = 360;
-    for (let i = 0; i <= RIVER_SAMPLES; i++) {
-      const legacyProg = i / RIVER_SAMPLES;
-      const prog = 1 - legacyProg;
+
+    const UPPER_SAMPLES = 150;
+    const MID_SAMPLES = 360;
+    const LOWER_SAMPLES = 140;
+
+    // Segment A: Highland Springhead (116.2, 13.5) -> Homestead NE Entry (114, 54)
+    for (let i = 0; i < UPPER_SAMPLES; i++) {
+      const t = i / UPPER_SAMPLES;
+      const x = 116.2 - 2.2 * t + Math.sin(t * Math.PI * 2.0) * 0.85;
+      const y = 13.5 + 40.5 * t;
+      riverSamples.push({
+        x,
+        y,
+        prog: 0,
+        legacyProg: t * 0.35,
+        widthFactor: 0.78 + 0.22 * t,
+        tx: -0.05,
+        ty: 0.99,
+        curvature: 0,
+      });
+    }
+
+    // Segment B: Legacy Homestead Corridor (114, 54) -> (38, 118.065)
+    for (let i = 0; i <= MID_SAMPLES; i++) {
+      const legacyProg = i / MID_SAMPLES;
       const x = 114 - legacyProg * 76 + Math.sin(legacyProg * Math.PI * 5.0) * 0.95;
       const y = 54 + legacyProg * 60 + Math.sin(legacyProg * 14) * 3.5 + Math.sin(legacyProg * 27 + 0.65) * 0.9;
-      riverSamples.push({ x, y, prog, legacyProg, tx: 0.78, ty: -0.62, curvature: 0 });
+      riverSamples.push({
+        x,
+        y,
+        prog: 0,
+        legacyProg,
+        widthFactor: 1.0,
+        tx: -0.78,
+        ty: 0.62,
+        curvature: 0,
+      });
     }
+
+    // Segment C: Farming South Outflow (38, 118.065) -> South Meadow Pond (20.5, 153.5)
+    const midEnd = riverSamples[riverSamples.length - 1];
+    for (let i = 1; i <= LOWER_SAMPLES; i++) {
+      const u = i / LOWER_SAMPLES;
+      const x = midEnd.x + (20.5 - midEnd.x) * u + Math.sin(u * Math.PI * 2.0) * 1.8;
+      const y = midEnd.y + (153.5 - midEnd.y) * u - Math.sin(u * Math.PI) * 1.6;
+      riverSamples.push({
+        x,
+        y,
+        prog: 0,
+        legacyProg: 1.0 + u * 0.4,
+        widthFactor: 0.96 + 0.14 * u,
+        tx: -0.45,
+        ty: 0.89,
+        curvature: 0,
+      });
+    }
+
+    const totalSamples = Math.max(1, riverSamples.length - 1);
     for (let i = 0; i < riverSamples.length; i++) {
-      const downstream = riverSamples[Math.max(0, i - 2)];
-      const upstream = riverSamples[Math.min(riverSamples.length - 1, i + 2)];
+      riverSamples[i].prog = i / totalSamples;
+      const upstream = riverSamples[Math.max(0, i - 2)];
+      const downstream = riverSamples[Math.min(riverSamples.length - 1, i + 2)];
       const dx = downstream.x - upstream.x;
       const dy = downstream.y - upstream.y;
       const len = Math.hypot(dx, dy) || 1;
@@ -514,21 +569,35 @@ export class MapSystem {
       riverSamples[i].ty = dy / len;
     }
     for (let i = 0; i < riverSamples.length; i++) {
-      const upstream = riverSamples[Math.min(riverSamples.length - 1, i + 6)];
-      const downstream = riverSamples[Math.max(0, i - 6)];
+      const upstream = riverSamples[Math.max(0, i - 6)];
+      const downstream = riverSamples[Math.min(riverSamples.length - 1, i + 6)];
       riverSamples[i].curvature = upstream.tx * downstream.ty - upstream.ty * downstream.tx;
     }
 
-    const cascadeCenters = [0.22, 0.44, 0.64, 0.85];
+    const cascadeCenters = [0.06, 0.19, 0.38, 0.56, 0.74, 0.90];
 
     const isInsideProtectedFarmPlot = (wx: number, wy: number): boolean =>
       FARM_PLOTS.some(
         (p) => wx >= p.bounds.minX - 1 && wx <= p.bounds.maxX + 1 && wy >= p.bounds.minY - 1 && wy <= p.bounds.maxY + 1
       );
+    const isInsideProtectedHomesteadParcel = (wx: number, wy: number): boolean =>
+      HOMESTEAD_PARCELS.some(
+        (p) => wx >= p.bounds.minX && wx <= p.bounds.maxX && wy >= p.bounds.minY && wy <= p.bounds.maxY
+      );
+    const isProtectedTownOrPark = (wx: number, wy: number): boolean =>
+      (wx >= TOWN_PROTECTED_BOUNDS.minX &&
+        wx <= TOWN_PROTECTED_BOUNDS.maxX &&
+        wy >= TOWN_PROTECTED_BOUNDS.minY &&
+        wy <= TOWN_PROTECTED_BOUNDS.maxY) ||
+      isTileInNaturePark(wx, wy) ||
+      (wx === 28 && wy === 145);
 
-    for (let wy = 46; wy <= Math.min(this.maxY, 119); wy++) {
-      for (let wx = 32; wx <= this.maxX; wx++) {
+    for (let wy = 12; wy <= Math.min(this.maxY, 159); wy++) {
+      for (let wx = 14; wx <= this.maxX; wx++) {
         if (isInsideProtectedFarmPlot(wx, wy)) continue;
+        if (isInsideProtectedHomesteadParcel(wx, wy)) continue;
+        if (isProtectedTownOrPark(wx, wy)) continue;
+        if (this.getTile(wx, wy) === 'cliff') continue;
 
         let minDistSq = Infinity;
         let closestIdx = 0;
@@ -553,7 +622,10 @@ export class MapSystem {
         const shoreWiggle =
           Math.sin(wx * 0.39 - wy * 0.33) * 0.22 +
           Math.cos(wx * 0.24 + wy * 0.41) * 0.16;
-        const riverHalfWidth = Math.max(1.58, Math.min(3.25, 2.34 + widthWave + shoreWiggle));
+        const riverHalfWidth = Math.max(
+          1.45,
+          Math.min(3.25, (2.34 + widthWave + shoreWiggle) * s.widthFactor)
+        );
 
         const sideOffset = (wx - s.x) * -s.ty + (wy - s.y) * s.tx;
         const isInnerBend = sideOffset * s.curvature > 0;
@@ -843,8 +915,17 @@ export class MapSystem {
     // 10. Natural Narrow Isometric Wooden Bridges across Silverbrook River
     for (let y = 42; y <= 112; y += 14) {
       const minX = y === 112 ? 36 : 40;
+      const maxX = y === 42 ? 118 : 110;
       const bridgeTier: 'main' | 'trail' = y === 70 ? 'main' : 'trail';
-      for (let x = minX; x <= 110; x++) {
+      if (y === 42) {
+        for (let ex = 111; ex <= 118; ex++) {
+          const t = this.getTile(ex, 42);
+          if (t === 'grass' || t === 'sand') {
+            this.carveRoadTile(ex, 42, 'trail');
+          }
+        }
+      }
+      for (let x = minX; x <= maxX; x++) {
         if (this.getTile(x, y) === 'water') {
           this.setTile(x, y, 'bridge');
           this.setCollision(x, y, false);
@@ -934,11 +1015,27 @@ export class MapSystem {
     for (let x = -48; x <= 48; x++) {
       this.carveRoadTile(x, 142, 'trail');
     }
+    for (let x = 14; x <= 36; x++) {
+      if (this.getTile(x, 142) === 'water') {
+        this.setTile(x, 142, 'bridge');
+        this.setCollision(x, 142, false);
+        this.setRoadTier(x, 142, 'trail');
+      }
+    }
 
     // B. South Main Road Extension (x=30..31, y=109..176) + South Meadow Pond spur + South Frontier Avenue
     for (let y = 109; y <= 176; y++) {
       this.carveRoadTile(30, y, 'main');
       this.carveRoadTile(31, y, 'main');
+    }
+    for (let y = 112; y <= 162; y++) {
+      for (const rx of [30, 31]) {
+        if (this.getTile(rx, y) === 'water') {
+          this.setTile(rx, y, 'bridge');
+          this.setCollision(rx, y, false);
+          this.setRoadTier(rx, y, 'main');
+        }
+      }
     }
     for (let x = 27; x <= 29; x++) {
       this.carveRoadTile(x, 156, 'trail');

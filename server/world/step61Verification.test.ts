@@ -425,8 +425,45 @@ function testWateringRainAndGrowthStages(): void {
   assert.equal(stalled.nextCrop.stage, 0, 'Unwatered crop must remain at Stage 0');
   assert.equal(stalled.nextCrop.readyToHarvest, false);
 
-  // Non-owner manual watering rejected
-  const intruderWater = waterSingleCropTile({
+  // Empty tile manual watering rejected
+  const emptyWater = waterSingleCropTile({
+    uid: 'uid_farmer_b',
+    tx: FARM_PLOTS[1].bounds.minX,
+    ty: FARM_PLOTS[1].bounds.minY,
+    owners,
+    crops,
+    clock: clearDay2Clock,
+    nowMs: clearDay2Clock.serverTimeMs,
+  });
+  assert.equal(emptyWater.ok, false);
+  assert.equal(emptyWater.code, 'NO_CROP');
+
+  // Crop inside an unowned plot cannot be watered by another player
+  const unownedKey = `${FARM_PLOTS[1].bounds.minX},${FARM_PLOTS[1].bounds.minY}`;
+  const unownedOwners = { [FARM_PLOTS[0].id]: owners[FARM_PLOTS[0].id] };
+  const unownedWater = waterSingleCropTile({
+    uid: 'uid_farmer_b',
+    tx: FARM_PLOTS[1].bounds.minX,
+    ty: FARM_PLOTS[1].bounds.minY,
+    owners: unownedOwners,
+    crops: {
+      ...crops,
+      [unownedKey]: {
+        ...crops[key],
+        key: unownedKey,
+        plotId: FARM_PLOTS[1].id,
+        tx: FARM_PLOTS[1].bounds.minX,
+        ty: FARM_PLOTS[1].bounds.minY,
+      },
+    },
+    clock: clearDay2Clock,
+    nowMs: clearDay2Clock.serverTimeMs,
+  });
+  assert.equal(unownedWater.ok, false);
+  assert.equal(unownedWater.code, 'NOT_PLOT_OWNER');
+
+  // Step 80: Cooperative neighbor watering on Day 2 succeeds while preserving ownerId & ownerName
+  const helperWater = waterSingleCropTile({
     uid: 'uid_farmer_b',
     tx,
     ty,
@@ -435,23 +472,12 @@ function testWateringRainAndGrowthStages(): void {
     clock: clearDay2Clock,
     nowMs: clearDay2Clock.serverTimeMs,
   });
-  assert.equal(intruderWater.ok, false);
-  assert.equal(intruderWater.code, 'NOT_PLOT_OWNER');
-
-  // Owner manual watering on Day 2 succeeds
-  const manualWater = waterSingleCropTile({
-    uid: 'uid_farmer_a',
-    tx,
-    ty,
-    owners,
-    crops,
-    clock: clearDay2Clock,
-    nowMs: clearDay2Clock.serverTimeMs,
-  });
-  assert.equal(manualWater.ok, true);
-  assert.equal(manualWater.crop?.wateredToday, true);
-  assert.equal(manualWater.crop?.waterSource, 'manual');
-  crops = manualWater.nextCrops;
+  assert.equal(helperWater.ok, true);
+  assert.equal(helperWater.crop?.wateredToday, true);
+  assert.equal(helperWater.crop?.waterSource, 'manual');
+  assert.equal(helperWater.crop?.ownerId, 'uid_farmer_a');
+  assert.equal(helperWater.crop?.ownerName, 'FarmerA');
+  crops = helperWater.nextCrops;
 
   // Duplicate manual watering on same day rejected
   const dupWater = waterSingleCropTile({

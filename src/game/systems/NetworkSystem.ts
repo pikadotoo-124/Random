@@ -19,12 +19,17 @@ import {
   FarmCropTilesMap,
   FarmPlotOwnersMap,
   FarmPlotWaterStateMap,
+  FenceRotation,
+  HouseInteriorPrivacy,
+  HouseInteriorRecord,
+  InteriorFurnitureType,
   InventorySlot,
   ItemId,
   LandParcelsMap,
   MailboxParcel,
   NightMushroomNodeSnapshot,
   PlacedBuilding,
+  PlacedInteriorFurniture,
   PlantedCropTileState,
   PublicPlayerProfile,
   TitleDefinition,
@@ -56,6 +61,7 @@ export interface RemotePlayer {
   seatedSeatIndex?: number;
   acceptsVoiceCalls?: boolean;
   isInVoiceCall?: boolean;
+  interiorHouseId?: string | null;
   color: string;
 }
 
@@ -123,7 +129,13 @@ export type NetworkEventType =
   | 'player_jumped'
   | 'owner_player_activity'
   | 'daily_reward_state'
-  | 'daily_reward_claim_result';
+  | 'daily_reward_claim_result'
+  | 'house_enter_result'
+  | 'house_exit_result'
+  | 'house_interior_sync'
+  | 'house_privacy_updated'
+  | 'house_furniture_rejected'
+  | 'house_evicted';
 
 export interface NetworkEvent {
   type: NetworkEventType;
@@ -410,6 +422,7 @@ export class NetworkSystem {
               seatedSeatIndex: p.seatedSeatIndex,
               acceptsVoiceCalls: p.acceptsVoiceCalls ?? true,
               isInVoiceCall: Boolean(p.isInVoiceCall),
+              interiorHouseId: p.interiorHouseId ?? null,
               color: p.color,
             });
           }
@@ -461,6 +474,7 @@ export class NetworkSystem {
             equippedTitle: player.equippedTitle ?? null,
             acceptsVoiceCalls: player.acceptsVoiceCalls ?? true,
             isInVoiceCall: Boolean(player.isInVoiceCall),
+            interiorHouseId: player.interiorHouseId ?? null,
             color: player.color,
           });
         }
@@ -483,7 +497,7 @@ export class NetworkSystem {
       }
 
       case 's:player_moved': {
-        const { playerId, x, y, direction, isMoving, action, actionTool } = msg.payload;
+        const { playerId, x, y, direction, isMoving, action, actionTool, interiorHouseId } = msg.payload;
         if (playerId === this.localPlayerId) return;
 
         const peer = this.remotePlayers.get(playerId);
@@ -492,6 +506,15 @@ export class NetworkSystem {
           peer.targetTileY = y;
           peer.direction = direction;
           peer.isMoving = isMoving;
+          if ('interiorHouseId' in msg.payload) {
+            const prevHouseId = peer.interiorHouseId ?? null;
+            const nextHouseId = interiorHouseId ?? null;
+            peer.interiorHouseId = nextHouseId;
+            if (prevHouseId !== nextHouseId) {
+              peer.tileX = x;
+              peer.tileY = y;
+            }
+          }
           if (action !== undefined) {
             peer.action = action;
             peer.actionTool = action === 'gathering' ? actionTool : undefined;
@@ -945,6 +968,51 @@ export class NetworkSystem {
         break;
       }
 
+      case 's:house_enter_result': {
+        if (msg.payload?.ok && Array.isArray(msg.payload?.occupants)) {
+          for (const occ of msg.payload.occupants) {
+            if (!occ || occ.playerId === this.localPlayerId) continue;
+            const peer = this.remotePlayers.get(occ.playerId);
+            if (peer) {
+              peer.interiorHouseId = msg.payload.buildingId;
+              peer.tileX = occ.positionX;
+              peer.tileY = occ.positionY;
+              peer.targetTileX = occ.positionX;
+              peer.targetTileY = occ.positionY;
+              peer.direction = occ.facingDirection;
+              peer.isMoving = occ.movementState === 'walking';
+            }
+          }
+        }
+        this.emit('house_enter_result', msg.payload);
+        break;
+      }
+
+      case 's:house_exit_result': {
+        this.emit('house_exit_result', msg.payload);
+        break;
+      }
+
+      case 's:house_interior_sync': {
+        this.emit('house_interior_sync', msg.payload);
+        break;
+      }
+
+      case 's:house_privacy_updated': {
+        this.emit('house_privacy_updated', msg.payload);
+        break;
+      }
+
+      case 's:house_furniture_rejected': {
+        this.emit('house_furniture_rejected', msg.payload);
+        break;
+      }
+
+      case 's:house_evicted': {
+        this.emit('house_evicted', msg.payload);
+        break;
+      }
+
       case 's:error': {
         if (msg.payload.code === 'AUTH_FAILED') {
           this.setStatus('auth_error');
@@ -1064,7 +1132,8 @@ export class NetworkSystem {
     direction: 'down' | 'left' | 'right' | 'up',
     isMoving: boolean,
     action: 'idle' | 'gathering' | 'building' | 'fishing' = 'idle',
-    actionTool?: ActionToolKind
+    actionTool?: ActionToolKind,
+    interiorHouseId?: string | null
   ): void {
     const now = Date.now();
     const minInterval = this.isBackgrounded
@@ -1074,7 +1143,7 @@ export class NetworkSystem {
 
     const rx = Math.round(tileX * 100) / 100;
     const ry = Math.round(tileY * 100) / 100;
-    const sig = `${rx}|${ry}|${direction}|${isMoving ? 1 : 0}|${action}|${actionTool || ''}`;
+    const sig = `${rx}|${ry}|${direction}|${isMoving ? 1 : 0}|${action}|${actionTool || ''}|${interiorHouseId ?? ''}`;
     if (sig === this.lastSentMoveSig && now - this.lastSentMoveAt < 1500) {
       return;
     }
@@ -1092,6 +1161,7 @@ export class NetworkSystem {
         isMoving,
         action,
         actionTool,
+        ...(interiorHouseId !== undefined ? { interiorHouseId } : {}),
       },
     });
   }
@@ -1104,13 +1174,14 @@ export class NetworkSystem {
     tileY: number,
     direction: 'down' | 'left' | 'right' | 'up',
     action: 'idle' | 'gathering' | 'building' | 'fishing',
-    actionTool?: ActionToolKind
+    actionTool?: ActionToolKind,
+    interiorHouseId?: string | null
   ): void {
     const now = Date.now();
     const rx = Math.round(tileX * 100) / 100;
     const ry = Math.round(tileY * 100) / 100;
     this.lastMoveSendTime = now;
-    this.lastSentMoveSig = `${rx}|${ry}|${direction}|0|${action}|${actionTool || ''}`;
+    this.lastSentMoveSig = `${rx}|${ry}|${direction}|0|${action}|${actionTool || ''}|${interiorHouseId ?? ''}`;
     this.lastSentMoveAt = now;
 
     this.send({
@@ -1122,6 +1193,7 @@ export class NetworkSystem {
         isMoving: false,
         action,
         actionTool,
+        ...(interiorHouseId !== undefined ? { interiorHouseId } : {}),
       },
     });
   }
@@ -2373,6 +2445,74 @@ export class NetworkSystem {
         payload: { txId, parcelId },
       });
     });
+  }
+
+  public enterHouse(buildingId: string): boolean {
+    const cleanId = buildingId.trim();
+    if (!cleanId || !this.socket || this.socket.readyState !== WebSocket.OPEN) return false;
+    this.send({
+      type: 'c:enter_house',
+      payload: { buildingId: cleanId },
+    });
+    return true;
+  }
+
+  public exitHouse(buildingId?: string): boolean {
+    if (!this.socket || this.socket.readyState !== WebSocket.OPEN) return false;
+    this.send({
+      type: 'c:exit_house',
+      payload: buildingId ? { buildingId } : {},
+    });
+    return true;
+  }
+
+  public setHousePrivacy(houseId: string, visitorPrivacy: HouseInteriorPrivacy): boolean {
+    const cleanId = houseId.trim();
+    if (!cleanId || !this.socket || this.socket.readyState !== WebSocket.OPEN) return false;
+    this.send({
+      type: 'c:set_house_privacy',
+      payload: { houseId: cleanId, visitorPrivacy },
+    });
+    return true;
+  }
+
+  public placeOrMoveInteriorFurniture(params: {
+    houseId: string;
+    furnitureId?: string;
+    type: InteriorFurnitureType;
+    tileX: number;
+    tileY: number;
+    rotation?: FenceRotation | number;
+  }): boolean {
+    if (!params.houseId || !this.socket || this.socket.readyState !== WebSocket.OPEN) return false;
+    this.txSeq += 1;
+    this.send({
+      type: 'c:interior_place_furniture',
+      payload: {
+        houseId: params.houseId,
+        txId: `furn_${Date.now()}_${this.txSeq}`,
+        ...(params.furnitureId ? { furnitureId: params.furnitureId } : {}),
+        type: params.type,
+        tileX: Math.round(params.tileX),
+        tileY: Math.round(params.tileY),
+        rotation: params.rotation ?? 0,
+      },
+    });
+    return true;
+  }
+
+  public removeInteriorFurniture(houseId: string, furnitureId: string): boolean {
+    if (!houseId || !furnitureId || !this.socket || this.socket.readyState !== WebSocket.OPEN) return false;
+    this.txSeq += 1;
+    this.send({
+      type: 'c:interior_remove_furniture',
+      payload: {
+        houseId,
+        txId: `furn_rm_${Date.now()}_${this.txSeq}`,
+        furnitureId,
+      },
+    });
+    return true;
   }
 
   public endVoiceCall(callId: string, reason?: string): boolean {

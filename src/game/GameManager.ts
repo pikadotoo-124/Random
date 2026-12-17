@@ -8,6 +8,19 @@ import { MAP_CONFIG, isStarterTool } from './constants';
 import type { CropSeedItemId } from './farming/cropCatalog';
 import type { PlayerScreenAnchor } from './farming/waterPromptPosition';
 import { WorldScene } from './scenes/WorldScene';
+import {
+  HouseInteriorScene,
+  InteriorBuildHudStatus,
+  InteriorSelectedFurnitureInfo,
+} from './scenes/HouseInteriorScene';
+import {
+  createDefaultHouseInterior,
+  hasNonStarterFurniture,
+  isHouseType,
+  normalizeFurnitureRotation,
+  resolveHouseOutdoorExitTile,
+  validateInteriorFurniturePlacement,
+} from './data/HouseInteriorCatalog';
 import { BuildingSystem } from './systems/BuildingSystem';
 import {
   ClothingEquipResult,
@@ -17,7 +30,7 @@ import {
 import { CraftingSystem } from './systems/CraftingSystem';
 import { InventorySystem } from './systems/InventorySystem';
 import { validateDismantleAction } from './systems/LandOwnershipSystem';
-import type { NearbyPlotWaterPrompt } from './systems/FarmPlotOwnershipSystem';
+import type { FarmPlotHudInfo, NearbyPlotWaterPrompt } from './systems/FarmPlotOwnershipSystem';
 import { MapSystem } from './systems/MapSystem';
 import { NetworkSystem } from './systems/NetworkSystem';
 import { ResourceSystem } from './systems/ResourceSystem';
@@ -37,6 +50,10 @@ import {
   FacingDirection,
   FarmPlotOwnerRecord,
   FarmPlotWaterStateRecord,
+  FenceRotation,
+  HouseInteriorPrivacy,
+  HouseInteriorRecord,
+  InteriorFurnitureType,
   InventorySlot,
   ItemId,
   LandParcelOwnerRecord,
@@ -64,6 +81,11 @@ export interface SelectiveWateringHudState {
 export class GameManager {
   public game: Phaser.Game | null = null;
   public worldScene: WorldScene | null = null;
+  public houseInteriorScene: HouseInteriorScene | null = null;
+  public activeHouseInterior: HouseInteriorRecord | null = null;
+  public housePrivacyById: Record<string, HouseInteriorPrivacy> = {};
+  private lastOutdoorPosition: { tileX: number; tileY: number; facingDirection: FacingDirection } | null = null;
+  private offlineHouseInteriors = new Map<string, HouseInteriorRecord>();
 
   public userId?: string;
   public mapSystem: MapSystem;
@@ -85,6 +107,7 @@ export class GameManager {
   public onWaterStateChanged?: (water: { units: number; maxUnits: number }) => void;
   public onSelectiveWateringStateChanged?: (state: SelectiveWateringHudState) => void;
   public onNearbyWaterPromptChanged?: (prompt: NearbyPlotWaterPrompt | null) => void;
+  public onNearbyFarmPlotHudChanged?: (info: FarmPlotHudInfo | null) => void;
   public onPlayerWaterPromptAnchorChanged?: (anchor: PlayerScreenAnchor | null) => void;
   public onPlayerScreenAnchorChanged?: (anchor: PlayerScreenAnchor | null) => void;
   public onBuildTargetScreenAnchorChanged?: (anchor: PlayerScreenAnchor | null) => void;
@@ -95,6 +118,10 @@ export class GameManager {
   public onDailyRewardChanged?: (state: DailyRewardClientState | null) => void;
   public onLandParcelsChanged?: (landParcels: LandParcelsMap) => void;
   public onGraphicsProfileChanged?: (profile: QualityProfile, pref: GraphicsQualityPreference) => void;
+  public onHouseInteriorStateChanged?: (interior: HouseInteriorRecord | null, isOwner: boolean) => void;
+  public onInteriorBuildStatusChanged?: (status: InteriorBuildHudStatus | null) => void;
+  public onInteriorSelectedFurnitureChanged?: (info: InteriorSelectedFurnitureInfo | null) => void;
+  public onHousePrivacyCacheChanged?: (privacyByHouseId: Record<string, HouseInteriorPrivacy>) => void;
   public graphicsController: AdaptiveGraphicsController;
 
   private pendingJoystickVector = { x: 0, y: 0 };
@@ -244,6 +271,7 @@ export class GameManager {
         this.playerProfile.gender
       );
       this.worldScene?.applyEquippedClothing(this.playerProfile.equippedClothing);
+      this.houseInteriorScene?.applyEquippedClothing(this.playerProfile.equippedClothing);
       profileChanged = true;
     }
 
@@ -463,6 +491,7 @@ export class GameManager {
       if (playerId === this.userId) {
         this.playerProfile.name = playerName;
         this.worldScene?.refreshLocalPlayerNameplate();
+        this.houseInteriorScene?.refreshLocalPlayerNameplate();
       }
       if (changed) {
         this.worldScene?.refreshHouseSignLabels();
@@ -529,6 +558,125 @@ export class GameManager {
         this.onMailboxNotification?.(evt.payload);
       }
     });
+
+    this.networkSystem.on('house_enter_result', (evt) => {
+      const payload = evt.payload as {
+        ok?: boolean;
+        reason?: string;
+        interior?: HouseInteriorRecord;
+      } | undefined;
+      if (!payload) return;
+      if (payload.ok && payload.interior) {
+        this.cacheHousePrivacy(payload.interior.houseId, payload.interior.visitorPrivacy);
+        this.enterHouseInternal(payload.interior);
+      } else if (payload.reason) {
+        this.worldScene?.onPlacementNotice?.(payload.reason, 'error');
+      }
+    });
+
+    this.networkSystem.on('house_exit_result', (evt) => {
+      const payload = evt.payload as {
+        ok?: boolean;
+        exitTileX?: number;
+        exitTileY?: number;
+      } | undefined;
+      if (payload?.ok && typeof payload.exitTileX === 'number' && typeof payload.exitTileY === 'number') {
+        this.exitHouseInternal(payload.exitTileX, payload.exitTileY);
+      }
+    });
+
+    this.networkSystem.on('house_evicted', (evt) => {
+      const payload = evt.payload as {
+        houseId?: string;
+        exitTileX?: number;
+        exitTileY?: number;
+        reason?: string;
+      } | undefined;
+      const exitX = typeof payload?.exitTileX === 'number' ? payload.exitTileX : this.lastOutdoorPosition?.tileX ?? 30;
+      const exitY = typeof payload?.exitTileY === 'number' ? payload.exitTileY : this.lastOutdoorPosition?.tileY ?? 30;
+      this.exitHouseInternal(
+        exitX,
+        exitY,
+        payload?.reason || '🔒 ပိုင်ရှင်က အိမ်ဝင်ခွင့်ကို ပိတ်လိုက်သဖြင့် အပြင်သို့ ပြန်ထွက်ပေးရပါသည်',
+        'warning'
+      );
+    });
+
+    this.networkSystem.on('house_interior_sync', (evt) => {
+      const payload = evt.payload as {
+        interior?: HouseInteriorRecord;
+        inventorySlots?: InventorySlot[];
+      } | undefined;
+      if (Array.isArray(payload?.inventorySlots)) {
+        this.applyAuthoritativeSnapshot({ inventorySlots: payload.inventorySlots });
+      }
+      if (payload?.interior) {
+        this.cacheHousePrivacy(payload.interior.houseId, payload.interior.visitorPrivacy);
+        this.offlineHouseInteriors.set(payload.interior.houseId, payload.interior);
+        if (this.activeHouseInterior?.houseId === payload.interior.houseId) {
+          this.activeHouseInterior = payload.interior;
+          this.houseInteriorScene?.syncInterior(payload.interior);
+          this.onHouseInteriorStateChanged?.(
+            payload.interior,
+            this.isLocalOwnerOfInterior(payload.interior)
+          );
+        }
+        void this.saveCurrentState(false);
+      }
+    });
+
+    this.networkSystem.on('house_privacy_updated', (evt) => {
+      const payload = evt.payload as {
+        ok?: boolean;
+        houseId?: string;
+        visitorPrivacy?: HouseInteriorPrivacy;
+        reason?: string;
+      } | undefined;
+      if (!payload) return;
+      if (payload.ok && payload.houseId && payload.visitorPrivacy) {
+        this.cacheHousePrivacy(payload.houseId, payload.visitorPrivacy);
+        if (this.activeHouseInterior?.houseId === payload.houseId) {
+          this.activeHouseInterior = {
+            ...this.activeHouseInterior,
+            visitorPrivacy: payload.visitorPrivacy,
+          };
+          this.onHouseInteriorStateChanged?.(
+            this.activeHouseInterior,
+            this.isLocalOwnerOfInterior(this.activeHouseInterior)
+          );
+        }
+        this.worldScene?.onPlacementNotice?.(
+          payload.visitorPrivacy === 'owner_only'
+            ? '🔒 အိမ်တွင်းဝင်ခွင့်: ပိုင်ရှင်သာ ဝင်နိုင်အောင် ပြောင်းလိုက်ပါပြီ'
+            : '🌐 အိမ်တွင်းဝင်ခွင့်: အားလုံး လာလည်နိုင်အောင် ဖွင့်လိုက်ပါပြီ',
+          'info'
+        );
+      } else if (!payload.ok && payload.reason) {
+        this.worldScene?.onPlacementNotice?.(payload.reason, 'error');
+      }
+    });
+
+    this.networkSystem.on('house_furniture_rejected', (evt) => {
+      const payload = evt.payload as {
+        reason?: string;
+        inventorySlots?: InventorySlot[];
+        interior?: HouseInteriorRecord;
+      } | undefined;
+      if (Array.isArray(payload?.inventorySlots)) {
+        this.applyAuthoritativeSnapshot({ inventorySlots: payload.inventorySlots });
+      }
+      if (payload?.interior && this.activeHouseInterior?.houseId === payload.interior.houseId) {
+        this.activeHouseInterior = payload.interior;
+        this.houseInteriorScene?.syncInterior(payload.interior);
+        this.onHouseInteriorStateChanged?.(
+          payload.interior,
+          this.isLocalOwnerOfInterior(payload.interior)
+        );
+      }
+      if (payload?.reason) {
+        this.worldScene?.onPlacementNotice?.(payload.reason, 'error');
+      }
+    });
   }
 
   public isOnlineEconomyVerified(): boolean {
@@ -563,6 +711,9 @@ export class GameManager {
     this.worldScene.onNearbyWaterPromptChange = (prompt: NearbyPlotWaterPrompt | null) => {
       this.onNearbyWaterPromptChanged?.(prompt);
     };
+    this.worldScene.onNearbyFarmPlotHudChange = (info: FarmPlotHudInfo | null) => {
+      this.onNearbyFarmPlotHudChanged?.(info);
+    };
     this.worldScene.onPlayerWaterPromptAnchorChange = (anchor: PlayerScreenAnchor | null) => {
       this.onPlayerWaterPromptAnchorChanged?.(anchor);
     };
@@ -574,6 +725,9 @@ export class GameManager {
     };
     this.worldScene.onOpenMailbox = (building: PlacedBuilding) => {
       this.onOpenMailbox?.(building);
+    };
+    this.worldScene.onRequestEnterHouse = (building: PlacedBuilding) => {
+      this.enterHouse(building);
     };
     this.worldScene.onSceneReady = () => {
       this.isSceneReady = true;
@@ -595,6 +749,53 @@ export class GameManager {
       playerProfile: this.playerProfile,
       initialPosition: initPos,
     });
+
+    this.houseInteriorScene = new HouseInteriorScene();
+    this.houseInteriorScene.joystickVector = { x: 0, y: 0 };
+    this.houseInteriorScene.isUiOverlayOpen = this.pendingUiOverlayOpen;
+    this.houseInteriorScene.setupData({
+      mapSystem: this.mapSystem,
+      inventorySystem: this.inventorySystem,
+      networkSystem: this.networkSystem,
+      graphicsController: this.graphicsController,
+      playerProfile: this.playerProfile,
+    });
+    this.houseInteriorScene.onInteractionChange = (prompt) => {
+      if (this.activeHouseInterior) {
+        this.worldScene?.onInteractionChange?.(prompt);
+      }
+    };
+    this.houseInteriorScene.onPlayerScreenAnchorChange = (anchor) => {
+      if (this.activeHouseInterior) {
+        this.onPlayerScreenAnchorChanged?.(anchor);
+      }
+    };
+    this.houseInteriorScene.onBuildTargetScreenAnchorChange = (anchor) => {
+      if (this.activeHouseInterior) {
+        this.onBuildTargetScreenAnchorChanged?.(anchor);
+      }
+    };
+    this.houseInteriorScene.onPlacementStatusChange = (status) => {
+      this.onInteriorBuildStatusChanged?.(status.active ? status : null);
+    };
+    this.houseInteriorScene.onSelectedFurnitureChange = (info) => {
+      this.onInteriorSelectedFurnitureChanged?.(info);
+    };
+    this.houseInteriorScene.onNotice = (message, tone = 'warning') => {
+      this.worldScene?.onPlacementNotice?.(message, tone);
+    };
+    this.houseInteriorScene.onSelectRemotePlayer = (peer) => {
+      this.worldScene?.onSelectRemotePlayer?.(peer);
+    };
+    this.houseInteriorScene.onRequestExitHouse = () => {
+      this.exitHouse();
+    };
+    this.houseInteriorScene.onCommitPlaceFurniture = (params) => {
+      this.commitInteriorFurniturePlaceOrMove(params);
+    };
+    this.houseInteriorScene.onCommitRemoveFurniture = (houseId, furnitureId) => {
+      this.commitInteriorFurnitureRemove(houseId, furnitureId);
+    };
 
     const parentEl =
       typeof document !== 'undefined' ? document.getElementById(parentContainerId) : null;
@@ -631,6 +832,7 @@ export class GameManager {
     };
 
     this.game = new Phaser.Game(config);
+    this.game.scene.add('HouseInteriorScene', this.houseInteriorScene, false);
 
     this.unsubGraphicsProfile?.();
     this.unsubGraphicsProfile = this.graphicsController.subscribe((nextProfile, nextPref) => {
@@ -648,18 +850,40 @@ export class GameManager {
 
   public setJoystickVector(vx: number, vy: number): void {
     this.pendingJoystickVector = { x: vx, y: vy };
+    if (this.activeHouseInterior && this.houseInteriorScene) {
+      if (this.worldScene) this.worldScene.joystickVector = { x: 0, y: 0 };
+      this.houseInteriorScene.joystickVector = { x: vx, y: vy };
+      return;
+    }
     if (this.worldScene) {
       this.worldScene.joystickVector = { x: vx, y: vy };
     }
   }
 
   public triggerAction(): void {
+    if (this.activeHouseInterior && this.houseInteriorScene) {
+      this.houseInteriorScene.triggerInteraction();
+      return;
+    }
     if (this.worldScene) {
       this.worldScene.triggerInteraction();
     }
   }
 
+  public openManageForBuilding(buildingId: string): boolean {
+    if (this.activeHouseInterior) return false;
+    return this.worldScene ? this.worldScene.openManageForBuilding(buildingId) : false;
+  }
+
+  public openNearbyFarmPlotModal(): boolean {
+    if (this.activeHouseInterior) return false;
+    return this.worldScene ? this.worldScene.openNearbyFarmPlotModal() : false;
+  }
+
   public triggerJump(): boolean {
+    if (this.activeHouseInterior && this.houseInteriorScene) {
+      return this.houseInteriorScene.triggerJump();
+    }
     return this.worldScene ? this.worldScene.triggerJump() : false;
   }
 
@@ -763,6 +987,16 @@ export class GameManager {
     if (!target || !this.buildingSystem.isPersonalBuilding(target, this.userId, this.playerProfile.name)) {
       return false;
     }
+    if (isHouseType(target.type)) {
+      const localRecord = this.offlineHouseInteriors.get(buildingId);
+      if (localRecord && hasNonStarterFurniture(localRecord)) {
+        this.worldScene?.onPlacementNotice?.(
+          '🛋️ အိမ်အတွင်းတွင် ကိုယ်တိုင်ထည့်ထားသော ပရိဘောဂများ ရှိနေသေးသဖြင့် အိမ်ကို မဖျက်သိမ်းနိုင်ပါ (ပရိဘောဂများကို အရင်ပြန်သိမ်းပါ)',
+          'error'
+        );
+        return false;
+      }
+    }
     const effectiveUid = this.userId || this.playerProfile.name;
     const check = validateDismantleAction(
       this.buildingSystem.buildings,
@@ -792,6 +1026,8 @@ export class GameManager {
     const targetSnapshot = { ...target };
     const success = this.buildingSystem.dismantleBuilding(buildingId, this.mapSystem, this.inventorySystem);
     if (success) {
+      this.offlineHouseInteriors.delete(buildingId);
+      this.saveOfflineHouseInteriorsToStorage();
       this.worldScene?.recordPendingDismantle(targetSnapshot);
       this.worldScene?.renderPlacedBuildings();
       this.networkSystem.broadcastDismantle(buildingId);
@@ -825,12 +1061,20 @@ export class GameManager {
   }
 
   public zoomIn(): void {
+    if (this.activeHouseInterior && this.houseInteriorScene) {
+      this.houseInteriorScene.adjustZoom(WorldScene.ZOOM_STEP);
+      return;
+    }
     if (this.worldScene) {
       this.worldScene.adjustZoom(WorldScene.ZOOM_STEP);
     }
   }
 
   public zoomOut(): void {
+    if (this.activeHouseInterior && this.houseInteriorScene) {
+      this.houseInteriorScene.adjustZoom(-WorldScene.ZOOM_STEP);
+      return;
+    }
     if (this.worldScene) {
       this.worldScene.adjustZoom(-WorldScene.ZOOM_STEP);
     }
@@ -846,6 +1090,9 @@ export class GameManager {
     this.pendingUiOverlayOpen = open;
     if (this.worldScene) {
       this.worldScene.setUiOverlayOpen(open);
+    }
+    if (this.houseInteriorScene) {
+      this.houseInteriorScene.setUiOverlayOpen(open);
     }
   }
 
@@ -878,6 +1125,7 @@ export class GameManager {
       this.game.loop.setFPSLimit(profile.fpsLimit);
     }
     this.worldScene?.applyQualityProfile(profile);
+    this.houseInteriorScene?.applyQualityProfile(profile);
     this.networkSystem.setMoveThrottleMs(profile.networkMoveIntervalMs);
   }
 
@@ -909,9 +1157,15 @@ export class GameManager {
     }
     this.worldScene?.handleAppVisible();
     this.networkSystem.ensureOnlineSyncOnForeground(
-      this.worldScene?.playerTileX ?? this.initialPosition.tileX,
-      this.worldScene?.playerTileY ?? this.initialPosition.tileY,
-      this.worldScene?.playerDirection ?? this.initialPosition.facingDirection
+      this.activeHouseInterior && this.houseInteriorScene
+        ? this.houseInteriorScene.playerTileX
+        : this.worldScene?.playerTileX ?? this.initialPosition.tileX,
+      this.activeHouseInterior && this.houseInteriorScene
+        ? this.houseInteriorScene.playerTileY
+        : this.worldScene?.playerTileY ?? this.initialPosition.tileY,
+      this.activeHouseInterior && this.houseInteriorScene
+        ? this.houseInteriorScene.playerDirection
+        : this.worldScene?.playerDirection ?? this.initialPosition.facingDirection
     );
   }
 
@@ -1399,6 +1653,7 @@ export class GameManager {
     const result = ClothingSystem.equipClothing(itemId, this.playerProfile);
     if (result.ok && result.equippedClothing) {
       this.worldScene?.applyEquippedClothing(result.equippedClothing);
+      this.houseInteriorScene?.applyEquippedClothing(result.equippedClothing);
       this.networkSystem.broadcastOutfit(result.equippedClothing);
       this.onClothingChanged?.();
       this.saveCurrentState(false);
@@ -1410,6 +1665,7 @@ export class GameManager {
     const result = ClothingSystem.unequipSlot(slot, this.playerProfile);
     if (result.ok && result.equippedClothing) {
       this.worldScene?.applyEquippedClothing(result.equippedClothing);
+      this.houseInteriorScene?.applyEquippedClothing(result.equippedClothing);
       this.networkSystem.broadcastOutfit(result.equippedClothing);
       this.onClothingChanged?.();
       this.saveCurrentState(false);
@@ -1421,11 +1677,362 @@ export class GameManager {
     const result = ClothingSystem.unequipAll(this.playerProfile);
     if (result.ok && result.equippedClothing) {
       this.worldScene?.applyEquippedClothing(result.equippedClothing);
+      this.houseInteriorScene?.applyEquippedClothing(result.equippedClothing);
       this.networkSystem.broadcastOutfit(result.equippedClothing);
       this.onClothingChanged?.();
       this.saveCurrentState(false);
     }
     return result;
+  }
+
+  // ==================== HOUSE INTERIOR TRANSITION & FURNITURE CONTROLS ====================
+
+  private getOfflineInteriorStorageKey(): string {
+    return `rc_offline_house_interiors_v1_${this.userId || 'local'}`;
+  }
+
+  private ensureOfflineInteriorsLoaded(): void {
+    if (this.offlineHouseInteriors.size > 0 || typeof localStorage === 'undefined') return;
+    try {
+      const raw = localStorage.getItem(this.getOfflineInteriorStorageKey());
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as Record<string, HouseInteriorRecord>;
+      if (parsed && typeof parsed === 'object') {
+        for (const [id, rec] of Object.entries(parsed)) {
+          if (rec && rec.houseId) {
+            this.offlineHouseInteriors.set(id, rec);
+          }
+        }
+      }
+    } catch {
+      // Ignore corrupt localStorage fallback
+    }
+  }
+
+  private saveOfflineHouseInteriorsToStorage(): void {
+    if (typeof localStorage === 'undefined') return;
+    try {
+      const out: Record<string, HouseInteriorRecord> = {};
+      for (const [k, v] of this.offlineHouseInteriors.entries()) {
+        out[k] = v;
+      }
+      localStorage.setItem(this.getOfflineInteriorStorageKey(), JSON.stringify(out));
+    } catch {
+      // Ignore quota exceeded
+    }
+  }
+
+  private cacheHousePrivacy(houseId: string, privacy: HouseInteriorPrivacy): void {
+    if (this.housePrivacyById[houseId] === privacy) return;
+    this.housePrivacyById = {
+      ...this.housePrivacyById,
+      [houseId]: privacy,
+    };
+    this.onHousePrivacyCacheChanged?.(this.housePrivacyById);
+  }
+
+  private isLocalOwnerOfInterior(interior: HouseInteriorRecord): boolean {
+    const uid = this.userId || '';
+    if (uid && interior.ownerId) {
+      return interior.ownerId === uid;
+    }
+    const b = this.buildingSystem.buildings.find((x) => x.id === interior.houseId);
+    return b
+      ? this.buildingSystem.isPersonalBuilding(b, this.userId, this.playerProfile.name)
+      : interior.ownerName === this.playerProfile.name;
+  }
+
+  public enterHouse(building: PlacedBuilding): void {
+    if (!building || !isHouseType(building.type)) return;
+    if (this.activeHouseInterior) return;
+
+    if (this.worldScene) {
+      this.lastOutdoorPosition = this.worldScene.getSafeSavePosition();
+    }
+
+    if (this.userId && this.networkSystem.status === 'connected') {
+      this.networkSystem.enterHouse(building.id);
+      return;
+    }
+
+    if (this.userId) {
+      this.worldScene?.onPlacementNotice?.(
+        'အွန်လိုင်းဆာဗာနှင့် ချိတ်ဆက်ထားမှသာ အိမ်ထဲသို့ ဝင်ရောက်နိုင်ပါသည်',
+        'error'
+      );
+      return;
+    }
+
+    // Offline single-player fallback
+    this.ensureOfflineInteriorsLoaded();
+    let interior = this.offlineHouseInteriors.get(building.id);
+    if (!interior) {
+      interior = createDefaultHouseInterior({
+        id: building.id,
+        type: building.type,
+        ownerId: this.userId || 'local',
+        placedBy: building.placedBy || this.playerProfile.name,
+      });
+      interior.visitorPrivacy = this.housePrivacyById[building.id] ?? 'owner_only';
+      this.offlineHouseInteriors.set(building.id, interior);
+      this.saveOfflineHouseInteriorsToStorage();
+    }
+    this.enterHouseInternal(interior);
+  }
+
+  private enterHouseInternal(interior: HouseInteriorRecord): void {
+    if (!this.game || !this.houseInteriorScene) return;
+
+    if (this.worldScene) {
+      this.lastOutdoorPosition = this.worldScene.getSafeSavePosition();
+      this.worldScene.setBuildMode(null);
+      this.worldScene.setSelectiveWateringMode(false);
+      this.worldScene.setPlantingSeed(null);
+      this.worldScene.joystickVector = { x: 0, y: 0 };
+      this.worldScene.onInteractionChange?.(null);
+      this.worldScene.onNearbyFarmPlotHudChange?.(null);
+      this.worldScene.onNearbyWaterPromptChange?.(null);
+      this.worldScene.scene.sleep();
+    }
+
+    const isOwner = this.isLocalOwnerOfInterior(interior);
+    this.activeHouseInterior = interior;
+    this.houseInteriorScene.joystickVector = { ...this.pendingJoystickVector };
+    this.houseInteriorScene.isUiOverlayOpen = this.pendingUiOverlayOpen;
+
+    const sceneMgr = this.game.scene;
+    if (sceneMgr.isSleeping('HouseInteriorScene')) {
+      sceneMgr.wake('HouseInteriorScene');
+      this.houseInteriorScene.loadInterior(interior, isOwner);
+    } else if (sceneMgr.isActive('HouseInteriorScene')) {
+      this.houseInteriorScene.loadInterior(interior, isOwner);
+    } else {
+      sceneMgr.start('HouseInteriorScene', { interior, isOwner });
+    }
+
+    this.onHouseInteriorStateChanged?.(interior, isOwner);
+  }
+
+  public exitHouse(): void {
+    if (!this.activeHouseInterior) return;
+    const houseId = this.activeHouseInterior.houseId;
+    const b = this.buildingSystem.buildings.find((x) => x.id === houseId);
+
+    if (this.userId && this.networkSystem.status === 'connected') {
+      this.networkSystem.exitHouse(houseId);
+      return;
+    }
+
+    const exitTile = b
+      ? resolveHouseOutdoorExitTile(b, this.mapSystem)
+      : {
+          tileX: this.lastOutdoorPosition?.tileX ?? 30,
+          tileY: this.lastOutdoorPosition?.tileY ?? 30,
+        };
+    this.exitHouseInternal(exitTile.tileX, exitTile.tileY);
+  }
+
+  private exitHouseInternal(
+    exitTileX: number,
+    exitTileY: number,
+    notice?: string,
+    tone: 'info' | 'warning' | 'error' = 'info'
+  ): void {
+    this.activeHouseInterior = null;
+    this.onHouseInteriorStateChanged?.(null, false);
+    this.onInteriorBuildStatusChanged?.(null);
+    this.onInteriorSelectedFurnitureChanged?.(null);
+    this.onPlayerScreenAnchorChanged?.(null);
+    this.onBuildTargetScreenAnchorChanged?.(null);
+
+    if (this.houseInteriorScene) {
+      this.houseInteriorScene.setFurnitureBuildMode(null);
+      this.houseInteriorScene.selectFurniture(null);
+      this.houseInteriorScene.joystickVector = { x: 0, y: 0 };
+      if (this.game?.scene.isActive('HouseInteriorScene')) {
+        this.game.scene.sleep('HouseInteriorScene');
+      }
+    }
+
+    if (this.worldScene) {
+      if (this.game?.scene.isSleeping('WorldScene')) {
+        this.game.scene.wake('WorldScene');
+      }
+      this.worldScene.joystickVector = { ...this.pendingJoystickVector };
+      this.worldScene.teleportAfterHouseExit(exitTileX, exitTileY);
+      this.networkSystem.broadcastActionState(
+        this.worldScene.playerTileX,
+        this.worldScene.playerTileY,
+        this.worldScene.playerDirection,
+        'idle',
+        undefined,
+        null
+      );
+      if (notice) {
+        this.worldScene.onPlacementNotice?.(notice, tone);
+      }
+    }
+  }
+
+  public setHousePrivacy(houseId: string, visitorPrivacy: HouseInteriorPrivacy): void {
+    if (this.userId && this.networkSystem.status === 'connected') {
+      this.networkSystem.setHousePrivacy(houseId, visitorPrivacy);
+      return;
+    }
+    this.ensureOfflineInteriorsLoaded();
+    const rec = this.offlineHouseInteriors.get(houseId);
+    if (rec) {
+      rec.visitorPrivacy = visitorPrivacy;
+      rec.updatedAt = Date.now();
+      this.offlineHouseInteriors.set(houseId, rec);
+      this.saveOfflineHouseInteriorsToStorage();
+    }
+    this.cacheHousePrivacy(houseId, visitorPrivacy);
+    if (this.activeHouseInterior?.houseId === houseId) {
+      this.activeHouseInterior = { ...this.activeHouseInterior, visitorPrivacy };
+      this.onHouseInteriorStateChanged?.(
+        this.activeHouseInterior,
+        this.isLocalOwnerOfInterior(this.activeHouseInterior)
+      );
+    }
+  }
+
+  public startInteriorFurnitureBuild(type: InteriorFurnitureType | null, movingFurnitureId?: string): void {
+    this.houseInteriorScene?.setFurnitureBuildMode(type, movingFurnitureId);
+  }
+
+  public rotateInteriorFurniture(): void {
+    this.houseInteriorScene?.rotateBuildPreview();
+  }
+
+  public confirmInteriorFurniture(tx?: number, ty?: number): void {
+    this.houseInteriorScene?.confirmBuildPlacement(tx, ty);
+  }
+
+  public unpinInteriorFurniture(): void {
+    this.houseInteriorScene?.unpinBuildPlacement();
+  }
+
+  public selectInteriorFurniture(furnitureId: string | null): void {
+    this.houseInteriorScene?.selectFurniture(furnitureId);
+  }
+
+  public moveSelectedInteriorFurniture(): void {
+    this.houseInteriorScene?.moveSelectedFurniture();
+  }
+
+  public rotateSelectedInteriorFurniture(): void {
+    this.houseInteriorScene?.rotateSelectedFurnitureInPlace();
+  }
+
+  public removeSelectedInteriorFurniture(): void {
+    this.houseInteriorScene?.removeSelectedFurniture();
+  }
+
+  private commitInteriorFurniturePlaceOrMove(params: {
+    houseId: string;
+    furnitureId?: string;
+    type: InteriorFurnitureType;
+    tileX: number;
+    tileY: number;
+    rotation: FenceRotation;
+  }): void {
+    if (this.userId && this.networkSystem.status === 'connected') {
+      this.networkSystem.placeOrMoveInteriorFurniture(params);
+      return;
+    }
+    if (this.userId) {
+      this.worldScene?.onPlacementNotice?.(
+        'အွန်လိုင်းဆာဗာနှင့် ချိတ်ဆက်ထားမှသာ ပရိဘောဂ ပြင်ဆင်နိုင်ပါသည်',
+        'error'
+      );
+      return;
+    }
+
+    // Offline single-player mutation
+    this.ensureOfflineInteriorsLoaded();
+    const rec = this.offlineHouseInteriors.get(params.houseId);
+    if (!rec) return;
+    const rot = normalizeFurnitureRotation(params.rotation);
+    const check = validateInteriorFurniturePlacement({
+      houseType: rec.houseType,
+      existingFurniture: rec.furniture,
+      candidate: {
+        id: params.furnitureId || 'preview',
+        type: params.type,
+        tileX: params.tileX,
+        tileY: params.tileY,
+        rotation: rot,
+      },
+      excludeFurnitureId: params.furnitureId,
+    });
+    if (!check.allowed) {
+      this.worldScene?.onPlacementNotice?.(check.reason || 'ပရိဘောဂ ချ၍မရပါ', 'error');
+      return;
+    }
+
+    let nextFurniture = [...rec.furniture];
+    if (params.furnitureId) {
+      const idx = nextFurniture.findIndex((f) => f.id === params.furnitureId);
+      if (idx === -1) return;
+      nextFurniture[idx] = { ...nextFurniture[idx], tileX: params.tileX, tileY: params.tileY, rotation: rot };
+    } else {
+      if (!this.inventorySystem.removeItem(params.type, 1)) return;
+      nextFurniture.push({
+        id: `furn_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+        type: params.type,
+        tileX: params.tileX,
+        tileY: params.tileY,
+        rotation: rot,
+      });
+    }
+    const updated: HouseInteriorRecord = { ...rec, furniture: nextFurniture, updatedAt: Date.now() };
+    this.offlineHouseInteriors.set(params.houseId, updated);
+    this.saveOfflineHouseInteriorsToStorage();
+    if (this.activeHouseInterior?.houseId === params.houseId) {
+      this.activeHouseInterior = updated;
+      this.houseInteriorScene?.syncInterior(updated);
+      this.onHouseInteriorStateChanged?.(updated, true);
+    }
+    void this.saveCurrentState(false);
+  }
+
+  private commitInteriorFurnitureRemove(houseId: string, furnitureId: string): void {
+    if (this.userId && this.networkSystem.status === 'connected') {
+      this.networkSystem.removeInteriorFurniture(houseId, furnitureId);
+      return;
+    }
+    if (this.userId) {
+      this.worldScene?.onPlacementNotice?.(
+        'အွန်လိုင်းဆာဗာနှင့် ချိတ်ဆက်ထားမှသာ ပရိဘောဂ သိမ်းဆည်းနိုင်ပါသည်',
+        'error'
+      );
+      return;
+    }
+
+    this.ensureOfflineInteriorsLoaded();
+    const rec = this.offlineHouseInteriors.get(houseId);
+    if (!rec) return;
+    const idx = rec.furniture.findIndex((f) => f.id === furnitureId);
+    if (idx === -1) return;
+    const target = rec.furniture[idx];
+    if (!target.isStarter) {
+      if (!this.inventorySystem.canFitItems([{ item: target.type, quantity: 1 }])) {
+        this.worldScene?.onPlacementNotice?.('🎒 အိတ်ထဲတွင် နေရာလွတ်မရှိပါ', 'error');
+        return;
+      }
+      this.inventorySystem.addItem(target.type, 1);
+    }
+    const nextFurniture = rec.furniture.filter((f) => f.id !== furnitureId);
+    const updated: HouseInteriorRecord = { ...rec, furniture: nextFurniture, updatedAt: Date.now() };
+    this.offlineHouseInteriors.set(houseId, updated);
+    this.saveOfflineHouseInteriorsToStorage();
+    if (this.activeHouseInterior?.houseId === houseId) {
+      this.activeHouseInterior = updated;
+      this.houseInteriorScene?.syncInterior(updated);
+      this.onHouseInteriorStateChanged?.(updated, true);
+    }
+    void this.saveCurrentState(false);
   }
 
   public recordStat(
@@ -1460,7 +2067,11 @@ export class GameManager {
   private buildSnapshot(): { state: SavedGameState; currentZone: string } | null {
     if (!this.worldScene || !this.hasHydrated) return null;
 
-    const safePos = this.worldScene.getSafeSavePosition();
+    // Step 81 Save V2 Guarantee: ALWAYS persist outdoor world coordinates even when standing inside a house!
+    const safePos =
+      this.activeHouseInterior && this.lastOutdoorPosition
+        ? this.lastOutdoorPosition
+        : this.worldScene.getSafeSavePosition();
     const tileX = safePos.tileX;
     const tileY = safePos.tileY;
     const facingDirection = safePos.facingDirection;
@@ -1557,6 +2168,8 @@ export class GameManager {
       this.game.destroy(true);
       this.game = null;
       this.worldScene = null;
+      this.houseInteriorScene = null;
+      this.activeHouseInterior = null;
     }
   }
 }

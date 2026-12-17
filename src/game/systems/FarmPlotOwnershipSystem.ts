@@ -19,6 +19,8 @@ import { MapSystem } from './MapSystem';
 export interface NearbyPlotWaterPrompt {
   plotId: string;
   plotLabel: string;
+  isOwner: boolean;
+  ownerName: string;
   dryCount: number;
   plantedCount: number;
   readyCount: number;
@@ -26,6 +28,23 @@ export interface NearbyPlotWaterPrompt {
   availableWater: number;
   maxWater: number;
   canWaterNow: boolean;
+}
+
+export interface FarmPlotHudInfo {
+  plotId: string;
+  shortName: string;
+  ownerId: string | null;
+  ownerName: string | null;
+  isOwned: boolean;
+  isMine: boolean;
+  purchasePrice: number;
+  purchaseLocked: boolean;
+  plantedCount: number;
+  dryCount: number;
+  readyCount: number;
+  wateredCount: number;
+  wateredByRain: boolean;
+  isWateredToday: boolean;
 }
 
 export type FarmFenceValidationCode =
@@ -135,7 +154,8 @@ export function computeNearbyPlotWaterPrompt(params: {
   if (!plot) return null;
 
   const owner = farmPlotOwners[plot.id];
-  if (!owner || owner.ownerId !== effectiveUid) return null;
+  if (!owner) return null;
+  const isOwner = owner.ownerId === effectiveUid;
 
   let plantedCount = 0;
   let dryCount = 0;
@@ -170,6 +190,8 @@ export function computeNearbyPlotWaterPrompt(params: {
   return {
     plotId: plot.id,
     plotLabel: getShortFarmPlotName(plot),
+    isOwner,
+    ownerName: owner.ownerName,
     dryCount,
     plantedCount,
     readyCount,
@@ -522,3 +544,77 @@ export function validateFarmFencePlacement(
     plot: matchedPlot,
   };
 }
+
+/**
+ * Computes compact progressive HUD metadata for the farm plot nearest to the player,
+ * replacing cluttered permanent multi-line world text boxes.
+ */
+export function computeFarmPlotHudInfo(params: {
+  plot: FarmPlotDefinition | null | undefined;
+  effectiveUid?: string;
+  farmPlotOwners?: FarmPlotOwnersMap;
+  farmCropTiles?: FarmCropTilesMap;
+  waterRecord?: { wateredDayKey?: string; source?: string };
+  activeDayKey?: string;
+  purchaseLocked?: boolean;
+}): FarmPlotHudInfo | null {
+  const {
+    plot,
+    effectiveUid,
+    farmPlotOwners,
+    farmCropTiles,
+    waterRecord,
+    activeDayKey,
+    purchaseLocked = false,
+  } = params;
+  if (!plot) return null;
+
+  const owner = farmPlotOwners?.[plot.id];
+  const isOwned = Boolean(owner);
+  const isMine = Boolean(owner && effectiveUid && owner.ownerId === effectiveUid);
+  const { minX, minY, maxX, maxY } = plot.bounds;
+
+  let plantedCount = 0;
+  let dryCount = 0;
+  let readyCount = 0;
+  let wateredCount = 0;
+
+  for (const crop of Object.values(farmCropTiles || {})) {
+    if (!crop) continue;
+    const inPlot =
+      crop.plotId === plot.id ||
+      (crop.tx >= minX && crop.tx <= maxX && crop.ty >= minY && crop.ty <= maxY);
+    if (!inPlot) continue;
+
+    plantedCount += 1;
+    if (crop.stage >= 4) {
+      readyCount += 1;
+    } else if (crop.wateredToday) {
+      wateredCount += 1;
+    } else {
+      dryCount += 1;
+    }
+  }
+
+  const isWateredToday = Boolean(
+    owner && activeDayKey && waterRecord && waterRecord.wateredDayKey === activeDayKey
+  );
+
+  return {
+    plotId: plot.id,
+    shortName: getShortFarmPlotName(plot),
+    ownerId: owner?.ownerId ?? null,
+    ownerName: owner?.ownerName ?? null,
+    isOwned,
+    isMine,
+    purchasePrice: plot.purchasePrice,
+    purchaseLocked,
+    plantedCount,
+    dryCount,
+    readyCount,
+    wateredCount,
+    wateredByRain: isWateredToday && waterRecord?.source === 'rain',
+    isWateredToday,
+  };
+}
+

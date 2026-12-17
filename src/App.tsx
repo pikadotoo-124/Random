@@ -16,6 +16,7 @@ import { ClothingShopModal } from './components/ClothingShopModal';
 import { DailyRewardModal } from './components/DailyRewardModal';
 import { FarmPlotPurchaseModal } from './components/FarmPlotPurchaseModal';
 import { FoodCraftingModal } from './components/FoodCraftingModal';
+import { HouseInteriorHUD } from './components/HouseInteriorHUD';
 import { InventoryModal } from './components/InventoryModal';
 import { LandParcelModal } from './components/LandParcelModal';
 import { LoginScreen } from './components/LoginScreen';
@@ -49,8 +50,15 @@ import type {
   DailyRewardClaimResult,
   DailyRewardClientState,
 } from './game/rewards/dailyLoginReward';
+import type {
+  InteriorBuildHudStatus,
+  InteriorSelectedFurnitureInfo,
+} from './game/scenes/HouseInteriorScene';
 import type { FishingHudState } from './game/scenes/WorldScene';
-import type { NearbyPlotWaterPrompt } from './game/systems/FarmPlotOwnershipSystem';
+import type {
+  FarmPlotHudInfo,
+  NearbyPlotWaterPrompt,
+} from './game/systems/FarmPlotOwnershipSystem';
 import { RemotePlayer } from './game/systems/NetworkSystem';
 import { SaveSystem } from './game/systems/SaveSystem';
 import { AtmosphereSnapshot, WorldAtmosphereSystem } from './game/systems/WorldAtmosphereSystem';
@@ -74,6 +82,8 @@ import {
   FarmPlotOwnersMap,
   FarmPlotWaterStateMap,
   FenceRotation,
+  HouseInteriorPrivacy,
+  HouseInteriorRecord,
   LandParcelDefinition,
   LandParcelsMap,
   MerchantGuideInfo,
@@ -150,6 +160,7 @@ function GamePlay() {
     subtitle: string;
     actionKey: string;
     targetId?: string;
+    manageBuilding?: { id: string; title: string; isGate: boolean } | null;
   } | null>(null);
   const [fishingHudState, setFishingHudState] = useState<FishingHudState | null>(null);
   const [atmosphereState, setAtmosphereState] = useState<AtmosphereSnapshot | null>(null);
@@ -209,8 +220,10 @@ function GamePlay() {
     maxUnits: 0,
   });
   const [nearbyWaterPrompt, setNearbyWaterPrompt] = useState<NearbyPlotWaterPrompt | null>(null);
+  const [nearbyFarmPlotHud, setNearbyFarmPlotHud] = useState<FarmPlotHudInfo | null>(null);
   const [playerWaterAnchor, setPlayerWaterAnchor] = useState<PlayerScreenAnchor | null>(null);
   const [playerScreenAnchor, setPlayerScreenAnchor] = useState<PlayerScreenAnchor | null>(null);
+  const lastStablePlayerAnchorRef = useRef<PlayerScreenAnchor | null>(null);
   const [buildTargetScreenAnchor, setBuildTargetScreenAnchor] = useState<PlayerScreenAnchor | null>(null);
   const [dismissedWaterPromptKey, setDismissedWaterPromptKey] = useState<string | null>(null);
   const [selectiveWateringState, setSelectiveWateringState] =
@@ -238,7 +251,13 @@ function GamePlay() {
     tone: 'info' | 'warning' | 'error';
   } | null>(null);
   const placementNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [_, setInventoryVersion] = useState(0);
+  const [inventoryVersion, setInventoryVersion] = useState(0);
+  const [activeHouseInterior, setActiveHouseInterior] = useState<HouseInteriorRecord | null>(null);
+  const [isHouseInteriorOwner, setIsHouseInteriorOwner] = useState<boolean>(false);
+  const [interiorBuildStatus, setInteriorBuildStatus] = useState<InteriorBuildHudStatus | null>(null);
+  const [selectedInteriorFurniture, setSelectedInteriorFurniture] =
+    useState<InteriorSelectedFurnitureInfo | null>(null);
+  const [housePrivacyById, setHousePrivacyById] = useState<Record<string, HouseInteriorPrivacy>>({});
 
   // Multiplayer State
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('connecting');
@@ -461,10 +480,16 @@ function GamePlay() {
         setDismissedWaterPromptKey(null);
       }
     };
+    gm.onNearbyFarmPlotHudChanged = (info) => {
+      setNearbyFarmPlotHud(info);
+    };
     gm.onPlayerWaterPromptAnchorChanged = (anchor) => {
       setPlayerWaterAnchor(anchor);
     };
     gm.onPlayerScreenAnchorChanged = (anchor) => {
+      if (anchor) {
+        lastStablePlayerAnchorRef.current = anchor;
+      }
       setPlayerScreenAnchor(anchor);
     };
     gm.onBuildTargetScreenAnchorChanged = (anchor) => {
@@ -519,6 +544,25 @@ function GamePlay() {
       setGraphicsQualityPref(nextPref);
       setActiveGraphicsLevel(nextProfile.level);
     };
+    gm.onHouseInteriorStateChanged = (interior, isOwner) => {
+      setActiveHouseInterior(interior ? { ...interior, furniture: [...interior.furniture] } : null);
+      setIsHouseInteriorOwner(isOwner);
+      if (interior) {
+        setSelectedManageBuilding(null);
+      } else {
+        setInteriorBuildStatus(null);
+        setSelectedInteriorFurniture(null);
+      }
+    };
+    gm.onInteriorBuildStatusChanged = (status) => {
+      setInteriorBuildStatus(status && status.active ? { ...status } : null);
+    };
+    gm.onInteriorSelectedFurnitureChanged = (info) => {
+      setSelectedInteriorFurniture(info ? { ...info } : null);
+    };
+    gm.onHousePrivacyCacheChanged = (map) => {
+      setHousePrivacyById({ ...map });
+    };
     setGraphicsQualityPref(gm.getGraphicsQualityPreference());
     setActiveGraphicsLevel(gm.getActiveGraphicsLevel());
     setWaterState(gm.getWaterState());
@@ -528,10 +572,17 @@ function GamePlay() {
     setDailyRewardFeedback(null);
     setMailboxToast(null);
     setNearbyWaterPrompt(null);
+    setNearbyFarmPlotHud(null);
     setPlayerWaterAnchor(null);
     setPlayerScreenAnchor(null);
+    lastStablePlayerAnchorRef.current = null;
     setBuildTargetScreenAnchor(null);
     setDismissedWaterPromptKey(null);
+    setActiveHouseInterior(null);
+    setIsHouseInteriorOwner(false);
+    setInteriorBuildStatus(null);
+    setSelectedInteriorFurniture(null);
+    setHousePrivacyById({ ...gm.housePrivacyById });
     gm.initGame('phaser-canvas-container');
 
     // Subscribe to inventory updates (shop, crafting, chest transfer, building)
@@ -1069,7 +1120,9 @@ function GamePlay() {
   const handleCancelBuildMode = () => {
     setActiveBuildingPiece(null);
     setPlacementStatus(null);
+    setInteriorBuildStatus(null);
     gameManagerRef.current?.setBuildMode(null);
+    gameManagerRef.current?.startInteriorFurnitureBuild(null);
   };
 
   const handleRotateBuildPreview = () => {
@@ -1240,7 +1293,12 @@ function GamePlay() {
     window.location.reload();
   };
 
-  const isBuildActive = Boolean(placementStatus?.active || activeBuildingPiece);
+  const isBuildActive = Boolean(
+    placementStatus?.active ||
+      activeBuildingPiece ||
+      interiorBuildStatus?.active ||
+      selectedInteriorFurniture
+  );
 
   const isAnyOverlayOpen = Boolean(
     activeModal ||
@@ -1517,10 +1575,108 @@ function GamePlay() {
         </div>
       )}
 
+      {/* 2D. Progressive Wood/Parchment Farm Ownership Pill (only when near a farm plot outdoors) */}
+      {nearbyFarmPlotHud &&
+        !activeHouseInterior &&
+        !isAnyOverlayOpen &&
+        !isBuildActive &&
+        !selectiveWateringState?.active &&
+        !activeSeedItemId &&
+        !isChatOpen &&
+        !enteredZoneBanner &&
+        !(activeAnnouncement && activeAnnouncement.id !== dismissedAnnouncementId) && (
+          <div
+            className="fixed top-[68px] sm:top-[62px] left-1/2 -translate-x-1/2 z-20 max-w-[92vw] pointer-events-auto"
+            onTouchStart={(e) => e.stopPropagation()}
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => gameManagerRef.current?.openNearbyFarmPlotModal()}
+              className="flex items-center gap-2 px-3 py-1.5 rounded-xl border border-[#c49a6c]/65 bg-gradient-to-b from-[#3d2817]/95 via-[#312012]/95 to-[#24160b]/95 shadow-[0_6px_18px_rgba(12,7,3,0.6),inset_0_1px_0_rgba(254,243,199,0.2)] text-[#fef3c7] backdrop-blur-sm hover:brightness-110 active:scale-[0.98] transition cursor-pointer"
+            >
+              <span className="text-[11px] font-bold text-[#fde68a] whitespace-nowrap">
+                🌾 {nearbyFarmPlotHud.shortName}
+              </span>
+              <span className="text-[#a8865d] text-[10px]">•</span>
+              <span
+                className={`text-[11px] font-semibold truncate max-w-[130px] sm:max-w-[190px] ${
+                  nearbyFarmPlotHud.isMine
+                    ? 'text-emerald-300'
+                    : nearbyFarmPlotHud.isOwned
+                    ? 'text-sky-300'
+                    : 'text-amber-200'
+                }`}
+              >
+                {nearbyFarmPlotHud.isMine
+                  ? '🏡 သင့်မြေ'
+                  : nearbyFarmPlotHud.isOwned
+                  ? nearbyFarmPlotHud.ownerName || 'ပိုင်ရှင်ရှိပြီး'
+                  : nearbyFarmPlotHud.purchaseLocked
+                  ? '🔒 မကြာမီဖွင့်မည်'
+                  : `🪙 ${nearbyFarmPlotHud.purchasePrice.toLocaleString()}`}
+              </span>
+              {nearbyFarmPlotHud.readyCount > 0 ? (
+                <span className="px-1.5 py-0.5 rounded-md bg-amber-500/20 border border-amber-400/45 text-[10px] font-bold text-amber-200 whitespace-nowrap">
+                  ✨ {nearbyFarmPlotHud.readyCount}
+                </span>
+              ) : nearbyFarmPlotHud.dryCount > 0 ? (
+                <span className="px-1.5 py-0.5 rounded-md bg-sky-500/20 border border-sky-400/45 text-[10px] font-bold text-sky-200 whitespace-nowrap">
+                  💧 {nearbyFarmPlotHud.dryCount}
+                </span>
+              ) : nearbyFarmPlotHud.isWateredToday ? (
+                <span className="px-1.5 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-400/45 text-[10px] font-bold text-emerald-200 whitespace-nowrap">
+                  {nearbyFarmPlotHud.wateredByRain ? '🌧️ စို' : '💧 စို'}
+                </span>
+              ) : null}
+            </button>
+          </div>
+        )}
+
+      {/* 2E. Cozy House Interior HUD (Room header, exit, privacy toggle, furniture bag & non-blocking placement/selection cards) */}
+      {activeHouseInterior && gameManagerRef.current && (
+        <HouseInteriorHUD
+          interior={activeHouseInterior}
+          isOwner={isHouseInteriorOwner}
+          indoorPlayerCount={
+            1 +
+            onlinePlayers.filter(
+              (p) => p.interiorHouseId === activeHouseInterior.houseId
+            ).length
+          }
+          inventorySlots={gameManagerRef.current.inventorySystem.slots}
+          inventoryVersion={inventoryVersion}
+          buildStatus={interiorBuildStatus}
+          selectedFurniture={selectedInteriorFurniture}
+          isTouchMode={isTouchMode}
+          isOverlayOpen={isAnyOverlayOpen || isChatOpen}
+          playerScreenAnchor={playerScreenAnchor || lastStablePlayerAnchorRef.current}
+          targetTileScreenAnchor={buildTargetScreenAnchor}
+          onExitHouse={() => gameManagerRef.current?.exitHouse()}
+          onChangePrivacy={(privacy) =>
+            gameManagerRef.current?.setHousePrivacy(activeHouseInterior.houseId, privacy)
+          }
+          onStartPlaceFurniture={(ftype) =>
+            gameManagerRef.current?.startInteriorFurnitureBuild(ftype)
+          }
+          onCancelBuild={() => gameManagerRef.current?.startInteriorFurnitureBuild(null)}
+          onRotateBuild={() => gameManagerRef.current?.rotateInteriorFurniture()}
+          onConfirmBuild={() => gameManagerRef.current?.confirmInteriorFurniture()}
+          onUnpinBuild={() => gameManagerRef.current?.unpinInteriorFurniture()}
+          onMoveSelected={() => gameManagerRef.current?.moveSelectedInteriorFurniture()}
+          onRotateSelected={() => gameManagerRef.current?.rotateSelectedInteriorFurniture()}
+          onRemoveSelected={() => gameManagerRef.current?.removeSelectedInteriorFurniture()}
+          onCloseSelected={() => gameManagerRef.current?.selectInteriorFurniture(null)}
+        />
+      )}
+
       {/* 3. Context-sensitive Action Prompt, Zone Entry Toast & Fishing Timing HUD */}
       <ActionPromptHUD
         prompt={interactionPrompt}
         onTrigger={handleTriggerAction}
+        onManageBuilding={(buildingId) => {
+          gameManagerRef.current?.openManageForBuilding(buildingId);
+        }}
         isTouchMode={isTouchMode}
         tutorialCompleted={tutorialCompleted}
         onDismissTutorial={handleDismissTutorial}
@@ -1972,10 +2128,17 @@ function GamePlay() {
                     </span>
                     <div className="min-w-0 leading-tight">
                       <div className="text-[11px] font-bold text-[#fef3c7] truncate">
-                        {hasWater ? 'ရေလောင်းမည်လား?' : 'ရေခပ်ရန်လိုသည်'}
+                        {hasWater
+                          ? nearbyWaterPrompt.isOwner
+                            ? 'ရေလောင်းမည်လား?'
+                            : '💧 ရေလောင်းကူညီမည်လား?'
+                          : 'ရေခပ်ရန်လိုသည်'}
                       </div>
                       <div className="text-[10px] text-[#e6d2b5] font-mono tabular-nums truncate">
-                        {nearbyWaterPrompt.plotLabel} · {nearbyWaterPrompt.dryCount}ကွက် · 💧{nearbyWaterPrompt.availableWater}/{nearbyWaterPrompt.maxWater}
+                        {nearbyWaterPrompt.isOwner
+                          ? nearbyWaterPrompt.plotLabel
+                          : nearbyWaterPrompt.ownerName}{' '}
+                        · {nearbyWaterPrompt.dryCount}ကွက် · 💧{nearbyWaterPrompt.availableWater}/{nearbyWaterPrompt.maxWater}
                       </div>
                     </div>
                   </div>
@@ -1998,7 +2161,11 @@ function GamePlay() {
                       }
                       className="w-full px-2.5 py-1.5 min-h-[32px] rounded-lg text-[11px] font-bold bg-gradient-to-b from-[#d99b38] to-[#b2741b] hover:from-[#e4aa49] hover:to-[#c28121] text-[#1d1105] border border-[#fde68a]/55 shadow-sm active:scale-[0.98] transition flex items-center justify-center gap-1.5 cursor-pointer"
                     >
-                      <span>💧 ရွေးလောင်း ({targetWaterCount})</span>
+                      <span>
+                        {nearbyWaterPrompt.isOwner
+                          ? `💧 ရွေးလောင်း (${targetWaterCount})`
+                          : `💧 ရေလောင်းကူညီရန် (${targetWaterCount})`}
+                      </span>
                     </button>
                   ) : (
                     <button
@@ -2199,10 +2366,12 @@ function GamePlay() {
         </div>
       )}
 
-      {/* 13. Building Management Modal (Move / Demolish & Refund / Open Storage / Open Mailbox) */}
+      {/* 13. Building Management Modal (Move / Demolish & Refund / Open Storage / Open Mailbox / Enter House) */}
       {selectedManageBuilding && (
         <BuildingManageModal
           building={selectedManageBuilding}
+          playerScreenAnchor={playerScreenAnchor || lastStablePlayerAnchorRef.current}
+          isTouchMode={isTouchMode}
           onMove={(b) => {
             setSelectedManageBuilding(null);
             setActiveBuildingPiece(b.type);
@@ -2224,6 +2393,14 @@ function GamePlay() {
           unclaimedMailboxCount={unclaimedMailboxCount}
           onToggleGate={(b) => {
             gameManagerRef.current?.toggleGate(b.id);
+          }}
+          onEnterHouse={(b) => {
+            setSelectedManageBuilding(null);
+            gameManagerRef.current?.enterHouse(b);
+          }}
+          housePrivacy={housePrivacyById[selectedManageBuilding.id] ?? 'owner_only'}
+          onChangeHousePrivacy={(b, privacy) => {
+            gameManagerRef.current?.setHousePrivacy(b.id, privacy);
           }}
           onClose={() => setSelectedManageBuilding(null)}
         />
@@ -2312,8 +2489,9 @@ function GamePlay() {
             cropSummary={cropSummary}
             playerWaterState={waterState}
             onEnterSelectiveWatering={() => {
+              const targetPlotId = selectedFarmPlot.id;
               setSelectedFarmPlot(null);
-              gameManagerRef.current?.setSelectiveWateringMode(true);
+              gameManagerRef.current?.setSelectiveWateringMode(true, targetPlotId);
             }}
             onPurchase={(plotId) => gameManagerRef.current!.purchaseFarmPlot(plotId)}
             onWaterPlot={(plotId) => gameManagerRef.current!.waterFarmPlot(plotId)}

@@ -17,6 +17,7 @@ import {
   BuildingType,
   FarmPlotOwnerRecord,
   FarmPlotOwnersMap,
+  InteriorFurnitureType,
   InventorySlot,
   ItemId,
   PlacedBuilding,
@@ -1712,6 +1713,156 @@ export class FarmPlotServerLedger {
   }
 
   /**
+   * Atomically consumes 1 interior furniture item (or skips when moving existing furniture)
+   * and executes interior commit + persistence with full rollback on error.
+   */
+  public async commitInteriorFurniturePlaceAtomic(params: {
+    uid: string;
+    furnitureType: InteriorFurnitureType;
+    isMove: boolean;
+    commitInterior: () => void;
+    rollbackInterior: () => void;
+    persist?: (economy: EconomyPersistPayload) => Promise<void>;
+  }): Promise<BuildInventoryCommitResult> {
+    const { uid, furnitureType, isMove, commitInterior, rollbackInterior, persist } = params;
+
+    if (!this.verifiedInventoryUids.has(uid) || !this.playerInventories.has(uid)) {
+      return {
+        ok: false,
+        inventorySlots: this.getPlayerInventory(uid),
+        code: 'LEDGER_UNVERIFIED',
+        reason: 'Inventory စာရင်း အတည်ပြုနေဆဲ ဖြစ်ပါသည်',
+      };
+    }
+
+    if (this.inFlightEconomyPlayers.has(uid)) {
+      return {
+        ok: false,
+        inventorySlots: this.getPlayerInventory(uid),
+        code: 'TRADE_IN_PROGRESS',
+        reason: 'လုပ်ဆောင်နေဆဲ ဖြစ်ပါသည် (ခဏစောင့်ပါ)',
+      };
+    }
+
+    this.inFlightEconomyPlayers.add(uid);
+    const inv = this.playerInventories.get(uid)!;
+    const prevInv = cloneSlots(inv);
+
+    try {
+      if (!isMove) {
+        if (!hasItemInSlots(inv, furnitureType, 1)) {
+          return {
+            ok: false,
+            inventorySlots: cloneSlots(prevInv),
+            code: 'INSUFFICIENT_ITEMS',
+            reason: 'အိတ်ထဲတွင် ထားရှိရန် ဤပရိဘောဂ မရှိပါ',
+          };
+        }
+        removeItemFromSlots(inv, furnitureType, 1);
+      }
+
+      commitInterior();
+
+      if (persist) {
+        try {
+          await persist(this.getEconomyPersistPayload());
+        } catch {
+          this.playerInventories.set(uid, prevInv);
+          rollbackInterior();
+          return {
+            ok: false,
+            inventorySlots: cloneSlots(prevInv),
+            code: 'PERSIST_FAILED',
+            reason: 'ပရိဘောဂ သိမ်းဆည်းရာတွင် အမှားဖြစ်ပေါ်ခဲ့ပါသည်',
+          };
+        }
+      }
+
+      return {
+        ok: true,
+        inventorySlots: cloneSlots(inv),
+      };
+    } finally {
+      this.inFlightEconomyPlayers.delete(uid);
+    }
+  }
+
+  /**
+   * Atomically removes an interior furniture piece and refunds 1x item to bag
+   * (unless `isStarter === true`, which cleans up without minting free items).
+   */
+  public async commitInteriorFurnitureRemoveAtomic(params: {
+    uid: string;
+    furnitureType: InteriorFurnitureType;
+    isStarter?: boolean;
+    commitInterior: () => void;
+    rollbackInterior: () => void;
+    persist?: (economy: EconomyPersistPayload) => Promise<void>;
+  }): Promise<BuildInventoryCommitResult> {
+    const { uid, furnitureType, isStarter, commitInterior, rollbackInterior, persist } = params;
+
+    if (!this.verifiedInventoryUids.has(uid) || !this.playerInventories.has(uid)) {
+      return {
+        ok: false,
+        inventorySlots: this.getPlayerInventory(uid),
+        code: 'LEDGER_UNVERIFIED',
+        reason: 'Inventory စာရင်း အတည်ပြုနေဆဲ ဖြစ်ပါသည်',
+      };
+    }
+
+    if (this.inFlightEconomyPlayers.has(uid)) {
+      return {
+        ok: false,
+        inventorySlots: this.getPlayerInventory(uid),
+        code: 'TRADE_IN_PROGRESS',
+        reason: 'လုပ်ဆောင်နေဆဲ ဖြစ်ပါသည် (ခဏစောင့်ပါ)',
+      };
+    }
+
+    this.inFlightEconomyPlayers.add(uid);
+    const inv = this.playerInventories.get(uid)!;
+    const prevInv = cloneSlots(inv);
+
+    try {
+      if (!isStarter) {
+        if (!canFitInSlots(inv, furnitureType, 1, MAX_INVENTORY_SLOTS)) {
+          return {
+            ok: false,
+            inventorySlots: cloneSlots(prevInv),
+            code: 'INVENTORY_FULL',
+            reason: '🎒 အိတ်ထဲတွင် နေရာလွတ်မရှိသဖြင့် ပရိဘောဂ ပြန်သိမ်း၍မရပါ',
+          };
+        }
+        addItemToSlots(inv, furnitureType, 1, MAX_INVENTORY_SLOTS);
+      }
+
+      commitInterior();
+
+      if (persist) {
+        try {
+          await persist(this.getEconomyPersistPayload());
+        } catch {
+          this.playerInventories.set(uid, prevInv);
+          rollbackInterior();
+          return {
+            ok: false,
+            inventorySlots: cloneSlots(prevInv),
+            code: 'PERSIST_FAILED',
+            reason: 'ပရိဘောဂ သိမ်းဆည်းရာတွင် အမှားဖြစ်ပေါ်ခဲ့ပါသည်',
+          };
+        }
+      }
+
+      return {
+        ok: true,
+        inventorySlots: cloneSlots(inv),
+      };
+    } finally {
+      this.inFlightEconomyPlayers.delete(uid);
+    }
+  }
+
+  /**
    * Atomically refunds a dismantled building item (and optional attached corner lamp)
    * back into Server Inventory and commits world removal.
    */
@@ -2789,14 +2940,14 @@ export class FarmPlotServerLedger {
     }
 
     const waterState = this.getPlayerWaterState(uid);
-    if (waterState.ownedPlotsCount <= 0 || waterState.maxUnits <= 0) {
+    if (waterState.maxUnits <= 0) {
       return {
         ok: false,
         txId: rawTxId,
         waterUnits: 0,
         maxWaterUnits: 0,
-        code: 'NO_FARM_PLOT_OWNED',
-        reason: '🌾 စိုက်ပျိုးမြေကွက် ဝယ်ယူပိုင်ဆိုင်ထားသူများသာ ရေခပ်နိုင်ပါသည်',
+        code: 'NO_WATER_CAPACITY',
+        reason: 'ရေခပ်၍မရနိုင်ပါ',
       };
     }
 
@@ -2881,11 +3032,11 @@ export class FarmPlotServerLedger {
       } as TWorld & { waterUnits: number; maxWaterUnits: number };
     }
 
-    if (waterState.ownedPlotsCount <= 0 || waterState.maxUnits <= 0) {
+    if (waterState.maxUnits <= 0) {
       return {
         ok: false,
-        code: 'NO_FARM_PLOT_OWNED',
-        reason: '🌾 စိုက်ပျိုးမြေကွက် ဝယ်ယူပိုင်ဆိုင်ထားသူများသာ ရေလောင်းနိုင်ပါသည်',
+        code: 'NO_WATER_CAPACITY',
+        reason: 'ရေလောင်း၍မရနိုင်ပါ',
         waterUnits: 0,
         maxWaterUnits: 0,
       } as TWorld & { waterUnits: number; maxWaterUnits: number };
@@ -3004,7 +3155,7 @@ export class FarmPlotServerLedger {
     }
 
     const waterState = this.getPlayerWaterState(uid);
-    if (waterState.ownedPlotsCount <= 0 || waterState.maxUnits <= 0) {
+    if (waterState.maxUnits <= 0) {
       return {
         ok: false,
         txId: rawTxId,
@@ -3012,8 +3163,8 @@ export class FarmPlotServerLedger {
         count: 0,
         waterUnits: 0,
         maxWaterUnits: 0,
-        code: 'NO_FARM_PLOT_OWNED',
-        reason: '🌾 စိုက်ပျိုးမြေကွက် ဝယ်ယူပိုင်ဆိုင်ထားသူများသာ ရေလောင်းနိုင်ပါသည်',
+        code: 'NO_WATER_CAPACITY',
+        reason: 'ရေလောင်း၍မရနိုင်ပါ',
       };
     }
 

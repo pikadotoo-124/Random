@@ -429,13 +429,49 @@ export const FarmPlotPurchaseModal: React.FC<FarmPlotPurchaseModalProps> = ({
               </div>
             </div>
           ) : isOwned ? (
-            <button
-              type="button"
-              onClick={onClose}
-              className="w-full py-2.5 px-4 rounded-xl text-xs font-semibold bg-[#27221b] hover:bg-[#352d24] border border-[#463c2f] text-stone-200 transition cursor-pointer"
-            >
-              ပိတ်မည်
-            </button>
+            <div className="space-y-2">
+              {playerWaterState && (
+                <div className="px-3 py-2 rounded-xl bg-[#14110e]/85 border border-[#342d24] flex items-center justify-between gap-2 text-xs">
+                  <span className="text-[#b7ad9d] flex items-center gap-1.5">
+                    <Droplets size={13} className="text-cyan-400 shrink-0" />
+                    <span>သယ်ဆောင်ထားသော ရေပုံး</span>
+                  </span>
+                  <span className="font-mono font-bold text-cyan-200 tabular-nums">
+                    💧 {playerWaterState.units} / {playerWaterState.maxUnits} ယူနစ်
+                  </span>
+                </div>
+              )}
+
+              <div className="flex flex-col sm:flex-row gap-2">
+                {onEnterSelectiveWatering && weather !== 'rain' && cropSummary && cropSummary.dryCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onEnterSelectiveWatering();
+                    }}
+                    disabled={!isOnline}
+                    className={`flex-1 py-2.5 px-4 min-h-[44px] rounded-xl text-xs font-bold flex items-center justify-center gap-2 ${
+                      isOnline
+                        ? 'bg-gradient-to-r from-sky-600 to-cyan-600 hover:from-sky-500 hover:to-cyan-500 text-white border border-sky-400/40 shadow-md transition active:scale-[0.98] cursor-pointer'
+                        : UI_THEME.disabledBtn
+                    }`}
+                  >
+                    <Droplets size={15} />
+                    <span>
+                      💧 ရေလောင်းကူညီရန် ({cropSummary.dryCount}ကွက်)
+                    </span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="px-4 py-2.5 min-h-[44px] rounded-xl text-xs font-semibold bg-[#27221b] hover:bg-[#352d24] border border-[#463c2f] text-stone-200 transition cursor-pointer sm:w-auto w-full"
+                >
+                  ပိတ်မည်
+                </button>
+              </div>
+            </div>
           ) : (
             <div className="space-y-2">
               {isPurchaseLocked && (

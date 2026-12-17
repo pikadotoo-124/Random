@@ -403,13 +403,13 @@ export function waterSingleCropTile(params: {
 
   const plot = findFarmPlotAtTile(tx, ty);
   const owner = plot ? params.owners[plot.id] : undefined;
-  const authorizedUid = owner ? owner.ownerId : existing.ownerId;
-  if (authorizedUid !== uid) {
+  const isOwnedPlot = Boolean(owner);
+  if (!isOwnedPlot && existing.ownerId !== uid) {
     return {
       ok: false,
       changed: false,
       code: 'NOT_PLOT_OWNER',
-      reason: 'မိမိပိုင်ဆိုင်သော စိုက်ခင်းရှိ အပင်ကိုသာ ရေလောင်းနိုင်ပါသည်',
+      reason: 'ပိုင်ရှင်ရှိသော စိုက်ခင်းရှိ အပင်များကိုသာ ရေလောင်းကူညီနိုင်ပါသည်',
       nextCrops: params.crops,
     };
   }
@@ -600,18 +600,13 @@ export function waterSelectedCropTilesBatch(params: {
 
     const plot = findFarmPlotAtTile(t.tx, t.ty);
     const owner = plot ? params.owners[plot.id] : undefined;
-    const authorizedUid = owner ? owner.ownerId : existing.ownerId;
-    if (authorizedUid !== uid) {
-      return {
-        ok: false,
-        changed: false,
-        wateredTiles: [],
-        count: 0,
-        consumedWaterUnits: 0,
-        code: 'NOT_PLOT_OWNER',
-        reason: 'မိမိပိုင်ဆိုင်သော စိုက်ခင်းရှိ အပင်များကိုသာ ရေလောင်းနိုင်ပါသည်',
-        nextCrops: params.crops,
-      };
+    const isOwnedPlot = Boolean(owner);
+    if (!isOwnedPlot && existing.ownerId !== uid) {
+      if (!firstErrorCode) {
+        firstErrorCode = 'NOT_PLOT_OWNER';
+        firstErrorReason = 'ပိုင်ရှင်ရှိသော စိုက်ခင်းရှိ အပင်များကိုသာ ရေလောင်းကူညီနိုင်ပါသည်';
+      }
+      continue;
     }
 
     const { nextCrop: reconciled } = computeCropStateWithClock(existing, params.clock, nowMs);

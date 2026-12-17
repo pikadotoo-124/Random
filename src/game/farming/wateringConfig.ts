@@ -318,11 +318,12 @@ export const FARMING_SERVICE_PROTECTED_TILES: ReadonlyArray<readonly [number, nu
 /**
  * Total farm tiles across all 5 Farm Plots = 185 tiles.
  * Hard cap ensures players make strategic watering choices & refill at the Well rather than carrying infinite water.
+ * Players without owned plots still carry BASE_HELPER_WATER_CAPACITY (10 units) so they can help water neighbors' crops.
  */
+export const BASE_HELPER_WATER_CAPACITY = 10;
 export const PLAYER_WATER_HARD_CAP = 60;
 
 export function calculateMaxWaterCapacity(ownedPlotCount: number): number {
   const safeCount = Number.isFinite(ownedPlotCount) ? Math.max(0, Math.floor(ownedPlotCount)) : 0;
-  if (safeCount <= 0) return 0;
-  return Math.min(PLAYER_WATER_HARD_CAP, 10 + safeCount * 10);
+  return Math.min(PLAYER_WATER_HARD_CAP, BASE_HELPER_WATER_CAPACITY + safeCount * 10);
 }

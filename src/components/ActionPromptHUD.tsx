@@ -42,8 +42,14 @@ interface ActionPromptHUDProps {
     subtitle: string;
     actionKey: string;
     targetId?: string;
+    manageBuilding?: {
+      id: string;
+      title: string;
+      isGate: boolean;
+    } | null;
   } | null;
   onTrigger: () => void;
+  onManageBuilding?: (buildingId: string) => void;
   isTouchMode?: boolean;
   tutorialCompleted?: boolean;
   onDismissTutorial?: () => void;
@@ -62,6 +68,7 @@ interface ActionPromptHUDProps {
 export const ActionPromptHUD: React.FC<ActionPromptHUDProps> = ({
   prompt,
   onTrigger,
+  onManageBuilding,
   isTouchMode = false,
   tutorialCompleted = true,
   onDismissTutorial,
@@ -129,6 +136,12 @@ export const ActionPromptHUD: React.FC<ActionPromptHUDProps> = ({
         return <Armchair className="text-emerald-300" size={14} />;
       case 'gate_toggle':
         return <DoorOpen className="text-amber-300" size={14} />;
+      case 'house_enter':
+        return <DoorOpen className="text-amber-300" size={14} />;
+      case 'house_exit':
+        return <DoorOpen className="text-emerald-300" size={14} />;
+      case 'furniture_manage':
+        return <Armchair className="text-amber-300" size={14} />;
       case 'mailbox':
         return <Mail className="text-sky-300" size={14} />;
       case 'wildlife':
@@ -378,9 +391,9 @@ export const ActionPromptHUD: React.FC<ActionPromptHUDProps> = ({
           style={{
             left: `${promptLayout.left}px`,
             top: `${promptLayout.top}px`,
-            maxWidth: `${promptLayout.maxWidth}px`,
+            maxWidth: `${prompt.manageBuilding && onManageBuilding ? Math.min(276, promptLayout.maxWidth + 68) : promptLayout.maxWidth}px`,
           }}
-          className="fixed z-20 pointer-events-auto transition-[left,top] duration-150 ease-out"
+          className="fixed z-20 pointer-events-auto transition-[left,top] duration-150 ease-out flex items-stretch gap-1.5"
         >
           <button
             type="button"
@@ -390,7 +403,7 @@ export const ActionPromptHUD: React.FC<ActionPromptHUDProps> = ({
               e.stopPropagation();
               onTrigger();
             }}
-            className="rc-toast-enter flex items-center gap-2 rounded-xl border border-[#c49a6c]/65 bg-gradient-to-b from-[#3d2817]/95 via-[#312012]/95 to-[#24160b]/95 hover:border-[#fde68a]/75 shadow-[0_8px_22px_rgba(12,7,3,0.68),inset_0_1px_0_rgba(254,243,199,0.2)] px-2.5 py-1.5 text-left text-[#fef3c7] backdrop-blur-sm transition active:scale-95 cursor-pointer w-full"
+            className="rc-toast-enter flex items-center gap-2 rounded-xl border border-[#c49a6c]/65 bg-gradient-to-b from-[#3d2817]/95 via-[#312012]/95 to-[#24160b]/95 hover:border-[#fde68a]/75 shadow-[0_8px_22px_rgba(12,7,3,0.68),inset_0_1px_0_rgba(254,243,199,0.2)] px-2.5 py-1.5 text-left text-[#fef3c7] backdrop-blur-sm transition active:scale-95 cursor-pointer flex-1 min-w-0"
           >
             <div className="w-6 h-6 rounded-lg bg-[#22150a]/90 border border-[#b08350]/55 flex items-center justify-center shrink-0 shadow-inner">
               {getIcon()}
@@ -409,6 +422,24 @@ export const ActionPromptHUD: React.FC<ActionPromptHUDProps> = ({
               {isTouchMode ? `နှိပ် ${prompt.actionKey}` : `[${prompt.actionKey}]`}
             </span>
           </button>
+
+          {prompt.manageBuilding && onManageBuilding && prompt.type !== 'building_manage' && prompt.type !== 'decor_manage' && (
+            <button
+              type="button"
+              title={`${prompt.manageBuilding.title} — ရွှေ့ / ဖျက်သိမ်းရန်`}
+              aria-label={`${prompt.manageBuilding.title} စီမံမည်`}
+              onTouchStart={(e) => e.stopPropagation()}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                onManageBuilding(prompt.manageBuilding!.id);
+              }}
+              className="rc-toast-enter flex items-center justify-center gap-1 px-2.5 rounded-xl border border-[#c49a6c]/65 bg-gradient-to-b from-[#49301b]/95 to-[#29190c]/95 hover:border-[#fde68a]/80 hover:from-[#5a3b22]/95 text-[#fde68a] shadow-[0_8px_22px_rgba(12,7,3,0.68),inset_0_1px_0_rgba(254,243,199,0.2)] backdrop-blur-sm transition active:scale-95 cursor-pointer shrink-0 text-[10px] font-bold"
+            >
+              <Wrench size={12} />
+              <span>စီမံ</span>
+            </button>
+          )}
         </div>
       )}
     </>

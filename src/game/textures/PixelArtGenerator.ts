@@ -88,6 +88,7 @@ export class PixelArtGenerator {
     this.createStep65CountrysideAndDecorSprites(textures);
     this.createStep68DecorativePathSprites(textures);
     this.createStep71WaterfrontAndBridgeSprites(textures);
+    this.createInteriorAndFurnitureSprites(textures);
   }
 
   // Draw smooth seamless isometric diamond without perimeter outline or skirt seams
@@ -4676,6 +4677,44 @@ export class PixelArtGenerator {
     ctx.closePath();
     ctx.fill();
 
+    // Natural woodland lawn blend & weathered river pebbles around house perimeter
+    if (signType === 'none') {
+      const grassTufts = [
+        lerpPt(left, bottom, 0.04, 2.5),
+        lerpPt(left, bottom, 0.45, 3.2),
+        lerpPt(left, bottom, 0.90, 3.5),
+        lerpPt(bottom, right, 0.08, 3.4),
+        lerpPt(bottom, right, 0.48, 2.8),
+        lerpPt(bottom, right, 0.93, 2.0),
+      ];
+      for (let gi = 0; gi < grassTufts.length; gi++) {
+        const gp = grassTufts[gi];
+        ctx.fillStyle = gi % 2 === 0 ? 'rgba(63, 98, 18, 0.52)' : 'rgba(77, 124, 15, 0.45)';
+        ctx.beginPath();
+        ctx.ellipse(gp.x, gp.y, 6.2, 2.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#65a30d';
+        ctx.fillRect(gp.x - 2.2, gp.y - 2.1, 1.3, 2.0);
+        ctx.fillRect(gp.x + 0.8, gp.y - 1.7, 1.3, 1.8);
+      }
+      // Natural garden stepping stone & pebbles right below porch entrance
+      const stepAnchor = lerpPt(left, bottom, 0.67, 10.5);
+      for (const [ox, oy, rx, ry, col] of [
+        [-7, 2.5, 4.2, 2.1, '#a8a29e'],
+        [-11, 5.2, 3.6, 1.8, '#9ca3af'],
+        [-4.5, 5.6, 2.4, 1.3, '#78716c'],
+      ] as const) {
+        ctx.fillStyle = 'rgba(28, 25, 23, 0.25)';
+        ctx.beginPath();
+        ctx.ellipse(stepAnchor.x + ox, stepAnchor.y + oy + 0.9, rx, ry, -0.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = col;
+        ctx.beginPath();
+        ctx.ellipse(stepAnchor.x + ox, stepAnchor.y + oy, rx, ry, -0.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
     // 2. High-Detail Staggered Stone Masonry Foundation Plinth (height 11px)
     const plinthH = 11;
     fillIsoQuad(left, bottom, 0, 1, 0, plinthH, '#57534e');
@@ -4787,7 +4826,7 @@ export class PixelArtGenerator {
       ctx.fillRect(mp.x + 1.0, mp.y - 1.8, 1.6, 2.0);
     }
 
-    // Cozy stacked woodland firewood rack on shaded right flank of residential cottages
+    // Cozy stacked woodland firewood rack & rain barrel on shaded flanks of residential cottages
     if (signType === 'none') {
       const fw0 = lerpPt(bottom, right, 0.68, 1.5);
       ctx.fillStyle = '#451a03';
@@ -4805,15 +4844,47 @@ export class PixelArtGenerator {
         ctx.arc(fw0.x + lx, fw0.y + ly, 1.25, 0, Math.PI * 2);
         ctx.fill();
       }
+      // Small wooden rainwater barrel near left corner of cottage wall
+      const rb = lerpPt(left, bottom, 0.05, 1.5);
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.25)';
+      ctx.beginPath();
+      ctx.ellipse(rb.x - 1, rb.y + 1, 4.6, 2.0, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#6b3e1b';
+      ctx.beginPath();
+      ctx.roundRect(rb.x - 5.2, rb.y - 10, 8.2, 10, 2);
+      ctx.fill();
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(rb.x - 5.3, rb.y - 7.8, 8.4, 1.1);
+      ctx.fillRect(rb.x - 5.3, rb.y - 3.6, 8.4, 1.1);
+      ctx.fillStyle = '#92400e';
+      ctx.beginPath();
+      ctx.ellipse(rb.x - 1.1, rb.y - 10, 4.1, 1.6, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#0369a1';
+      ctx.beginPath();
+      ctx.ellipse(rb.x - 1.1, rb.y - 10, 2.8, 1.0, 0, 0, Math.PI * 2);
+      ctx.fill();
     }
 
-    // 3. Main Ground-Floor Walls with Material-Specific Architectural Detailing
+    // 3. Main Ground-Floor Walls with Material-Specific Architectural Detailing & Natural Vertical Shading
     const totalWallTopOffset = wallH;
-    const lGrad = ctx.createLinearGradient(left.x, left.y - wallH, bottom.x, bottom.y);
+    const lGrad = ctx.createLinearGradient(left.x, left.y - wallH, left.x, bottom.y);
     lGrad.addColorStop(0, wallLeftColor);
-    lGrad.addColorStop(1, wallLeftColor);
-    fillIsoQuad(left, bottom, 0, 1, plinthH, totalWallTopOffset, lGrad);
+    lGrad.addColorStop(0.55, wallLeftColor);
+    lGrad.addColorStop(1, 'rgba(28, 25, 23, 0.14)');
+    fillIsoQuad(left, bottom, 0, 1, plinthH, totalWallTopOffset, wallLeftColor);
+    const leftShade = ctx.createLinearGradient(left.x, left.y - wallH, left.x, left.y - plinthH);
+    leftShade.addColorStop(0, 'rgba(255, 251, 235, 0.08)');
+    leftShade.addColorStop(0.65, 'rgba(0, 0, 0, 0)');
+    leftShade.addColorStop(1, 'rgba(28, 25, 23, 0.16)');
+    fillIsoQuad(left, bottom, 0, 1, plinthH, totalWallTopOffset, leftShade);
+
     fillIsoQuad(bottom, right, 0, 1, plinthH, totalWallTopOffset, wallRightColor);
+    const rightShade = ctx.createLinearGradient(bottom.x, bottom.y - wallH, right.x, right.y - plinthH);
+    rightShade.addColorStop(0, 'rgba(15, 23, 42, 0.04)');
+    rightShade.addColorStop(1, 'rgba(15, 23, 42, 0.22)');
+    fillIsoQuad(bottom, right, 0, 1, plinthH, totalWallTopOffset, rightShade);
 
     const drawWallTexture = (pA: { x: number; y: number }, pB: { x: number; y: number }, isSunlit: boolean) => {
       if (wallStyle === 'log_timber') {
@@ -5059,15 +5130,21 @@ export class PixelArtGenerator {
       ctx.closePath();
       ctx.fill();
 
-      // Warm glowing interior glass
+      // Window glass: natural deep interior slate-warm pane for cottages, warm amber display for shops
       const m0 = lerpPt(pA, pB, t0 + 0.014, -(yBot + 1.4));
       const m1 = lerpPt(pA, pB, t1 - 0.014, -(yBot + 1.4));
       const n1 = lerpPt(pA, pB, t1 - 0.014, -(yBot + winH - 1.4));
       const n0 = lerpPt(pA, pB, t0 + 0.014, -(yBot + winH - 1.4));
       const wGrad = ctx.createLinearGradient(n0.x, n0.y, m1.x, m1.y);
-      wGrad.addColorStop(0, '#fef9c3');
-      wGrad.addColorStop(0.55, '#fde047');
-      wGrad.addColorStop(1, '#d97706');
+      if (signType === 'none') {
+        wGrad.addColorStop(0, '#334155');
+        wGrad.addColorStop(0.55, '#1e293b');
+        wGrad.addColorStop(1, '#47362b');
+      } else {
+        wGrad.addColorStop(0, '#fef9c3');
+        wGrad.addColorStop(0.55, '#fde047');
+        wGrad.addColorStop(1, '#d97706');
+      }
       ctx.fillStyle = wGrad;
       ctx.beginPath();
       ctx.moveTo(m0.x, m0.y);
@@ -5077,9 +5154,16 @@ export class PixelArtGenerator {
       ctx.closePath();
       ctx.fill();
 
-      // Diagonal daytime glass reflection glint
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
-      ctx.lineWidth = 1.2;
+      // Subtle warm interior hearth glint & diagonal daytime sky reflection
+      if (signType === 'none') {
+        const innerWarm = lerpPt(m0, m1, 0.55, -2.2);
+        ctx.fillStyle = 'rgba(245, 158, 11, 0.28)';
+        ctx.beginPath();
+        ctx.arc(innerWarm.x, innerWarm.y, 2.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.strokeStyle = signType === 'none' ? 'rgba(224, 242, 254, 0.52)' : 'rgba(255, 255, 255, 0.55)';
+      ctx.lineWidth = 1.1;
       const gA = lerpPt(m0, n0, 0.72);
       const gB = lerpPt(m0, m1, 0.36);
       ctx.beginPath();
@@ -5203,8 +5287,16 @@ export class PixelArtGenerator {
       ctx.lineTo(midBot.x, midBot.y);
       ctx.stroke();
 
-      // Warm upper window pane in door
-      fillIsoQuad(pA, pB, t0 + 0.045, t1 - 0.045, plinthH + doorH * 0.56, plinthH + doorH * 0.84, '#fef08a');
+      // Subtle window pane inside door (deep reflective slate for homes, warm amber for shops)
+      fillIsoQuad(
+        pA,
+        pB,
+        t0 + 0.045,
+        t1 - 0.045,
+        plinthH + doorH * 0.56,
+        plinthH + doorH * 0.84,
+        signType === 'none' ? '#334155' : '#fef08a'
+      );
       const dpM0 = lerpPt(pA, pB, t0 + 0.045, -(plinthH + doorH * 0.70));
       const dpM1 = lerpPt(pA, pB, t1 - 0.045, -(plinthH + doorH * 0.70));
       ctx.strokeStyle = '#451a03';
@@ -5909,7 +6001,27 @@ export class PixelArtGenerator {
       }
     }
 
-    // Overhang Eaves Fascia Bargeboards & Timber Ridge Cap Beam
+    // Overhang Eaves Fascia Bargeboards, Exposed Rafter Tails & Timber Ridge Cap Beam
+    if (signType === 'none') {
+      // Exposed rustic cedar rafter tails & subtle copper rainwater downspout along left edge
+      ctx.strokeStyle = '#3f1d0b';
+      ctx.lineWidth = 1.6;
+      for (let rt = 0.1; rt <= 0.92; rt += 0.16) {
+        const ep = lerpPt(eaveLeft, eaveBot, rt);
+        ctx.beginPath();
+        ctx.moveTo(ep.x, ep.y + 0.8);
+        ctx.lineTo(ep.x + 2.5, ep.y + 3.2);
+        ctx.stroke();
+      }
+      // Subtle weathered copper downspout running to corner rain barrel
+      ctx.strokeStyle = '#52525b';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(eaveLeft.x + 4, eaveLeft.y + 1);
+      ctx.lineTo(left.x + 2.5, left.y - 10);
+      ctx.stroke();
+    }
+
     ctx.strokeStyle = trimColor;
     ctx.lineWidth = 2.8;
     ctx.beginPath();
@@ -5919,49 +6031,74 @@ export class PixelArtGenerator {
     ctx.lineTo(eaveRight.x, eaveRight.y);
     ctx.stroke();
 
-    ctx.strokeStyle = 'rgba(254, 243, 199, 0.48)';
+    ctx.strokeStyle = signType === 'none' ? 'rgba(214, 211, 209, 0.36)' : 'rgba(254, 243, 199, 0.48)';
     ctx.lineWidth = 2.0;
     ctx.beginPath();
     ctx.moveTo(ridgeBack.x, ridgeBack.y);
     ctx.lineTo(ridgeFront.x, ridgeFront.y);
     ctx.stroke();
 
-    // Carved Woodland Ridge Finial Posts at Roof Ends (for gable & hip roofs without cupola)
+    // Carved Woodland Ridge Cap Posts at Roof Ends (for gable & hip roofs without cupola)
     if (roofStyle !== 'villa_cupola' && roofStyle !== 'forge_monitor') {
       for (const rp of [ridgeBack, ridgeFront]) {
         ctx.fillStyle = trimColor;
-        ctx.fillRect(rp.x - 1.3, rp.y - 4.5, 2.6, 5.2);
-        ctx.fillStyle = '#fbbf24';
-        ctx.beginPath();
-        ctx.arc(rp.x, rp.y - 5.2, 1.5, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.fillRect(rp.x - 1.5, rp.y - 4.2, 3.0, 4.8);
+        if (signType === 'none') {
+          // Natural carved cedar cap instead of bright yellow ball
+          ctx.fillStyle = '#78350f';
+          ctx.beginPath();
+          ctx.moveTo(rp.x - 2.3, rp.y - 4.0);
+          ctx.lineTo(rp.x, rp.y - 7.2);
+          ctx.lineTo(rp.x + 2.3, rp.y - 4.0);
+          ctx.closePath();
+          ctx.fill();
+        } else {
+          ctx.fillStyle = '#fbbf24';
+          ctx.beginPath();
+          ctx.arc(rp.x, rp.y - 5.2, 1.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
     }
 
     // Roof Dormers / Grand Villa Cupola
     if (roofStyle === 'villa_cupola') {
-      // Twin dormers flanking central cupola turret
+      // Twin 3D-cheek dormers flanking central cupola turret
       for (const dt of [0.27, 0.73]) {
         const dm = lerpPt(lerpPt(ridgeBack, ridgeFront, dt), lerpPt(eaveLeft, eaveBot, dt), 0.48);
-        ctx.fillStyle = upperLeftColor;
-        ctx.fillRect(dm.x - 7, dm.y - 8, 14, 10);
-        ctx.fillStyle = roofDarkColor;
+        // Side cheek depth
+        ctx.fillStyle = upperRightColor;
         ctx.beginPath();
-        ctx.moveTo(dm.x - 9, dm.y - 8);
-        ctx.lineTo(dm.x, dm.y - 15);
-        ctx.lineTo(dm.x + 9, dm.y - 8);
+        ctx.moveTo(dm.x + 5.5, dm.y - 8);
+        ctx.lineTo(dm.x + 9.5, dm.y - 10);
+        ctx.lineTo(dm.x + 9.5, dm.y);
+        ctx.lineTo(dm.x + 5.5, dm.y + 2);
         ctx.closePath();
         ctx.fill();
-        ctx.fillStyle = '#fef08a';
-        ctx.fillRect(dm.x - 3.5, dm.y - 6, 7, 6);
+
+        ctx.fillStyle = upperLeftColor;
+        ctx.fillRect(dm.x - 6.5, dm.y - 8, 12.5, 10);
+        ctx.fillStyle = roofDarkColor;
+        ctx.beginPath();
+        ctx.moveTo(dm.x - 8.5, dm.y - 8);
+        ctx.lineTo(dm.x, dm.y - 15);
+        ctx.lineTo(dm.x + 8.5, dm.y - 8);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = signType === 'none' ? '#334155' : '#fef08a';
+        ctx.fillRect(dm.x - 3.5, dm.y - 6, 6.5, 6);
+        ctx.fillStyle = trimColor;
+        ctx.fillRect(dm.x - 0.5, dm.y - 6, 0.9, 6);
       }
       // Central Cupola Lantern Turret + Copper Spire Finial
       const cup = lerpPt(ridgeBack, ridgeFront, 0.5);
+      ctx.fillStyle = upperRightColor;
+      ctx.fillRect(cup.x + 4, cup.y - 14, 5.5, 15);
       ctx.fillStyle = upperLeftColor;
-      ctx.fillRect(cup.x - 9, cup.y - 14, 18, 15);
-      ctx.fillStyle = '#fef08a';
-      ctx.fillRect(cup.x - 6, cup.y - 11, 5, 7);
-      ctx.fillRect(cup.x + 1, cup.y - 11, 5, 7);
+      ctx.fillRect(cup.x - 8.5, cup.y - 14, 13.5, 15);
+      ctx.fillStyle = signType === 'none' ? '#334155' : '#fef08a';
+      ctx.fillRect(cup.x - 6, cup.y - 11, 4.5, 7);
+      ctx.fillRect(cup.x + 0.5, cup.y - 11, 4.5, 7);
       ctx.fillStyle = roofDarkColor;
       ctx.beginPath();
       ctx.moveTo(cup.x - 11, cup.y - 14);
@@ -5969,33 +6106,45 @@ export class PixelArtGenerator {
       ctx.lineTo(cup.x + 11, cup.y - 14);
       ctx.closePath();
       ctx.fill();
-      // Gold finial spire
-      ctx.fillStyle = '#fbbf24';
+      // Weathered copper weathervane spire
+      ctx.fillStyle = signType === 'none' ? '#0f766e' : '#fbbf24';
       ctx.fillRect(cup.x - 1, cup.y - 30, 2, 6);
-      ctx.fillRect(cup.x - 2, cup.y - 29, 4, 1.2);
+      ctx.fillRect(cup.x - 2.5, cup.y - 29, 5, 1.2);
     } else if (hasDormer) {
       const dm = lerpPt(lerpPt(ridgeBack, ridgeFront, 0.5), lerpPt(eaveLeft, eaveBot, 0.5), 0.45);
+      // Side dormer cheek for authentic 3D projection
+      ctx.fillStyle = upperRightColor;
+      ctx.beginPath();
+      ctx.moveTo(dm.x + 6, dm.y - 9);
+      ctx.lineTo(dm.x + 11, dm.y - 11.5);
+      ctx.lineTo(dm.x + 11, dm.y + 1);
+      ctx.lineTo(dm.x + 6, dm.y + 3);
+      ctx.closePath();
+      ctx.fill();
+
       ctx.fillStyle = upperLeftColor;
-      ctx.fillRect(dm.x - 8, dm.y - 9, 16, 12);
+      ctx.fillRect(dm.x - 8, dm.y - 9, 14.5, 12);
       ctx.strokeStyle = trimColor;
       ctx.lineWidth = 1.1;
-      ctx.strokeRect(dm.x - 8, dm.y - 9, 16, 12);
+      ctx.strokeRect(dm.x - 8, dm.y - 9, 14.5, 12);
       ctx.fillStyle = roofDarkColor;
       ctx.beginPath();
       ctx.moveTo(dm.x - 10, dm.y - 9);
-      ctx.lineTo(dm.x, dm.y - 17);
-      ctx.lineTo(dm.x + 10, dm.y - 9);
+      ctx.lineTo(dm.x - 0.5, dm.y - 17);
+      ctx.lineTo(dm.x + 9, dm.y - 9);
       ctx.closePath();
       ctx.fill();
-      ctx.fillStyle = '#fef08a';
-      ctx.fillRect(dm.x - 4.5, dm.y - 7, 9, 7);
+      ctx.fillStyle = signType === 'none' ? '#334155' : '#fef08a';
+      ctx.fillRect(dm.x - 4.8, dm.y - 7, 8.5, 7);
       // Tiny window mullion & dormer flower sill
       ctx.fillStyle = trimColor;
-      ctx.fillRect(dm.x - 0.5, dm.y - 7, 1, 7);
+      ctx.fillRect(dm.x - 0.9, dm.y - 7, 1, 7);
+      ctx.fillStyle = '#15803d';
+      ctx.fillRect(dm.x - 4.5, dm.y + 0.8, 7.5, 1.8);
       ctx.fillStyle = '#ef4444';
-      ctx.fillRect(dm.x - 3, dm.y + 1, 2, 1.5);
+      ctx.fillRect(dm.x - 3, dm.y + 0.8, 1.8, 1.5);
       ctx.fillStyle = '#facc15';
-      ctx.fillRect(dm.x + 1, dm.y + 1, 2, 1.5);
+      ctx.fillRect(dm.x + 0.5, dm.y + 0.8, 1.8, 1.5);
     }
 
     // 7. Porch Wall Lantern Sconce (all houses & shops matching WorldAtmosphereSystem.getBuildingLightAnchors)
@@ -6117,7 +6266,7 @@ export class PixelArtGenerator {
     return canvas;
   }
 
-  // 12A. Cozy Woodland Cedar & Stone Cottage (2x2 Isometric Building - Proportioned Properly vs Player)
+  // 12A. Cozy Woodland Cedar & Stone Cottage (2x2 Isometric Building - Natural Forest Palette)
   private static createHouseSprite(textures: Phaser.Textures.TextureManager) {
     if (textures.exists('bld_house_small')) return;
     const canvas = this.drawIsoBuildingCanvas({
@@ -6128,12 +6277,12 @@ export class PixelArtGenerator {
       tileH: 2,
       wallH: 56,
       roofH: 44,
-      wallLeftColor: '#b87333',
-      wallRightColor: '#8f5420',
-      roofLightColor: '#a3481f',
-      roofDarkColor: '#783012',
-      roofGableColor: '#a46529',
-      trimColor: '#451a03',
+      wallLeftColor: '#a86b3a',
+      wallRightColor: '#7d4b23',
+      roofLightColor: '#8b4528',
+      roofDarkColor: '#5e2c18',
+      roofGableColor: '#986336',
+      trimColor: '#3f1d0b',
       doorSide: 'left',
       hasFlowerBoxes: true,
       hasDormer: true,
@@ -6150,7 +6299,7 @@ export class PixelArtGenerator {
     textures.addCanvas('obj_house_small', canvas);
   }
 
-  // 12B. Woodland Oak & Stone Manor (3x2 Two-Story Medium House)
+  // 12B. Woodland Oak & Stone Manor (3x2 Two-Story Medium House - Grounded Earthy Tudor)
   private static createMediumHouseSprite(textures: Phaser.Textures.TextureManager) {
     if (textures.exists('bld_house_medium')) return;
     const canvas = this.drawIsoBuildingCanvas({
@@ -6162,14 +6311,14 @@ export class PixelArtGenerator {
       wallH: 54,
       upperH: 36,
       roofH: 46,
-      wallLeftColor: '#9f5e2c',
-      wallRightColor: '#78431b',
-      upperLeftColor: '#fef3c7',
-      upperRightColor: '#e8d8ad',
-      roofLightColor: '#993524',
-      roofDarkColor: '#6e2215',
-      roofGableColor: '#e8d8ad',
-      trimColor: '#451a03',
+      wallLeftColor: '#8f552d',
+      wallRightColor: '#693c1e',
+      upperLeftColor: '#f3ead6',
+      upperRightColor: '#d9cbb0',
+      roofLightColor: '#7d3426',
+      roofDarkColor: '#531f16',
+      roofGableColor: '#d9cbb0',
+      trimColor: '#3d1c0a',
       doorSide: 'left',
       hasFlowerBoxes: true,
       hasDormer: true,
@@ -6186,7 +6335,7 @@ export class PixelArtGenerator {
     textures.addCanvas('obj_house_medium', canvas);
   }
 
-  // 12C. Grand Forest Stone & Timber Villa (3x3 Large Two-Story Villa)
+  // 12C. Grand Forest Stone & Timber Villa (3x3 Large Two-Story Villa - Weathered Limestone & Slate)
   private static createLargeHouseSprite(textures: Phaser.Textures.TextureManager) {
     if (textures.exists('bld_house_large')) return;
     const canvas = this.drawIsoBuildingCanvas({
@@ -6198,14 +6347,14 @@ export class PixelArtGenerator {
       wallH: 58,
       upperH: 40,
       roofH: 52,
-      wallLeftColor: '#dcd6ca',
-      wallRightColor: '#b9b1a3',
-      upperLeftColor: '#fef9c3',
-      upperRightColor: '#ebe1b5',
-      roofLightColor: '#335c67',
-      roofDarkColor: '#224049',
-      roofGableColor: '#ebe1b5',
-      trimColor: '#451a03',
+      wallLeftColor: '#d4cec2',
+      wallRightColor: '#afa799',
+      upperLeftColor: '#f4edd9',
+      upperRightColor: '#ddd2b6',
+      roofLightColor: '#39575c',
+      roofDarkColor: '#253b40',
+      roofGableColor: '#ddd2b6',
+      trimColor: '#3f220f',
       doorSide: 'left',
       hasFlowerBoxes: true,
       hasDormer: true,
@@ -14646,5 +14795,589 @@ export class PixelArtGenerator {
 
     drawParcelSign('obj_land_parcel_sign_sale', '#16a34a', '#fef3c7', '#78350f');
     drawParcelSign('obj_land_parcel_sign_owned', '#d97706', '#fffbeb', '#451a03');
+  }
+
+  // 13. Cozy House Interior Floor, Timber Walls, Archways & Rotatable Furniture Sprites
+  private static createInteriorAndFurnitureSprites(textures: Phaser.Textures.TextureManager) {
+    const drawPlankFloor = (key: string, base: string, plankA: string, plankB: string, seam: string) => {
+      if (textures.exists(key)) return;
+      const c = document.createElement('canvas');
+      c.width = 64;
+      c.height = 32;
+      const ctx = c.getContext('2d')!;
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(32, 0);
+      ctx.lineTo(64, 16);
+      ctx.lineTo(32, 32);
+      ctx.lineTo(0, 16);
+      ctx.closePath();
+      ctx.fillStyle = base;
+      ctx.fill();
+      ctx.clip();
+
+      // Diagonal isometric floorboards aligned to +X axis
+      for (let i = -3; i <= 5; i++) {
+        ctx.fillStyle = i % 2 === 0 ? plankA : plankB;
+        ctx.beginPath();
+        const o = i * 8;
+        ctx.moveTo(o, 0);
+        ctx.lineTo(o + 32, 16);
+        ctx.lineTo(o + 24, 20);
+        ctx.lineTo(o - 8, 4);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.strokeStyle = seam;
+      ctx.lineWidth = 0.8;
+      for (let i = -3; i <= 5; i++) {
+        const o = i * 8;
+        ctx.beginPath();
+        ctx.moveTo(o, 0);
+        ctx.lineTo(o + 40, 20);
+        ctx.stroke();
+      }
+      ctx.restore();
+      textures.addCanvas(key, c);
+    };
+
+    drawPlankFloor('int_floor_honey_oak', '#b67d47', '#c48b52', '#a86f3a', 'rgba(69, 26, 3, 0.34)');
+    drawPlankFloor('int_floor_warm_cedar', '#9c6031', '#aa6c3a', '#8d5428', 'rgba(55, 22, 4, 0.38)');
+    drawPlankFloor('int_floor_walnut_manor', '#6d4528', '#7b4f2f', '#5f3b21', 'rgba(28, 18, 10, 0.42)');
+
+    // Interior back-wall panels (NW wall runs along +X right-down; NE wall runs along +Y left-down)
+    const drawBackWall = (key: string, side: 'nw' | 'ne', withWindow: boolean) => {
+      if (textures.exists(key)) return;
+      const c = document.createElement('canvas');
+      c.width = 64;
+      c.height = 76;
+      const ctx = c.getContext('2d')!;
+      const p0 = side === 'nw' ? { x: 32, y: 58 } : { x: 0, y: 74 };
+      const p1 = side === 'nw' ? { x: 64, y: 74 } : { x: 32, y: 58 };
+      const wallH = 54;
+
+      // Cream plaster upper wall
+      ctx.fillStyle = side === 'nw' ? '#f5ebd6' : '#e6d8bd';
+      ctx.beginPath();
+      ctx.moveTo(p0.x, p0.y);
+      ctx.lineTo(p1.x, p1.y);
+      ctx.lineTo(p1.x, p1.y - wallH);
+      ctx.lineTo(p0.x, p0.y - wallH);
+      ctx.closePath();
+      ctx.fill();
+
+      // Lower wooden wainscoting
+      const wainH = 19;
+      ctx.fillStyle = side === 'nw' ? '#8b542b' : '#734320';
+      ctx.beginPath();
+      ctx.moveTo(p0.x, p0.y);
+      ctx.lineTo(p1.x, p1.y);
+      ctx.lineTo(p1.x, p1.y - wainH);
+      ctx.lineTo(p0.x, p0.y - wainH);
+      ctx.closePath();
+      ctx.fill();
+
+      // Wainscot dado trim & top timber cornice
+      ctx.strokeStyle = '#451a03';
+      ctx.lineWidth = 2.0;
+      ctx.beginPath();
+      ctx.moveTo(p0.x, p0.y - wainH);
+      ctx.lineTo(p1.x, p1.y - wainH);
+      ctx.moveTo(p0.x, p0.y - wallH + 1);
+      ctx.lineTo(p1.x, p1.y - wallH + 1);
+      ctx.stroke();
+
+      // Vertical plank seams on wainscoting
+      ctx.strokeStyle = 'rgba(41, 22, 10, 0.36)';
+      ctx.lineWidth = 0.9;
+      for (const t of [0.25, 0.5, 0.75]) {
+        const bx = p0.x + (p1.x - p0.x) * t;
+        const by = p0.y + (p1.y - p0.y) * t;
+        ctx.beginPath();
+        ctx.moveTo(bx, by);
+        ctx.lineTo(bx, by - wainH);
+        ctx.stroke();
+      }
+
+      if (withWindow) {
+        const w0 = { x: p0.x + (p1.x - p0.x) * 0.25, y: p0.y + (p1.y - p0.y) * 0.25 - 24 };
+        const w1 = { x: p0.x + (p1.x - p0.x) * 0.75, y: p0.y + (p1.y - p0.y) * 0.75 - 24 };
+        const wh = 20;
+        ctx.fillStyle = '#451a03';
+        ctx.beginPath();
+        ctx.moveTo(w0.x - 1, w0.y + 1);
+        ctx.lineTo(w1.x + 1, w1.y + 1);
+        ctx.lineTo(w1.x + 1, w1.y - wh - 1);
+        ctx.lineTo(w0.x - 1, w0.y - wh - 1);
+        ctx.closePath();
+        ctx.fill();
+
+        const wg = ctx.createLinearGradient(w0.x, w0.y - wh, w1.x, w1.y);
+        wg.addColorStop(0, '#bae6fd');
+        wg.addColorStop(0.55, '#fef9c3');
+        wg.addColorStop(1, '#fde68a');
+        ctx.fillStyle = wg;
+        ctx.beginPath();
+        ctx.moveTo(w0.x + 1.2, w0.y - 1);
+        ctx.lineTo(w1.x - 1.2, w1.y - 1);
+        ctx.lineTo(w1.x - 1.2, w1.y - wh + 1);
+        ctx.lineTo(w0.x + 1.2, w0.y - wh + 1);
+        ctx.closePath();
+        ctx.fill();
+
+        // Crossbars
+        const mx = (w0.x + w1.x) / 2;
+        const my = (w0.y + w1.y) / 2;
+        ctx.strokeStyle = '#5c2d12';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(mx, my);
+        ctx.lineTo(mx, my - wh);
+        ctx.moveTo(w0.x, w0.y - wh / 2);
+        ctx.lineTo(w1.x, w1.y - wh / 2);
+        ctx.stroke();
+      }
+      textures.addCanvas(key, c);
+    };
+
+    drawBackWall('int_wall_nw', 'nw', false);
+    drawBackWall('int_wall_ne', 'ne', false);
+    drawBackWall('int_wall_nw_win', 'nw', true);
+    drawBackWall('int_wall_ne_win', 'ne', true);
+
+    // Interior Room Partition Wall & Open Doorway Arch (64x66, diamond base at y=50 -> originY=50/66)
+    if (!textures.exists('int_partition_wall')) {
+      const c = document.createElement('canvas');
+      c.width = 64;
+      c.height = 66;
+      const ctx = c.getContext('2d')!;
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.24)';
+      ctx.beginPath();
+      ctx.moveTo(32, 34);
+      ctx.lineTo(62, 50);
+      ctx.lineTo(32, 65);
+      ctx.lineTo(2, 50);
+      ctx.closePath();
+      ctx.fill();
+
+      // Left face
+      ctx.fillStyle = '#e7d8be';
+      ctx.beginPath();
+      ctx.moveTo(12, 46);
+      ctx.lineTo(32, 56);
+      ctx.lineTo(32, 16);
+      ctx.lineTo(12, 6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#8b542b';
+      ctx.beginPath();
+      ctx.moveTo(12, 46);
+      ctx.lineTo(32, 56);
+      ctx.lineTo(32, 41);
+      ctx.lineTo(12, 31);
+      ctx.closePath();
+      ctx.fill();
+
+      // Right face
+      ctx.fillStyle = '#d3c2a5';
+      ctx.beginPath();
+      ctx.moveTo(32, 56);
+      ctx.lineTo(52, 46);
+      ctx.lineTo(52, 6);
+      ctx.lineTo(32, 16);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#6f401e';
+      ctx.beginPath();
+      ctx.moveTo(32, 56);
+      ctx.lineTo(52, 46);
+      ctx.lineTo(52, 31);
+      ctx.lineTo(32, 41);
+      ctx.closePath();
+      ctx.fill();
+
+      // Timber beam top cap
+      ctx.fillStyle = '#5c2d12';
+      ctx.beginPath();
+      ctx.moveTo(32, 2);
+      ctx.lineTo(52, 12);
+      ctx.lineTo(32, 22);
+      ctx.lineTo(12, 12);
+      ctx.closePath();
+      ctx.fill();
+      textures.addCanvas('int_partition_wall', c);
+    }
+
+    if (!textures.exists('int_arch_door')) {
+      const c = document.createElement('canvas');
+      c.width = 64;
+      c.height = 66;
+      const ctx = c.getContext('2d')!;
+      // Two carved oak doorway pillars + upper arch lintel
+      ctx.fillStyle = '#5c2d12';
+      ctx.fillRect(14, 14, 5, 36);
+      ctx.fillRect(45, 14, 5, 36);
+      ctx.fillStyle = '#78350f';
+      ctx.fillRect(12, 10, 40, 6);
+      ctx.fillStyle = '#b45309';
+      ctx.fillRect(14, 11, 36, 2);
+      textures.addCanvas('int_arch_door', c);
+    }
+
+    // Interior Exit Doormat (64x36, originY=0.55)
+    if (!textures.exists('int_doormat_exit')) {
+      const c = document.createElement('canvas');
+      c.width = 64;
+      c.height = 36;
+      const ctx = c.getContext('2d')!;
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.25)';
+      ctx.beginPath();
+      ctx.moveTo(32, 7);
+      ctx.lineTo(54, 19);
+      ctx.lineTo(32, 31);
+      ctx.lineTo(10, 19);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = '#9a3412';
+      ctx.beginPath();
+      ctx.moveTo(32, 6);
+      ctx.lineTo(52, 17);
+      ctx.lineTo(32, 28);
+      ctx.lineTo(12, 17);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(32, 9);
+      ctx.lineTo(47, 17);
+      ctx.lineTo(32, 25);
+      ctx.lineTo(17, 17);
+      ctx.closePath();
+      ctx.stroke();
+
+      ctx.fillStyle = '#fef3c7';
+      ctx.beginPath();
+      ctx.arc(32, 17, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+      textures.addCanvas('int_doormat_exit', c);
+    }
+
+    // Helper for crisp isometric furniture boxes
+    const isoBox = (
+      ctx: CanvasRenderingContext2D,
+      cx: number,
+      cy: number,
+      rx: number,
+      ry: number,
+      h: number,
+      topCol: string,
+      leftCol: string,
+      rightCol: string
+    ) => {
+      const hw = rx * 1.1;
+      const hh = ry * 0.56;
+      // Top
+      ctx.fillStyle = topCol;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - hh - h);
+      ctx.lineTo(cx + hw, cy - h);
+      ctx.lineTo(cx, cy + hh - h);
+      ctx.lineTo(cx - hw, cy - h);
+      ctx.closePath();
+      ctx.fill();
+      // Left
+      ctx.fillStyle = leftCol;
+      ctx.beginPath();
+      ctx.moveTo(cx - hw, cy - h);
+      ctx.lineTo(cx, cy + hh - h);
+      ctx.lineTo(cx, cy + hh);
+      ctx.lineTo(cx - hw, cy);
+      ctx.closePath();
+      ctx.fill();
+      // Right
+      ctx.fillStyle = rightCol;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy + hh - h);
+      ctx.lineTo(cx + hw, cy - h);
+      ctx.lineTo(cx + hw, cy);
+      ctx.lineTo(cx, cy + hh);
+      ctx.closePath();
+      ctx.fill();
+    };
+
+    const registerFurn = (type: string, rot: number, c: HTMLCanvasElement) => {
+      const key = `obj_${type}_r${rot}`;
+      if (!textures.exists(key)) textures.addCanvas(key, c);
+      if (rot === 0 && !textures.exists(`obj_${type}`)) {
+        textures.addCanvas(`obj_${type}`, c);
+      }
+    };
+
+    for (let rot = 0; rot < 4; rot++) {
+      const flip = rot === 1 || rot === 3;
+      const drawOriented = (
+        type: string,
+        w: number,
+        h: number,
+        paint: (ctx: CanvasRenderingContext2D, r: number) => void
+      ) => {
+        const key = `obj_${type}_r${rot}`;
+        if (textures.exists(key)) return;
+        const c = document.createElement('canvas');
+        c.width = w;
+        c.height = h;
+        const ctx = c.getContext('2d')!;
+        if (flip) {
+          ctx.save();
+          ctx.translate(w, 0);
+          ctx.scale(-1, 1);
+          paint(ctx, rot);
+          ctx.restore();
+        } else {
+          paint(ctx, rot);
+        }
+        registerFurn(type, rot, c);
+      };
+
+      // 1. Cozy Wooden Bed (64x56)
+      drawOriented('furn_bed_cozy', 64, 56, (ctx, r) => {
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
+        ctx.beginPath();
+        ctx.ellipse(32, 42, 23, 10.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+        // Oak frame
+        isoBox(ctx, 32, 41, 20, 18, 9, '#92400e', '#78350f', '#5c280b');
+        // Warm woven quilt
+        isoBox(ctx, 32, 37, 17.5, 15.5, 4, r >= 2 ? '#b91c1c' : '#be123c', '#9f1239', '#881337');
+        // Cream blanket fold & plump pillow
+        isoBox(ctx, 27, 32, 9, 8.5, 4.5, '#fef3c7', '#fde68a', '#e7d5a8');
+        // Headboard
+        isoBox(ctx, 25, 27, 8, 7, 14, '#78350f', '#5c280b', '#451a03');
+      });
+
+      // 2. Oak Dining Table (56x54)
+      drawOriented('furn_table_wood', 56, 54, (ctx) => {
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.26)';
+        ctx.beginPath();
+        ctx.ellipse(28, 40, 18, 8.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+        // Legs
+        ctx.fillStyle = '#451a03';
+        ctx.fillRect(14, 30, 3, 10);
+        ctx.fillRect(39, 30, 3, 10);
+        ctx.fillRect(26.5, 34, 3, 10);
+        // Tabletop
+        isoBox(ctx, 28, 30, 17.5, 17.5, 4.5, '#d97706', '#92400e', '#78350f');
+        // Small teapot + warm candle
+        ctx.fillStyle = '#f8fafc';
+        ctx.beginPath();
+        ctx.arc(24, 23, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#fef08a';
+        ctx.fillRect(32, 20, 2.5, 4.5);
+        ctx.fillStyle = '#f59e0b';
+        ctx.beginPath();
+        ctx.arc(33.2, 18.5, 1.8, 0, Math.PI * 2);
+        ctx.fill();
+      });
+
+      // 3. Cottage Chair (44x48)
+      drawOriented('furn_chair_wood', 44, 48, (ctx) => {
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.24)';
+        ctx.beginPath();
+        ctx.ellipse(22, 36, 10, 5, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#451a03';
+        ctx.fillRect(14, 28, 2.5, 8);
+        ctx.fillRect(27.5, 28, 2.5, 8);
+        ctx.fillRect(20.5, 31, 2.5, 8);
+        isoBox(ctx, 22, 29, 9.5, 9.5, 3.5, '#b45309', '#78350f', '#5c280b');
+        // Cushion + backrest
+        isoBox(ctx, 22, 26, 7.5, 7.5, 2, '#dc2626', '#991b1b', '#7f1d1d');
+        ctx.fillStyle = '#78350f';
+        ctx.fillRect(15, 14, 14, 11);
+        ctx.fillStyle = '#92400e';
+        ctx.fillRect(17, 16, 10, 3);
+      });
+
+      // 4. Cozy Sofa (62x56)
+      drawOriented('furn_sofa_cozy', 62, 56, (ctx, r) => {
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
+        ctx.beginPath();
+        ctx.ellipse(31, 42, 22, 10, 0, 0, Math.PI * 2);
+        ctx.fill();
+        const seatCol = r >= 2 ? '#0f766e' : '#15803d';
+        const darkCol = r >= 2 ? '#115e59' : '#166534';
+        isoBox(ctx, 31, 41, 20, 17, 9, seatCol, darkCol, '#14532d');
+        // Back cushion & armrests
+        isoBox(ctx, 27, 31, 14, 10, 11, seatCol, darkCol, '#14532d');
+        isoBox(ctx, 16, 37, 5, 5, 10, '#78350f', '#5c280b', '#451a03');
+        isoBox(ctx, 44, 37, 5, 5, 10, '#78350f', '#5c280b', '#451a03');
+        // Warm throw pillow
+        ctx.fillStyle = '#fbbf24';
+        ctx.beginPath();
+        ctx.roundRect(22, 24, 6, 6, 1.5);
+        ctx.fill();
+      });
+
+      // 5. Oak Bookshelf (56x64)
+      drawOriented('furn_bookshelf', 56, 64, (ctx) => {
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
+        ctx.beginPath();
+        ctx.ellipse(28, 52, 17, 7.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+        isoBox(ctx, 28, 51, 15, 12, 34, '#92400e', '#78350f', '#451a03');
+        // Colored book rows on front face
+        const bookCols = ['#dc2626', '#2563eb', '#16a34a', '#d97706', '#9333ea'];
+        for (const shelfY of [24, 33, 42]) {
+          ctx.fillStyle = '#292524';
+          ctx.fillRect(15, shelfY, 13, 6);
+          for (let b = 0; b < 5; b++) {
+            ctx.fillStyle = bookCols[(b + shelfY) % bookCols.length];
+            ctx.fillRect(16 + b * 2.3, shelfY + 1, 1.9, 5);
+          }
+        }
+      });
+
+      // 6. Stone Hearth Fireplace (64x68)
+      drawOriented('furn_fireplace', 64, 68, (ctx) => {
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.30)';
+        ctx.beginPath();
+        ctx.ellipse(32, 55, 20, 9, 0, 0, Math.PI * 2);
+        ctx.fill();
+        // Chimney stack + stone mantel
+        isoBox(ctx, 32, 53, 17, 14, 38, '#78716c', '#57534e', '#44403c');
+        isoBox(ctx, 32, 31, 19, 15, 4, '#78350f', '#5c280b', '#451a03');
+        // Firebox opening + glowing embers & flame
+        ctx.fillStyle = '#1c1917';
+        ctx.beginPath();
+        ctx.roundRect(22, 37, 14, 15, 4);
+        ctx.fill();
+        const fg = ctx.createRadialGradient(29, 46, 1, 29, 46, 9);
+        fg.addColorStop(0, '#fef9c3');
+        fg.addColorStop(0.45, '#f97316');
+        fg.addColorStop(1, 'rgba(220, 38, 38, 0.25)');
+        ctx.fillStyle = fg;
+        ctx.beginPath();
+        ctx.arc(29, 46, 6.5, 0, Math.PI * 2);
+        ctx.fill();
+      });
+
+      // 7. Potted Indoor Plant (44x52)
+      drawOriented('furn_plant_potted', 44, 52, (ctx) => {
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.25)';
+        ctx.beginPath();
+        ctx.ellipse(22, 40, 10, 4.8, 0, 0, Math.PI * 2);
+        ctx.fill();
+        // Terracotta pot
+        ctx.fillStyle = '#b45309';
+        ctx.beginPath();
+        ctx.moveTo(15, 28);
+        ctx.lineTo(29, 28);
+        ctx.lineTo(26, 40);
+        ctx.lineTo(18, 40);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#d97706';
+        ctx.fillRect(14, 26, 16, 3.2);
+        // Lush indoor fern leaves
+        for (const [lx, ly, r, col] of [
+          [22, 18, 7, '#15803d'],
+          [16, 21, 5.2, '#16a34a'],
+          [28, 21, 5.2, '#16a34a'],
+          [22, 13, 5, '#4ade80'],
+        ] as const) {
+          ctx.fillStyle = col;
+          ctx.beginPath();
+          ctx.arc(lx, ly, r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      });
+
+      // 8. Cozy Woven Rug (64x36, walkable floor decor)
+      drawOriented('furn_rug_warm', 64, 36, (ctx, r) => {
+        ctx.fillStyle = r >= 2 ? '#1e3a8a' : '#991b1b';
+        ctx.beginPath();
+        ctx.moveTo(32, 3);
+        ctx.lineTo(60, 18);
+        ctx.lineTo(32, 33);
+        ctx.lineTo(4, 18);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.strokeStyle = '#fbbf24';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(32, 6);
+        ctx.lineTo(54, 18);
+        ctx.lineTo(32, 30);
+        ctx.lineTo(10, 18);
+        ctx.closePath();
+        ctx.stroke();
+
+        ctx.fillStyle = '#fef3c7';
+        ctx.beginPath();
+        ctx.moveTo(32, 11);
+        ctx.lineTo(44, 18);
+        ctx.lineTo(32, 25);
+        ctx.lineTo(20, 18);
+        ctx.closePath();
+        ctx.fill();
+      });
+
+      // 9. Warm Floor Lamp (44x60)
+      drawOriented('furn_lamp_warm', 44, 60, (ctx) => {
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.25)';
+        ctx.beginPath();
+        ctx.ellipse(22, 49, 8.5, 4, 0, 0, Math.PI * 2);
+        ctx.fill();
+        // Turned oak base & post
+        ctx.fillStyle = '#5c280b';
+        ctx.beginPath();
+        ctx.ellipse(22, 48, 7, 3, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#78350f';
+        ctx.fillRect(20.5, 20, 3, 28);
+        // Warm parchment lampshade
+        ctx.fillStyle = '#fef3c7';
+        ctx.beginPath();
+        ctx.moveTo(15, 11);
+        ctx.lineTo(29, 11);
+        ctx.lineTo(32, 23);
+        ctx.lineTo(12, 23);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = '#b45309';
+        ctx.lineWidth = 1.3;
+        ctx.stroke();
+        ctx.fillStyle = 'rgba(251, 191, 36, 0.36)';
+        ctx.beginPath();
+        ctx.arc(22, 19, 9, 0, Math.PI * 2);
+        ctx.fill();
+      });
+
+      // 10. Oak Sideboard Cabinet (58x56)
+      drawOriented('furn_cabinet_oak', 58, 56, (ctx) => {
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
+        ctx.beginPath();
+        ctx.ellipse(29, 44, 18, 8.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+        isoBox(ctx, 29, 42, 16.5, 14, 18, '#b45309', '#92400e', '#78350f');
+        // Cabinet doors & brass pulls
+        ctx.strokeStyle = '#451a03';
+        ctx.lineWidth = 1.1;
+        ctx.strokeRect(16, 29, 11, 11);
+        ctx.fillStyle = '#fbbf24';
+        ctx.fillRect(25, 34, 1.5, 2.5);
+        // Ceramic vase on top
+        ctx.fillStyle = '#0284c7';
+        ctx.beginPath();
+        ctx.arc(29, 18, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+      });
+    }
   }
 }
