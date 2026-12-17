@@ -5,6 +5,7 @@
 
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   Armchair,
   Check,
   ChevronDown,
@@ -12,6 +13,7 @@ import {
   DoorOpen,
   Globe,
   Lock,
+  MapPin,
   Move,
   RotateCw,
   Trash2,
@@ -24,6 +26,7 @@ import {
   getHouseInteriorTemplate,
 } from '../game/data/HouseInteriorCatalog';
 import {
+  computeInteriorRoomBarLayout,
   computeNonBlockingBuildHudLayout,
   type PlayerScreenAnchor,
   type SafeAreaInsets,
@@ -38,6 +41,7 @@ import type {
   InteriorFurnitureType,
   InventorySlot,
 } from '../game/types';
+import { UI_THEME } from './uiTheme';
 
 interface HouseInteriorHUDProps {
   interior: HouseInteriorRecord;
@@ -49,6 +53,7 @@ interface HouseInteriorHUDProps {
   selectedFurniture: InteriorSelectedFurnitureInfo | null;
   isTouchMode: boolean;
   isOverlayOpen: boolean;
+  isHudExpanded?: boolean;
   playerScreenAnchor?: PlayerScreenAnchor | null;
   targetTileScreenAnchor?: PlayerScreenAnchor | null;
   onExitHouse: () => void;
@@ -104,6 +109,7 @@ export const HouseInteriorHUD: React.FC<HouseInteriorHUDProps> = ({
   selectedFurniture,
   isTouchMode,
   isOverlayOpen,
+  isHudExpanded = true,
   playerScreenAnchor = null,
   targetTileScreenAnchor = null,
   onExitHouse,
@@ -137,13 +143,14 @@ export const HouseInteriorHUD: React.FC<HouseInteriorHUDProps> = ({
   }, []);
 
   useEffect(() => {
-    if (buildStatus?.active || selectedFurniture) {
+    if (buildStatus?.active || selectedFurniture || isOverlayOpen) {
       setIsDrawerOpen(false);
     }
-  }, [buildStatus?.active, selectedFurniture]);
+  }, [buildStatus?.active, selectedFurniture, isOverlayOpen]);
 
   const showBuildCard = Boolean(buildStatus?.active && buildStatus.furnitureType && !isOverlayOpen);
   const showSelectedCard = Boolean(selectedFurniture && !showBuildCard && !isOverlayOpen);
+  const isBuildOrManageActive = showBuildCard || showSelectedCard;
 
   useLayoutEffect(() => {
     const el = floatingCardRef.current;
@@ -167,7 +174,16 @@ export const HouseInteriorHUD: React.FC<HouseInteriorHUDProps> = ({
       return () => ro.disconnect();
     }
     return undefined;
-  }, [showBuildCard, showSelectedCard, buildStatus?.furnitureType, buildStatus?.valid, buildStatus?.isPinned, selectedFurniture?.furniture.id, selectedFurniture?.furniture.rotation]);
+  }, [
+    showBuildCard,
+    showSelectedCard,
+    buildStatus?.furnitureType,
+    buildStatus?.valid,
+    buildStatus?.isPinned,
+    buildStatus?.reason,
+    selectedFurniture?.furniture.id,
+    selectedFurniture?.furniture.rotation,
+  ]);
 
   const bagCounts = useMemo(() => {
     const map = new Map<InteriorFurnitureType, number>();
@@ -191,12 +207,34 @@ export const HouseInteriorHUD: React.FC<HouseInteriorHUDProps> = ({
     e.stopPropagation();
   };
 
+  const roomBarLayout = computeInteriorRoomBarLayout({
+    viewportWidth: viewportMetrics.width,
+    viewportHeight: viewportMetrics.height,
+    safeArea: viewportMetrics.safeArea,
+    isHudExpanded,
+    isBuildActive: isBuildOrManageActive,
+  });
+
+  const isCompactLandscape = Boolean(
+    (isTouchMode || viewportMetrics.width < 640 || viewportMetrics.height <= 500) &&
+      viewportMetrics.width > viewportMetrics.height &&
+      viewportMetrics.height <= 500
+  );
+  const isMobileLayout = isTouchMode || viewportMetrics.width < 640 || viewportMetrics.height <= 500;
+
   const effectiveAnchor: PlayerScreenAnchor = playerScreenAnchor ?? {
     x: viewportMetrics.width * 0.5,
     y: viewportMetrics.height * 0.5,
     viewportWidth: viewportMetrics.width,
     viewportHeight: viewportMetrics.height,
   };
+  const effectiveTargetAnchor: PlayerScreenAnchor | null = targetTileScreenAnchor
+    ? {
+        ...targetTileScreenAnchor,
+        viewportWidth: viewportMetrics.width,
+        viewportHeight: viewportMetrics.height,
+      }
+    : null;
 
   const cardLayout =
     showBuildCard || showSelectedCard
@@ -206,13 +244,15 @@ export const HouseInteriorHUD: React.FC<HouseInteriorHUDProps> = ({
             viewportWidth: viewportMetrics.width,
             viewportHeight: viewportMetrics.height,
           },
-          targetTileScreenAnchor,
+          effectiveTargetAnchor,
           {
-            isMobile: isTouchMode || viewportMetrics.width < 640 || viewportMetrics.height <= 500,
+            isMobile: isMobileLayout,
             cardWidth: measuredCardSize?.width,
             cardHeight: measuredCardSize?.height,
             safeArea: viewportMetrics.safeArea,
             targetFootprint: { width: 1, height: 1 },
+            topReserveExtra: isCompactLandscape ? 42 : viewportMetrics.width >= 640 ? 34 : 0,
+            extraAvoidBoxes: [roomBarLayout.avoidBox],
           }
         )
       : null;
@@ -221,37 +261,50 @@ export const HouseInteriorHUD: React.FC<HouseInteriorHUDProps> = ({
 
   return (
     <>
-      {/* 1. Compact Sub-Header Room Bar (positioned safely below TopNavHUD) */}
+      {/* 1. Compact Single-Row Sub-Header Room Bar (docked clear of TopNavHUD menu & center room) */}
       {!isOverlayOpen && (
         <div
-          className="fixed left-1/2 -translate-x-1/2 z-20 pointer-events-auto max-w-[96vw]"
+          className="fixed z-20 pointer-events-auto"
           style={{
-            top: 'max(3.65rem, calc(env(safe-area-inset-top) + 3.25rem))',
+            left: `${roomBarLayout.left}px`,
+            top: `${roomBarLayout.top}px`,
+            maxWidth: `${roomBarLayout.maxWidth}px`,
           }}
           onTouchStart={stopProp}
           onPointerDown={stopProp}
         >
-          <div className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2 rounded-xl border border-[#c49a6c]/65 bg-gradient-to-b from-[#3d2817]/95 via-[#312012]/95 to-[#24160b]/95 shadow-[0_8px_22px_rgba(12,7,3,0.65),inset_0_1px_0_rgba(254,243,199,0.2)] px-2.5 py-1.5 text-[#fef3c7] backdrop-blur-md">
-            {/* Room & Occupant Info (clean unboxed metadata) */}
-            <div className="flex items-center gap-1.5 text-[11px] sm:text-xs font-bold leading-none whitespace-nowrap px-1">
-              <span>🏡</span>
-              <span className="truncate max-w-[130px] sm:max-w-[200px]">{template.titleMy}</span>
-              <span className="text-[#a8865d]" aria-hidden="true">·</span>
-              <span className="text-[#e6d2b5] font-medium truncate max-w-[85px] sm:max-w-[120px]">
+          <div className="flex flex-nowrap items-center gap-1 sm:gap-1.5 rounded-xl border border-[#c49a6c]/65 bg-gradient-to-b from-[#3d2817]/95 via-[#312012]/95 to-[#24160b]/95 shadow-[0_8px_20px_rgba(12,7,3,0.62),inset_0_1px_0_rgba(254,243,199,0.2)] px-2 py-1 text-[#fef3c7] backdrop-blur-md overflow-hidden">
+            {/* Compact Room & Occupant Info */}
+            <div className="flex items-center gap-1 text-[10px] sm:text-[11px] font-bold leading-none whitespace-nowrap min-w-0">
+              <span className="shrink-0" aria-hidden="true">
+                🏡
+              </span>
+              <span className="truncate max-w-[90px] sm:max-w-[140px]">
+                {template.titleMy}
+              </span>
+              <span className="hidden md:inline text-[#a8865d]" aria-hidden="true">
+                ·
+              </span>
+              <span className="hidden md:inline text-[#e6d2b5] font-medium truncate max-w-[84px]">
                 {interior.ownerName}
               </span>
-              <span className="text-[#a8865d]" aria-hidden="true">·</span>
-              <span className="font-mono tabular-nums text-amber-200">{indoorPlayerCount} ဦး</span>
+              <span className="text-[#a8865d]" aria-hidden="true">
+                ·
+              </span>
+              <span className="font-mono tabular-nums text-amber-200 shrink-0">
+                {indoorPlayerCount}ဦး
+              </span>
             </div>
 
             {/* Exit House Action */}
             <button
               type="button"
               onClick={onExitHouse}
-              className="min-h-[36px] px-2.5 py-1 rounded-lg bg-emerald-600/30 hover:bg-emerald-600/45 border border-emerald-400/55 text-emerald-100 text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer active:scale-95 transition"
+              title="အိမ်အပြင်သို့ ထွက်မည် [E]"
+              className="min-h-[30px] sm:min-h-[32px] px-2 py-1 rounded-lg bg-emerald-600/30 hover:bg-emerald-600/45 border border-emerald-400/55 text-emerald-100 text-[10px] sm:text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer active:scale-95 transition"
             >
-              <DoorOpen size={13} />
-              <span>အပြင်ထွက်</span>
+              <DoorOpen size={12} />
+              <span>ထွက်</span>
             </button>
 
             {/* Owner-Only Privacy Switch & Furniture Picker Toggle */}
@@ -262,58 +315,70 @@ export const HouseInteriorHUD: React.FC<HouseInteriorHUDProps> = ({
                   onClick={() =>
                     onChangePrivacy(isNextPrivacyOwner ? 'owner_only' : 'everyone')
                   }
-                  title="အိမ်တွင်းဝင်ခွင့် ပြောင်းလဲရန်"
-                  className={`min-h-[36px] px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 border cursor-pointer active:scale-95 transition ${
+                  title={
+                    interior.visitorPrivacy === 'owner_only'
+                      ? 'လက်ရှိ: ပိုင်ရှင်သာ (နှိပ်၍ အားလုံးဝင်နိုင်အောင် ပြောင်းမည်)'
+                      : 'လက်ရှိ: အားလုံးဝင်နိုင် (နှိပ်၍ ပိုင်ရှင်သာ ပြောင်းမည်)'
+                  }
+                  aria-label="အိမ်တွင်းဝင်ခွင့် ပြောင်းလဲရန်"
+                  className={`min-h-[30px] sm:min-h-[32px] px-2 py-1 rounded-lg text-[10px] sm:text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 border cursor-pointer active:scale-95 transition ${
                     interior.visitorPrivacy === 'owner_only'
                       ? 'bg-[#22150a]/90 border-[#b08350]/55 text-amber-200 hover:bg-[#3a2614]'
                       : 'bg-sky-600/25 border-sky-400/55 text-sky-100 hover:bg-sky-600/40'
                   }`}
                 >
                   {interior.visitorPrivacy === 'owner_only' ? (
-                    <Lock size={12} />
+                    <Lock size={11} />
                   ) : (
-                    <Globe size={12} />
+                    <Globe size={11} />
                   )}
-                  <span>
-                    {interior.visitorPrivacy === 'owner_only' ? 'ပိုင်ရှင်သာ' : 'အားလုံးဝင်နိုင်'}
+                  <span className="hidden sm:inline">
+                    {interior.visitorPrivacy === 'owner_only' ? 'ပိုင်ရှင်သာ' : 'အားလုံး'}
                   </span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setIsDrawerOpen((prev) => !prev)}
-                  className={`min-h-[36px] px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 border cursor-pointer active:scale-95 transition ${
+                  title="အိမ်တွင်း ပရိဘောဂအိတ် ဖွင့်/ပိတ်"
+                  className={`min-h-[30px] sm:min-h-[32px] px-2 py-1 rounded-lg text-[10px] sm:text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 border cursor-pointer active:scale-95 transition ${
                     isDrawerOpen
                       ? 'bg-gradient-to-b from-[#d99b38] to-[#b2741b] border-[#fde68a]/65 text-[#1d1105]'
                       : 'bg-[#291a0d]/90 border-[#c49a6c]/55 text-[#fde68a] hover:bg-[#3e2815]'
                   }`}
                 >
-                  <Armchair size={13} />
-                  <span>ပရိဘောဂ{totalBagFurnitureCount > 0 ? ` (${totalBagFurnitureCount})` : ''}</span>
-                  {isDrawerOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                  <Armchair size={12} />
+                  <span>
+                    ပရိဘောဂ{totalBagFurnitureCount > 0 ? ` (${totalBagFurnitureCount})` : ''}
+                  </span>
+                  {isDrawerOpen ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
                 </button>
               </>
             )}
           </div>
 
-          {/* 2. Collapsible Furniture Bag Drawer for House Owner */}
+          {/* 2. Compact Side-Docked Furniture Bag Drawer (closes automatically on Build/Select/Modal) */}
           {isOwner && isDrawerOpen && !showBuildCard && !showSelectedCard && (
-            <div className="mt-1.5 w-[min(92vw,420px)] mx-auto rounded-2xl border border-[#c49a6c]/65 bg-gradient-to-b from-[#3d2817]/97 via-[#2f1e11]/97 to-[#21140a]/97 shadow-[0_14px_34px_rgba(10,6,2,0.75)] p-3 text-[#fef3c7] backdrop-blur-md space-y-2">
-              <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[#8e6a45]/45">
-                <span className="text-xs font-bold text-[#fde68a]">
-                  🪑 အိတ်ထဲရှိ အိမ်တွင်းပရိဘောဂများ
+            <div className="mt-1.5 w-[min(90vw,344px)] rounded-xl border border-[#c49a6c]/65 bg-gradient-to-b from-[#3d2817]/97 via-[#2f1e11]/97 to-[#21140a]/97 shadow-[0_12px_30px_rgba(10,6,2,0.75)] p-2.5 text-[#fef3c7] backdrop-blur-md space-y-1.5">
+              <div className="flex items-center justify-between gap-2 pb-1 border-b border-[#8e6a45]/45">
+                <span className="text-[11px] font-bold text-[#fde68a]">
+                  🪑 အိတ်ထဲရှိ ပရိဘောဂများ
                 </span>
                 <button
                   type="button"
                   onClick={() => setIsDrawerOpen(false)}
                   aria-label="ပရိဘောဂစာရင်းပိတ်မည်"
-                  className="w-7 h-7 rounded-lg bg-[#22150a]/85 hover:bg-[#4e341e] border border-[#8e6a45]/45 text-[#e6d2b5] hover:text-white flex items-center justify-center shrink-0 cursor-pointer"
+                  className="w-6 h-6 rounded-lg bg-[#22150a]/85 hover:bg-[#4e341e] border border-[#8e6a45]/45 text-[#e6d2b5] hover:text-white flex items-center justify-center shrink-0 cursor-pointer"
                 >
-                  <X size={13} />
+                  <X size={12} />
                 </button>
               </div>
 
-              <div className="grid grid-cols-2 gap-1.5 max-h-[220px] overflow-y-auto pr-0.5">
+              <div
+                className={`grid grid-cols-2 gap-1.5 overflow-y-auto pr-0.5 ${
+                  isCompactLandscape ? 'max-h-[136px]' : 'max-h-[184px]'
+                }`}
+              >
                 {INTERIOR_FURNITURE_TYPES.map((ftype) => {
                   const spec = INTERIOR_FURNITURE_CATALOG[ftype];
                   const qty = bagCounts.get(ftype) || 0;
@@ -326,18 +391,18 @@ export const HouseInteriorHUD: React.FC<HouseInteriorHUDProps> = ({
                         setIsDrawerOpen(false);
                         onStartPlaceFurniture(ftype);
                       }}
-                      className={`min-h-[44px] px-2.5 py-2 rounded-xl border text-left flex items-center justify-between gap-2 transition ${
+                      className={`min-h-[38px] px-2 py-1.5 rounded-lg border text-left flex items-center justify-between gap-1.5 transition ${
                         qty > 0
                           ? 'bg-[#28190d]/95 hover:bg-[#422a16] border-[#c49a6c]/60 text-[#fef3c7] cursor-pointer active:scale-[0.98]'
-                          : 'bg-[#1a1109]/70 border-[#5e452d]/30 text-[#9c876c] opacity-65 cursor-not-allowed'
+                          : 'bg-[#1a1109]/70 border-[#5e452d]/30 text-[#9c876c] opacity-60 cursor-not-allowed'
                       }`}
                     >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className="text-base shrink-0">{spec.icon}</span>
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="text-sm shrink-0">{spec.icon}</span>
                         <span className="text-[11px] font-semibold truncate">{spec.shortName}</span>
                       </div>
                       <span
-                        className={`font-mono text-[11px] font-bold tabular-nums shrink-0 ${
+                        className={`font-mono text-[10px] font-bold tabular-nums shrink-0 ${
                           qty > 0 ? 'text-emerald-300' : 'text-[#877259]'
                         }`}
                       >
@@ -348,177 +413,226 @@ export const HouseInteriorHUD: React.FC<HouseInteriorHUDProps> = ({
                 })}
               </div>
 
-              <p className="text-[10px] text-[#d6be9b] leading-snug text-center pt-0.5">
+              <p className="text-[10px] text-[#d6be9b] leading-snug text-center">
                 {totalBagFurnitureCount > 0
-                  ? 'အသုံးပြုလိုသော ပရိဘောဂကို နှိပ်၍ အခန်းတွင်း နေရာချနိုင်ပါသည်'
-                  : 'ကုန်စုံဆိုင် သို့မဟုတ် လက်မှုလုပ်ငန်းခုံတွင် ပရိဘောဂများ ဝယ်ယူ / ဖန်တီးနိုင်ပါသည်'}
+                  ? 'ပရိဘောဂကို နှိပ်၍ နေရာချပါ'
+                  : 'ဆိုင် သို့မဟုတ် လက်မှုစားပွဲတွင် ဝယ်/ဖန်တီးနိုင်သည်'}
               </p>
             </div>
           )}
         </div>
       )}
 
-      {/* 3. Non-Blocking Furniture Placement Confirmation HUD */}
+      {/* 3. Non-Blocking Furniture Placement Confirmation HUD (matches compact BuildingPlacementHUD) */}
       {showBuildCard && buildStatus && buildStatus.furnitureType && cardLayout && (
         <div
           ref={floatingCardRef}
           onTouchStart={stopProp}
           onPointerDown={stopProp}
+          onPointerMove={stopProp}
           style={{
             left: `${cardLayout.left}px`,
             top: `${cardLayout.top}px`,
             width: `${cardLayout.width}px`,
             maxWidth: `${cardLayout.maxWidth}px`,
           }}
-          className="rc-panel-enter fixed z-40 pointer-events-auto rounded-2xl border border-[#c49a6c]/70 bg-gradient-to-b from-[#3d2817]/96 via-[#2f1e11]/96 to-[#21140a]/96 shadow-[0_14px_34px_rgba(10,6,2,0.75),inset_0_1px_0_rgba(254,243,199,0.2)] text-[#fef3c7] backdrop-blur-md p-3 space-y-2 transition-[left,top] duration-150 ease-out"
+          className="rc-panel-enter fixed z-40 select-none pointer-events-auto transition-[left,top] duration-150 ease-out"
         >
           {(() => {
             const spec = INTERIOR_FURNITURE_CATALOG[buildStatus.furnitureType!];
             return (
-              <>
-                <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[#8e6a45]/45">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <div className="w-8 h-8 rounded-lg bg-[#22150a]/90 border border-[#b08350]/55 flex items-center justify-center text-base shrink-0">
-                      {spec?.icon || '🪑'}
-                    </div>
-                    <div className="min-w-0 leading-tight">
-                      <div className="text-xs font-bold text-[#fef3c7] truncate">
-                        {buildStatus.movingFurnitureId ? 'နေရာရွှေ့နေသည်: ' : ''}
+              <div className="rounded-xl border border-[#c49a6c]/65 bg-gradient-to-b from-[#3d2817]/95 via-[#312012]/95 to-[#24160b]/95 shadow-[0_10px_28px_rgba(12,7,3,0.72),inset_0_1px_0_rgba(254,243,199,0.2)] p-2.5 text-[#fef3c7] backdrop-blur-sm space-y-1.5 overflow-hidden">
+                {/* Compact Header */}
+                <div className="flex items-center justify-between gap-1.5 border-b border-[#b08350]/35 pb-1.5">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="text-base leading-none shrink-0">{spec?.icon || '🪑'}</span>
+                    <div className="min-w-0">
+                      <h3 className="text-[11px] sm:text-xs font-bold text-[#fef3c7] leading-tight truncate">
+                        {buildStatus.movingFurnitureId ? 'ရွှေ့: ' : ''}
                         {spec?.shortName || buildStatus.furnitureType}
-                      </div>
-                      <div className="text-[10px] text-[#e6d2b5] font-mono tabular-nums">
-                        ({buildStatus.tileX}, {buildStatus.tileY}) · {ROTATION_LABELS[buildStatus.rotation] || '0°'}
+                      </h3>
+                      <div className="text-[9px] text-[#e6d2b5] font-mono tabular-nums leading-tight">
+                        {ROTATION_LABELS[buildStatus.rotation] || '0°'}
                       </div>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={onCancelBuild}
-                    aria-label="ပယ်ဖျက်မည်"
-                    className="w-7 h-7 rounded-lg bg-[#22150a]/85 hover:bg-[#4e341e] border border-[#8e6a45]/45 text-[#e6d2b5] hover:text-white flex items-center justify-center shrink-0 cursor-pointer"
-                  >
-                    <X size={13} />
-                  </button>
+
+                  {buildStatus.isPinned && !isTouchMode ? (
+                    <button
+                      type="button"
+                      onClick={onUnpinBuild}
+                      title="မောက်စ်ဖြင့် နေရာလွတ်ပြန်ရွှေ့ရန် (Unlock)"
+                      className="flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-950/85 hover:bg-amber-900/90 border border-amber-400/60 text-[10px] font-mono text-amber-200 shrink-0 cursor-pointer transition"
+                    >
+                      <MapPin size={10} className="text-amber-300 shrink-0" />
+                      <span>
+                        {buildStatus.tileX},{buildStatus.tileY}
+                      </span>
+                    </button>
+                  ) : (
+                    <div className="flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[#22150a]/90 border border-[#b08350]/50 text-[10px] font-mono text-[#fde68a] shrink-0">
+                      <MapPin size={10} className="text-emerald-300 shrink-0" />
+                      <span>
+                        {buildStatus.tileX},{buildStatus.tileY}
+                      </span>
+                    </div>
+                  )}
                 </div>
 
-                {!buildStatus.valid && buildStatus.reason && (
-                  <div className="px-2 py-1.5 rounded-lg bg-rose-950/60 border border-rose-500/45 text-[10px] font-semibold text-rose-200 leading-snug">
-                    {buildStatus.reason}
-                  </div>
-                )}
+                {/* Compact Validation Status */}
+                <div
+                  className={`flex items-start gap-1.5 px-2 py-1 rounded-lg text-[10px] font-semibold border ${
+                    buildStatus.valid
+                      ? 'bg-emerald-950/70 border-emerald-500/45 text-emerald-200'
+                      : 'bg-rose-950/75 border-rose-500/50 text-rose-200'
+                  }`}
+                >
+                  {buildStatus.valid ? (
+                    <>
+                      <Check size={12} className="text-emerald-300 shrink-0 mt-0.5" />
+                      <span className="leading-snug truncate">နေရာချနိုင်သည်</span>
+                    </>
+                  ) : (
+                    <>
+                      <AlertCircle size={12} className="text-rose-300 shrink-0 mt-0.5" />
+                      <span className="leading-snug line-clamp-2 break-words">
+                        {buildStatus.reason || 'ဤနေရာတွင် မရပါ'}
+                      </span>
+                    </>
+                  )}
+                </div>
 
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <button
-                    type="button"
-                    disabled={!buildStatus.valid}
-                    onClick={onConfirmBuild}
-                    className={`flex-1 min-h-[42px] px-3 py-2 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 transition ${
-                      buildStatus.valid
-                        ? 'bg-gradient-to-b from-emerald-500 to-emerald-700 hover:from-emerald-400 hover:to-emerald-600 text-white border border-emerald-300/45 cursor-pointer active:scale-[0.98]'
-                        : 'bg-[#2a2219] border border-[#4c3e2e] text-[#8a765e] cursor-not-allowed'
-                    }`}
-                  >
-                    <Check size={14} />
-                    <span>{buildStatus.movingFurnitureId ? 'ရွှေ့မည်' : 'ချမည်'}</span>
-                  </button>
-
+                {/* Compact Action Row */}
+                <div className="flex flex-wrap items-center justify-end gap-1.5 pt-0.5">
                   {spec?.supportsRotation && (
                     <button
                       type="button"
                       onClick={onRotateBuild}
-                      className="min-h-[42px] px-2.5 py-2 rounded-xl bg-[#2a1b0e] hover:bg-[#422a16] border border-[#c49a6c]/55 text-[#fde68a] text-xs font-bold inline-flex items-center justify-center gap-1 cursor-pointer active:scale-[0.97]"
+                      title="လှည့်မည် [R]"
+                      aria-label="လှည့်မည်"
+                      className="px-2 py-1.5 min-h-[36px] rounded-lg text-[11px] font-bold bg-[#22150a]/90 hover:bg-[#4e341e] text-[#fde68a] border border-[#b08350]/55 transition flex items-center gap-1 cursor-pointer active:scale-95 shrink-0"
                     >
-                      <RotateCw size={13} />
-                      <span>လှည့်{isTouchMode ? '' : ' [R]'}</span>
+                      <RotateCw size={12} />
+                      {!isTouchMode && <span className="font-mono text-[10px]">R</span>}
                     </button>
                   )}
 
-                  {buildStatus.isPinned && (
+                  {buildStatus.isPinned && isTouchMode && (
                     <button
                       type="button"
                       onClick={onUnpinBuild}
                       title="နေရာပြန်ရွေးရန် လွှတ်မည်"
-                      className="min-h-[42px] px-2.5 py-2 rounded-xl bg-[#22150a] hover:bg-[#3a2513] border border-[#8e6a45]/55 text-[#e6d2b5] text-[11px] font-bold inline-flex items-center justify-center gap-1 cursor-pointer"
+                      className="px-2 py-1.5 min-h-[36px] rounded-lg text-[10px] font-bold bg-[#22150a]/90 hover:bg-[#3a2513] border border-[#8e6a45]/55 text-[#e6d2b5] transition flex items-center gap-1 cursor-pointer active:scale-95 shrink-0"
                     >
-                      <Unlock size={12} />
+                      <Unlock size={11} />
                       <span>လွှတ်</span>
                     </button>
                   )}
+
+                  <button
+                    type="button"
+                    onClick={onCancelBuild}
+                    aria-label="ပယ်ဖျက်"
+                    className="px-2.5 py-1.5 min-h-[36px] rounded-lg text-[11px] font-semibold bg-[#22150a]/90 border border-[#b08350]/50 hover:bg-[#4e341e] text-[#f5e6cf] transition flex items-center gap-1 cursor-pointer active:scale-95 shrink-0"
+                  >
+                    <X size={12} />
+                    <span>ပိတ်</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={!buildStatus.valid}
+                    onClick={onConfirmBuild}
+                    className={`px-3 py-1.5 min-h-[36px] rounded-lg text-[11px] font-bold flex items-center gap-1 shrink-0 ${
+                      buildStatus.valid ? UI_THEME.primaryGreenBtn : UI_THEME.disabledBtn
+                    }`}
+                  >
+                    {buildStatus.movingFurnitureId ? <Move size={12} /> : <Check size={12} />}
+                    <span>{buildStatus.movingFurnitureId ? 'ရွှေ့' : 'ချ'}</span>
+                  </button>
                 </div>
-              </>
+              </div>
             );
           })()}
         </div>
       )}
 
-      {/* 4. Non-Blocking Selected Placed Furniture Action Card */}
+      {/* 4. Non-Blocking Selected Placed Furniture Action Card (compact, beside furniture/player) */}
       {showSelectedCard && selectedFurniture && cardLayout && (
         <div
           ref={floatingCardRef}
           onTouchStart={stopProp}
           onPointerDown={stopProp}
+          onPointerMove={stopProp}
           style={{
             left: `${cardLayout.left}px`,
             top: `${cardLayout.top}px`,
             width: `${cardLayout.width}px`,
             maxWidth: `${cardLayout.maxWidth}px`,
           }}
-          className="rc-panel-enter fixed z-40 pointer-events-auto rounded-2xl border border-[#c49a6c]/70 bg-gradient-to-b from-[#3d2817]/96 via-[#2f1e11]/96 to-[#21140a]/96 shadow-[0_14px_34px_rgba(10,6,2,0.75),inset_0_1px_0_rgba(254,243,199,0.2)] text-[#fef3c7] backdrop-blur-md p-3 space-y-2 transition-[left,top] duration-150 ease-out"
+          className="rc-panel-enter fixed z-40 select-none pointer-events-auto transition-[left,top] duration-150 ease-out"
         >
-          <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-[#8e6a45]/45">
-            <div className="flex items-center gap-2 min-w-0">
-              <div className="w-8 h-8 rounded-lg bg-[#22150a]/90 border border-[#b08350]/55 flex items-center justify-center text-base shrink-0">
-                {selectedFurniture.icon}
-              </div>
-              <div className="min-w-0 leading-tight">
-                <div className="text-xs font-bold text-[#fef3c7] truncate">
-                  {selectedFurniture.title}
+          {(() => {
+            const spec = INTERIOR_FURNITURE_CATALOG[selectedFurniture.furniture.type];
+            return (
+              <div className="rounded-xl border border-[#c49a6c]/65 bg-gradient-to-b from-[#3d2817]/95 via-[#312012]/95 to-[#24160b]/95 shadow-[0_10px_28px_rgba(12,7,3,0.72),inset_0_1px_0_rgba(254,243,199,0.2)] p-2.5 text-[#fef3c7] backdrop-blur-sm space-y-1.5 overflow-hidden">
+                <div className="flex items-center justify-between gap-1.5 border-b border-[#b08350]/35 pb-1.5">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="text-base leading-none shrink-0">{selectedFurniture.icon}</span>
+                    <div className="min-w-0 leading-tight">
+                      <div className="text-[11px] sm:text-xs font-bold text-[#fef3c7] truncate">
+                        {spec?.shortName || selectedFurniture.title}
+                      </div>
+                      <div className="text-[9px] text-[#e6d2b5] truncate">
+                        {selectedFurniture.furniture.isStarter
+                          ? 'မူလပရိဘောဂ'
+                          : 'သိမ်းပါက အိတ်ထဲပြန်ရောက်မည်'}
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onCloseSelected}
+                    aria-label="ပိတ်မည်"
+                    className="w-6 h-6 rounded-lg bg-[#22150a]/85 hover:bg-[#4e341e] border border-[#8e6a45]/45 text-[#e6d2b5] hover:text-white flex items-center justify-center shrink-0 cursor-pointer"
+                  >
+                    <X size={12} />
+                  </button>
                 </div>
-                <div className="text-[10px] text-[#e6d2b5]">
-                  {selectedFurniture.furniture.isStarter
-                    ? 'အိမ်မူလ ပရိဘောဂ'
-                    : 'ပြန်သိမ်းပါက အိတ်ထဲ ပြန်ရောက်မည်'}
+
+                <div className="flex items-center gap-1.5 pt-0.5">
+                  <button
+                    type="button"
+                    onClick={onMoveSelected}
+                    className="flex-1 min-h-[36px] px-2 py-1.5 rounded-lg bg-gradient-to-b from-[#d99b38] to-[#b2741b] hover:from-[#e4aa49] hover:to-[#c28121] text-[#1d1105] border border-[#fde68a]/55 font-bold text-[11px] flex items-center justify-center gap-1 cursor-pointer active:scale-[0.97]"
+                  >
+                    <Move size={12} />
+                    <span>ရွှေ့</span>
+                  </button>
+
+                  {spec?.supportsRotation && (
+                    <button
+                      type="button"
+                      onClick={onRotateSelected}
+                      className="flex-1 min-h-[36px] px-2 py-1.5 rounded-lg bg-[#2a1b0e] hover:bg-[#422a16] border border-[#c49a6c]/55 text-[#fde68a] font-bold text-[11px] flex items-center justify-center gap-1 cursor-pointer active:scale-[0.97]"
+                    >
+                      <RotateCw size={12} />
+                      <span>လှည့်</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={onRemoveSelected}
+                    className="flex-1 min-h-[36px] px-2 py-1.5 rounded-lg bg-rose-950/60 hover:bg-rose-900/75 text-rose-200 border border-rose-500/50 font-bold text-[11px] flex items-center justify-center gap-1 cursor-pointer active:scale-[0.97]"
+                  >
+                    <Trash2 size={12} />
+                    <span>သိမ်း</span>
+                  </button>
                 </div>
               </div>
-            </div>
-            <button
-              type="button"
-              onClick={onCloseSelected}
-              aria-label="ပိတ်မည်"
-              className="w-7 h-7 rounded-lg bg-[#22150a]/85 hover:bg-[#4e341e] border border-[#8e6a45]/45 text-[#e6d2b5] hover:text-white flex items-center justify-center shrink-0 cursor-pointer"
-            >
-              <X size={13} />
-            </button>
-          </div>
-
-          <div className="grid grid-cols-3 gap-1.5">
-            <button
-              type="button"
-              onClick={onMoveSelected}
-              className="min-h-[42px] px-2 py-2 rounded-xl bg-gradient-to-b from-[#d99b38] to-[#b2741b] hover:from-[#e4aa49] hover:to-[#c28121] text-[#1d1105] border border-[#fde68a]/55 font-bold text-[11px] flex items-center justify-center gap-1 cursor-pointer active:scale-[0.97]"
-            >
-              <Move size={12} />
-              <span>ရွှေ့</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onRotateSelected}
-              className="min-h-[42px] px-2 py-2 rounded-xl bg-[#2a1b0e] hover:bg-[#422a16] border border-[#c49a6c]/55 text-[#fde68a] font-bold text-[11px] flex items-center justify-center gap-1 cursor-pointer active:scale-[0.97]"
-            >
-              <RotateCw size={12} />
-              <span>လှည့်</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onRemoveSelected}
-              className="min-h-[42px] px-2 py-2 rounded-xl bg-rose-950/60 hover:bg-rose-900/75 text-rose-200 border border-rose-500/50 font-bold text-[11px] flex items-center justify-center gap-1 cursor-pointer active:scale-[0.97]"
-            >
-              <Trash2 size={12} />
-              <span>သိမ်း</span>
-            </button>
-          </div>
+            );
+          })()}
         </div>
       )}
     </>

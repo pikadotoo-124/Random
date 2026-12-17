@@ -55,13 +55,15 @@ interface ActionPromptHUDProps {
   onDismissTutorial?: () => void;
   isBuildMode?: boolean;
   isOverlayOpen?: boolean;
+  isInsideHouse?: boolean;
+  isHudExpanded?: boolean;
   hasActiveWaterPrompt?: boolean;
   playerScreenAnchor?: PlayerScreenAnchor | null;
   enteredZoneBanner?: { name: string; color: string } | null;
+  merchantGuide?: MerchantGuideInfo | null;
   fishingState?: FishingHudState | null;
   onCatchFishing?: () => void;
   onCancelFishing?: () => void;
-  merchantGuide?: MerchantGuideInfo | null;
   onDismissMerchantGuide?: () => void;
 }
 
@@ -74,6 +76,8 @@ export const ActionPromptHUD: React.FC<ActionPromptHUDProps> = ({
   onDismissTutorial,
   isBuildMode = false,
   isOverlayOpen = false,
+  isInsideHouse = false,
+  isHudExpanded = true,
   hasActiveWaterPrompt = false,
   playerScreenAnchor = null,
   enteredZoneBanner = null,
@@ -169,15 +173,33 @@ export const ActionPromptHUD: React.FC<ActionPromptHUDProps> = ({
   );
 
   const promptLayout = shouldShowContextPill
-    ? computeContextualActionPromptLayout(playerScreenAnchor, { isMobile: isTouchMode })
+    ? computeContextualActionPromptLayout(playerScreenAnchor, {
+        isMobile: isTouchMode,
+        topReserveExtra: isInsideHouse ? (isTouchMode && isHudExpanded ? 46 : 38) : 0,
+      })
     : null;
+
+  const showEnteredZoneBanner = Boolean(
+    enteredZoneBanner && !isInsideHouse && !isBuildMode && !isOverlayOpen
+  );
+  const bannerTopClass = isInsideHouse
+    ? isHudExpanded
+      ? 'top-[156px] sm:top-[114px]'
+      : 'top-[104px] sm:top-[114px]'
+    : 'top-[112px] sm:top-16';
+  const guideTopClass =
+    showEnteredZoneBanner || showOnboarding
+      ? isInsideHouse
+        ? 'top-[210px] sm:top-[168px]'
+        : 'top-[164px] sm:top-28'
+      : bannerTopClass;
 
   return (
     <>
       {/* 1. One-time gentle onboarding toast at game start */}
       {showOnboarding && !isBuildMode && !isOverlayOpen && (
         <div
-          className="fixed top-[112px] sm:top-16 left-1/2 -translate-x-1/2 z-20 pointer-events-auto max-w-sm w-[92%]"
+          className={`fixed ${bannerTopClass} left-1/2 -translate-x-1/2 z-20 pointer-events-auto max-w-sm w-[92%]`}
           onTouchStart={(e) => e.stopPropagation()}
           onPointerDown={(e) => e.stopPropagation()}
         >
@@ -203,7 +225,7 @@ export const ActionPromptHUD: React.FC<ActionPromptHUDProps> = ({
       )}
 
       {/* 1B. Zone Entry Banner Toast when crossing into a new region */}
-      {enteredZoneBanner && !isBuildMode && !isOverlayOpen && (
+      {showEnteredZoneBanner && enteredZoneBanner && (
         <div className="fixed top-[112px] sm:top-16 left-1/2 -translate-x-1/2 z-20 pointer-events-none">
           <div
             style={{ borderColor: `${enteredZoneBanner.color}88` }}
@@ -220,7 +242,7 @@ export const ActionPromptHUD: React.FC<ActionPromptHUDProps> = ({
       {/* 1C. Non-intrusive Interactive Gameplay & Direction Guidance */}
       {merchantGuide?.active && !isBuildMode && !isOverlayOpen && (
         <div
-          className={`fixed ${enteredZoneBanner || showOnboarding ? 'top-[164px] sm:top-28' : 'top-[112px] sm:top-16'} left-1/2 -translate-x-1/2 z-20 pointer-events-auto max-w-sm w-[92%]`}
+          className={`fixed ${guideTopClass} left-1/2 -translate-x-1/2 z-20 pointer-events-auto max-w-sm w-[92%]`}
           onTouchStart={(e) => e.stopPropagation()}
           onPointerDown={(e) => e.stopPropagation()}
         >

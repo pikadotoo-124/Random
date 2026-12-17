@@ -547,6 +547,10 @@ export class HouseInteriorScene extends Phaser.Scene {
     this.movingFurnitureId = null;
     this.isPlacementPinned = false;
     this.selectedFurnitureId = null;
+    this.lastEmittedPromptId = null;
+    this.lastPlayerAnchorKey = '';
+    this.lastBuildAnchorKey = '';
+    this.onInteractionChange?.(null);
     this.onSelectedFurnitureChange?.(null);
     this.emitPlacementStatus();
 
@@ -580,6 +584,7 @@ export class HouseInteriorScene extends Phaser.Scene {
       interior.houseId
     );
     this.checkNearbyInteractions();
+    this.emitScreenAnchors();
   }
 
   public syncInterior(interior: HouseInteriorRecord): void {
@@ -744,12 +749,19 @@ export class HouseInteriorScene extends Phaser.Scene {
       this.doorExitIndicator.strokePath();
     }
 
-    // 6. Subtle Ambient Floor Zone Labels
+    // 6. Unboxed subtle floor whisper labels (no opaque dark pill over room center)
     for (const zl of template.zoneLabels) {
       const zw = MapSystem.tileToWorld(zl.tx, zl.ty);
-      const lbl = createCrispWorldText(this, zw.x, zw.y - 6, zl.labelMy, 'signpost')
+      const lbl = createCrispWorldText(this, zw.x, zw.y - 4, zl.labelMy, 'signpost', {
+        fontSize: '10px',
+        color: '#fef3c7',
+        backgroundColor: '',
+        padding: { x: 0, y: 0 },
+        stroke: '#1b1109',
+        strokeThickness: 2,
+      })
         .setOrigin(0.5)
-        .setAlpha(0.58)
+        .setAlpha(0.36)
         .setDepth(4);
       this.roomObjects.push(lbl);
     }
@@ -832,7 +844,8 @@ export class HouseInteriorScene extends Phaser.Scene {
 
     this.redrawPlacementPreview();
     this.emitPlacementStatus();
-    this.emitBuildAnchor();
+    this.checkNearbyInteractions();
+    this.emitScreenAnchors();
   }
 
   private getDefaultPlacementTileAhead(): { tx: number; ty: number } {
@@ -919,6 +932,8 @@ export class HouseInteriorScene extends Phaser.Scene {
       this.selectedFurnitureId = null;
       this.redrawSelectedHighlight();
       this.onSelectedFurnitureChange?.(null);
+      this.checkNearbyInteractions();
+      this.emitScreenAnchors();
       return;
     }
     const found = this.activeInterior.furniture.find((f) => f.id === furnitureId);
@@ -926,6 +941,8 @@ export class HouseInteriorScene extends Phaser.Scene {
       this.selectedFurnitureId = null;
       this.redrawSelectedHighlight();
       this.onSelectedFurnitureChange?.(null);
+      this.checkNearbyInteractions();
+      this.emitScreenAnchors();
       return;
     }
     this.selectedFurnitureId = found.id;
@@ -936,6 +953,8 @@ export class HouseInteriorScene extends Phaser.Scene {
       title: spec?.title || found.type,
       icon: spec?.icon || '🪑',
     });
+    this.checkNearbyInteractions();
+    this.emitScreenAnchors();
   }
 
   public moveSelectedFurniture(): void {
@@ -1303,17 +1322,17 @@ export class HouseInteriorScene extends Phaser.Scene {
     if (this.nearbyExitDoor) {
       nextPrompt = {
         type: 'house_exit',
-        title: '🚪 အပြင်ဘက်သို့ ထွက်မည်',
-        subtitle: 'မြို့ထဲသို့ ပြန်ထွက်ရန် [E] နှိပ်ပါ',
+        title: '🚪 အပြင်ထွက်',
+        subtitle: 'မြို့ထဲသို့ ပြန်ထွက်ရန်',
         actionKey: 'E',
         targetId: 'house_exit',
       };
-    } else if (this.nearbyFurniture && !this.selectedFurnitureId) {
+    } else if (this.nearbyFurniture && !this.selectedFurnitureId && !this.buildFurnitureType) {
       const spec = INTERIOR_FURNITURE_CATALOG[this.nearbyFurniture.type];
       nextPrompt = {
         type: 'furniture_manage',
         title: `${spec?.icon || '🪑'} ${spec?.shortName || 'ပရိဘောဂ'}`,
-        subtitle: 'ရွှေ့ / လှည့် / ပြန်သိမ်းရန် [E]',
+        subtitle: 'ရွှေ့ · လှည့် · သိမ်း',
         actionKey: 'E',
         targetId: `furn_${this.nearbyFurniture.id}`,
       };
@@ -1334,7 +1353,10 @@ export class HouseInteriorScene extends Phaser.Scene {
     const vh = this.scale?.height || window.innerHeight;
 
     if (this.onPlayerScreenAnchorChange) {
-      if (this.isUiOverlayOpen || (!this.lastEmittedPromptId && !this.buildFurnitureType)) {
+      if (
+        this.isUiOverlayOpen ||
+        (!this.lastEmittedPromptId && !this.buildFurnitureType && !this.selectedFurnitureId)
+      ) {
         if (this.lastPlayerAnchorKey !== 'none') {
           this.lastPlayerAnchorKey = 'none';
           this.onPlayerScreenAnchorChange(null);
@@ -1360,7 +1382,11 @@ export class HouseInteriorScene extends Phaser.Scene {
   private emitBuildAnchor(): void {
     if (!this.onBuildTargetScreenAnchorChange) return;
     const cam = this.cameras?.main;
-    if (!cam || !this.buildFurnitureType || this.isUiOverlayOpen) {
+    const selectedFurn =
+      !this.buildFurnitureType && this.selectedFurnitureId && this.activeInterior
+        ? this.activeInterior.furniture.find((f) => f.id === this.selectedFurnitureId) ?? null
+        : null;
+    if (!cam || (!this.buildFurnitureType && !selectedFurn) || this.isUiOverlayOpen) {
       if (this.lastBuildAnchorKey !== 'none') {
         this.lastBuildAnchorKey = 'none';
         this.onBuildTargetScreenAnchorChange(null);
@@ -1370,7 +1396,10 @@ export class HouseInteriorScene extends Phaser.Scene {
     const z = cam.zoom && cam.zoom > 0 ? cam.zoom : 1;
     const vw = this.scale?.width || window.innerWidth;
     const vh = this.scale?.height || window.innerHeight;
-    const wp = MapSystem.tileToWorld(this.placementTile.tx, this.placementTile.ty);
+    const targetTile = this.buildFurnitureType
+      ? this.placementTile
+      : { tx: selectedFurn!.tileX, ty: selectedFurn!.tileY };
+    const wp = MapSystem.tileToWorld(targetTile.tx, targetTile.ty);
     const sx = Math.round((wp.x - cam.worldView.x) * z);
     const sy = Math.round((wp.y - cam.worldView.y) * z);
     const key = `${Math.round(sx / 4)}|${Math.round(sy / 4)}|${Math.round(vw)}|${Math.round(vh)}`;

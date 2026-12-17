@@ -248,7 +248,7 @@ function GamePlay() {
   } | null>(null);
   const [placementNotice, setPlacementNotice] = useState<{
     message: string;
-    tone: 'info' | 'warning' | 'error';
+    tone: 'success' | 'info' | 'warning' | 'error';
   } | null>(null);
   const placementNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [inventoryVersion, setInventoryVersion] = useState(0);
@@ -562,6 +562,30 @@ function GamePlay() {
     };
     gm.onHousePrivacyCacheChanged = (map) => {
       setHousePrivacyById({ ...map });
+    };
+    const pushToastNotice = (
+      message: string,
+      tone: 'success' | 'info' | 'warning' | 'error' = 'info',
+      durationMs?: number
+    ) => {
+      setPlacementNotice({ message, tone });
+      if (placementNoticeTimerRef.current) {
+        clearTimeout(placementNoticeTimerRef.current);
+      }
+      const timeoutMs =
+        typeof durationMs === 'number' && durationMs > 0
+          ? durationMs
+          : tone === 'error' || tone === 'warning'
+          ? 4500
+          : tone === 'success'
+          ? 2200
+          : 3200;
+      placementNoticeTimerRef.current = setTimeout(() => {
+        setPlacementNotice(null);
+      }, timeoutMs);
+    };
+    gm.onUiNotice = (notice) => {
+      pushToastNotice(notice.message, notice.tone, notice.durationMs);
     };
     setGraphicsQualityPref(gm.getGraphicsQualityPreference());
     setActiveGraphicsLevel(gm.getActiveGraphicsLevel());
@@ -953,13 +977,7 @@ function GamePlay() {
       };
 
       gm.worldScene.onPlacementNotice = (message, tone = 'warning') => {
-        setPlacementNotice({ message, tone });
-        if (placementNoticeTimerRef.current) {
-          clearTimeout(placementNoticeTimerRef.current);
-        }
-        placementNoticeTimerRef.current = setTimeout(() => {
-          setPlacementNotice(null);
-        }, 4200);
+        pushToastNotice(message, tone);
       };
 
       gm.worldScene.onSelectPlacedBuilding = (building) => {
@@ -1391,30 +1409,41 @@ function GamePlay() {
         isModalOpen={isAnyOverlayOpen}
       />
 
-      {/* 2A. Live Game Announcement Banner (takes zero space when no announcement is active) */}
-      {activeAnnouncement && activeAnnouncement.id !== dismissedAnnouncementId && (
-        <div className="fixed top-[112px] sm:top-[68px] left-1/2 -translate-x-1/2 z-20 max-w-xl w-[94%] pointer-events-auto">
-          <div className="flex items-start gap-2.5 px-3.5 py-2.5 rounded-xl bg-[#241c12]/95 border border-amber-500/55 shadow-xl shadow-black/50 backdrop-blur-md">
-            <Megaphone size={16} className="text-amber-400 shrink-0 mt-0.5" />
-            <div className="min-w-0 flex-1">
-              <div className="text-[10px] font-bold uppercase tracking-wide text-amber-300">
-                မြို့တော် ကြေညာချက်
+      {/* 2A. Live Game Announcement Banner (hidden behind modals/chat; clear of interior bar) */}
+      {activeAnnouncement &&
+        activeAnnouncement.id !== dismissedAnnouncementId &&
+        !isAnyOverlayOpen &&
+        !isChatOpen && (
+          <div
+            className={`fixed ${
+              activeHouseInterior
+                ? isBuildActive || !isHudExpanded
+                  ? 'top-[104px] sm:top-[114px]'
+                  : 'top-[156px] sm:top-[114px]'
+                : 'top-[112px] sm:top-[68px]'
+            } left-1/2 -translate-x-1/2 z-20 max-w-xl w-[94%] pointer-events-auto`}
+          >
+            <div className="flex items-start gap-2.5 px-3.5 py-2.5 rounded-xl bg-[#241c12]/95 border border-amber-500/55 shadow-xl shadow-black/50 backdrop-blur-md">
+              <Megaphone size={16} className="text-amber-400 shrink-0 mt-0.5" />
+              <div className="min-w-0 flex-1">
+                <div className="text-[10px] font-bold uppercase tracking-wide text-amber-300">
+                  မြို့တော် ကြေညာချက်
+                </div>
+                <p className="text-xs sm:text-sm text-stone-100 leading-snug break-words">
+                  {activeAnnouncement.message}
+                </p>
               </div>
-              <p className="text-xs sm:text-sm text-stone-100 leading-snug break-words">
-                {activeAnnouncement.message}
-              </p>
+              <button
+                type="button"
+                onClick={() => setDismissedAnnouncementId(activeAnnouncement.id)}
+                aria-label="ကြေညာချက် ခဏပိတ်မည်"
+                className="p-1 rounded-lg text-[#b7ad9d] hover:text-white hover:bg-[#34291b] transition cursor-pointer shrink-0"
+              >
+                <X size={14} />
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => setDismissedAnnouncementId(activeAnnouncement.id)}
-              aria-label="ကြေညာချက် ခဏပိတ်မည်"
-              className="p-1 rounded-lg text-[#b7ad9d] hover:text-white hover:bg-[#34291b] transition cursor-pointer shrink-0"
-            >
-              <X size={14} />
-            </button>
           </div>
-        </div>
-      )}
+        )}
 
       {/* 2B. Town Chat System (Hidden by default; opens via T key or TopNav button) */}
       <ChatBox
@@ -1650,6 +1679,7 @@ function GamePlay() {
           selectedFurniture={selectedInteriorFurniture}
           isTouchMode={isTouchMode}
           isOverlayOpen={isAnyOverlayOpen || isChatOpen}
+          isHudExpanded={isHudExpanded}
           playerScreenAnchor={playerScreenAnchor || lastStablePlayerAnchorRef.current}
           targetTileScreenAnchor={buildTargetScreenAnchor}
           onExitHouse={() => gameManagerRef.current?.exitHouse()}
@@ -1682,6 +1712,8 @@ function GamePlay() {
         onDismissTutorial={handleDismissTutorial}
         isBuildMode={isBuildActive}
         isOverlayOpen={isAnyOverlayOpen || isChatOpen}
+        isInsideHouse={Boolean(activeHouseInterior)}
+        isHudExpanded={isHudExpanded}
         hasActiveWaterPrompt={shouldShowWaterPrompt}
         playerScreenAnchor={playerScreenAnchor}
         enteredZoneBanner={enteredZoneBanner}
@@ -2010,14 +2042,26 @@ function GamePlay() {
         />
       )}
 
-      {/* 11B. Placement Shortage / Land Ownership Rejection Notice */}
-      {placementNotice && (
-        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-50 max-w-md w-[92%] pointer-events-none">
+      {/* 11B. Compact Non-Blocking Action / Notice Toast (hidden whenever a modal or chat is open) */}
+      {placementNotice && !isAnyOverlayOpen && !isChatOpen && (
+        <div
+          className={`fixed ${
+            activeHouseInterior
+              ? isBuildActive || !isHudExpanded
+                ? 'top-[102px] sm:top-[114px]'
+                : 'top-[156px] sm:top-[114px]'
+              : 'top-[108px] sm:top-[76px]'
+          } left-1/2 -translate-x-1/2 z-40 w-fit max-w-[min(88vw,340px)] pointer-events-none`}
+        >
           <div
-            className={`px-4 py-2.5 rounded-xl border text-xs font-semibold shadow-2xl text-center backdrop-blur-md ${
+            className={`rc-toast-enter px-3 py-1.5 rounded-xl border text-[11px] font-semibold shadow-xl text-center backdrop-blur-md leading-snug ${
               placementNotice.tone === 'error'
-                ? 'bg-rose-950/92 border-rose-600/60 text-rose-100'
-                : 'bg-amber-950/92 border-amber-600/60 text-amber-100'
+                ? 'bg-rose-950/94 border-rose-500/65 text-rose-100'
+                : placementNotice.tone === 'warning'
+                ? 'bg-amber-950/94 border-amber-500/65 text-amber-100'
+                : placementNotice.tone === 'success'
+                ? 'bg-emerald-950/92 border-emerald-500/60 text-emerald-100'
+                : 'bg-[#2b1d10]/94 border-[#c49a6c]/65 text-[#fef3c7]'
             }`}
           >
             {placementNotice.message}
@@ -2434,9 +2478,11 @@ function GamePlay() {
       })()}
 
       {/* 13C. Live Mailbox Gift Arrival Toast */}
-      {mailboxToast && (
+      {mailboxToast && !isAnyOverlayOpen && !isChatOpen && (
         <div
-          className="fixed top-20 right-3 sm:right-5 z-40 max-w-xs w-[calc(100vw-1.5rem)] pointer-events-auto"
+          className={`fixed ${
+            activeHouseInterior ? 'top-[116px] sm:top-[118px]' : 'top-20'
+          } right-3 sm:right-5 z-40 max-w-xs w-[calc(100vw-1.5rem)] pointer-events-auto`}
           onTouchStart={(e) => e.stopPropagation()}
           onPointerDown={(e) => e.stopPropagation()}
         >

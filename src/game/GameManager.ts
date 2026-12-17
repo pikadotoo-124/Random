@@ -122,7 +122,25 @@ export class GameManager {
   public onInteriorBuildStatusChanged?: (status: InteriorBuildHudStatus | null) => void;
   public onInteriorSelectedFurnitureChanged?: (info: InteriorSelectedFurnitureInfo | null) => void;
   public onHousePrivacyCacheChanged?: (privacyByHouseId: Record<string, HouseInteriorPrivacy>) => void;
+  public onUiNotice?: (notice: {
+    message: string;
+    tone: 'success' | 'info' | 'warning' | 'error';
+    durationMs?: number;
+  }) => void;
   public graphicsController: AdaptiveGraphicsController;
+
+  public emitUiNotice(
+    message: string,
+    tone: 'success' | 'info' | 'warning' | 'error' = 'info',
+    durationMs?: number
+  ): void {
+    if (!message) return;
+    if (this.onUiNotice) {
+      this.onUiNotice({ message, tone, durationMs });
+      return;
+    }
+    this.worldScene?.onPlacementNotice?.(message, tone === 'success' ? 'info' : tone);
+  }
 
   private pendingJoystickVector = { x: 0, y: 0 };
   private pendingUiOverlayOpen = false;
@@ -570,7 +588,7 @@ export class GameManager {
         this.cacheHousePrivacy(payload.interior.houseId, payload.interior.visitorPrivacy);
         this.enterHouseInternal(payload.interior);
       } else if (payload.reason) {
-        this.worldScene?.onPlacementNotice?.(payload.reason, 'error');
+        this.emitUiNotice(payload.reason, 'error', 4500);
       }
     });
 
@@ -606,6 +624,7 @@ export class GameManager {
       const payload = evt.payload as {
         interior?: HouseInteriorRecord;
         inventorySlots?: InventorySlot[];
+        lastAction?: 'place' | 'move' | 'remove' | 'privacy' | 'sync';
       } | undefined;
       if (Array.isArray(payload?.inventorySlots)) {
         this.applyAuthoritativeSnapshot({ inventorySlots: payload.inventorySlots });
@@ -616,10 +635,17 @@ export class GameManager {
         if (this.activeHouseInterior?.houseId === payload.interior.houseId) {
           this.activeHouseInterior = payload.interior;
           this.houseInteriorScene?.syncInterior(payload.interior);
-          this.onHouseInteriorStateChanged?.(
-            payload.interior,
-            this.isLocalOwnerOfInterior(payload.interior)
-          );
+          const isOwner = this.isLocalOwnerOfInterior(payload.interior);
+          this.onHouseInteriorStateChanged?.(payload.interior, isOwner);
+          if (isOwner && payload.lastAction) {
+            if (payload.lastAction === 'place') {
+              this.emitUiNotice('✅ ပရိဘောဂ နေရာချပြီး', 'success', 2000);
+            } else if (payload.lastAction === 'move') {
+              this.emitUiNotice('✅ ပရိဘောဂ ပြောင်းရွှေ့ပြီး', 'success', 2000);
+            } else if (payload.lastAction === 'remove') {
+              this.emitUiNotice('🎒 ပရိဘောဂ ပြန်သိမ်းပြီး', 'success', 2000);
+            }
+          }
         }
         void this.saveCurrentState(false);
       }
@@ -645,14 +671,15 @@ export class GameManager {
             this.isLocalOwnerOfInterior(this.activeHouseInterior)
           );
         }
-        this.worldScene?.onPlacementNotice?.(
+        this.emitUiNotice(
           payload.visitorPrivacy === 'owner_only'
-            ? '🔒 အိမ်တွင်းဝင်ခွင့်: ပိုင်ရှင်သာ ဝင်နိုင်အောင် ပြောင်းလိုက်ပါပြီ'
-            : '🌐 အိမ်တွင်းဝင်ခွင့်: အားလုံး လာလည်နိုင်အောင် ဖွင့်လိုက်ပါပြီ',
-          'info'
+            ? '🔒 ပိုင်ရှင်သာ ဝင်ခွင့်ပြောင်းပြီး'
+            : '🌐 အားလုံး ဝင်ခွင့်ဖွင့်ပြီး',
+          'success',
+          2400
         );
       } else if (!payload.ok && payload.reason) {
-        this.worldScene?.onPlacementNotice?.(payload.reason, 'error');
+        this.emitUiNotice(payload.reason, 'error', 4500);
       }
     });
 
@@ -674,7 +701,7 @@ export class GameManager {
         );
       }
       if (payload?.reason) {
-        this.worldScene?.onPlacementNotice?.(payload.reason, 'error');
+        this.emitUiNotice(payload.reason, 'error', 4500);
       }
     });
   }
@@ -782,7 +809,7 @@ export class GameManager {
       this.onInteriorSelectedFurnitureChanged?.(info);
     };
     this.houseInteriorScene.onNotice = (message, tone = 'warning') => {
-      this.worldScene?.onPlacementNotice?.(message, tone);
+      this.emitUiNotice(message, tone, tone === 'error' || tone === 'warning' ? 4500 : 2200);
     };
     this.houseInteriorScene.onSelectRemotePlayer = (peer) => {
       this.worldScene?.onSelectRemotePlayer?.(peer);
@@ -1811,6 +1838,13 @@ export class GameManager {
     }
 
     this.onHouseInteriorStateChanged?.(interior, isOwner);
+    this.emitUiNotice(
+      isOwner
+        ? '🏡 သင့်အိမ်တွင်းခန်းသို့ ဝင်ရောက်ပြီး'
+        : `🏡 ${interior.ownerName} ၏ အိမ်တွင်းသို့ ဝင်ရောက်ပြီး`,
+      'success',
+      2200
+    );
   }
 
   public exitHouse(): void {
@@ -1869,7 +1903,7 @@ export class GameManager {
         null
       );
       if (notice) {
-        this.worldScene.onPlacementNotice?.(notice, tone);
+        this.emitUiNotice(notice, tone, tone === 'error' || tone === 'warning' ? 4500 : 2400);
       }
     }
   }
@@ -1895,6 +1929,13 @@ export class GameManager {
         this.isLocalOwnerOfInterior(this.activeHouseInterior)
       );
     }
+    this.emitUiNotice(
+      visitorPrivacy === 'owner_only'
+        ? '🔒 ပိုင်ရှင်သာ ဝင်ခွင့်ပြောင်းပြီး'
+        : '🌐 အားလုံး ဝင်ခွင့်ဖွင့်ပြီး',
+      'success',
+      2400
+    );
   }
 
   public startInteriorFurnitureBuild(type: InteriorFurnitureType | null, movingFurnitureId?: string): void {
@@ -1942,9 +1983,10 @@ export class GameManager {
       return;
     }
     if (this.userId) {
-      this.worldScene?.onPlacementNotice?.(
+      this.emitUiNotice(
         'အွန်လိုင်းဆာဗာနှင့် ချိတ်ဆက်ထားမှသာ ပရိဘောဂ ပြင်ဆင်နိုင်ပါသည်',
-        'error'
+        'error',
+        4500
       );
       return;
     }
@@ -1967,11 +2009,12 @@ export class GameManager {
       excludeFurnitureId: params.furnitureId,
     });
     if (!check.allowed) {
-      this.worldScene?.onPlacementNotice?.(check.reason || 'ပရိဘောဂ ချ၍မရပါ', 'error');
+      this.emitUiNotice(check.reason || 'ပရိဘောဂ ချ၍မရပါ', 'error', 4500);
       return;
     }
 
     let nextFurniture = [...rec.furniture];
+    const isMove = Boolean(params.furnitureId);
     if (params.furnitureId) {
       const idx = nextFurniture.findIndex((f) => f.id === params.furnitureId);
       if (idx === -1) return;
@@ -1994,6 +2037,11 @@ export class GameManager {
       this.houseInteriorScene?.syncInterior(updated);
       this.onHouseInteriorStateChanged?.(updated, true);
     }
+    this.emitUiNotice(
+      isMove ? '✅ ပရိဘောဂ ပြောင်းရွှေ့ပြီး' : '✅ ပရိဘောဂ နေရာချပြီး',
+      'success',
+      2000
+    );
     void this.saveCurrentState(false);
   }
 
@@ -2003,9 +2051,10 @@ export class GameManager {
       return;
     }
     if (this.userId) {
-      this.worldScene?.onPlacementNotice?.(
+      this.emitUiNotice(
         'အွန်လိုင်းဆာဗာနှင့် ချိတ်ဆက်ထားမှသာ ပရိဘောဂ သိမ်းဆည်းနိုင်ပါသည်',
-        'error'
+        'error',
+        4500
       );
       return;
     }
@@ -2018,7 +2067,7 @@ export class GameManager {
     const target = rec.furniture[idx];
     if (!target.isStarter) {
       if (!this.inventorySystem.canFitItems([{ item: target.type, quantity: 1 }])) {
-        this.worldScene?.onPlacementNotice?.('🎒 အိတ်ထဲတွင် နေရာလွတ်မရှိပါ', 'error');
+        this.emitUiNotice('🎒 အိတ်ထဲတွင် နေရာလွတ်မရှိပါ', 'error', 4500);
         return;
       }
       this.inventorySystem.addItem(target.type, 1);
@@ -2032,6 +2081,7 @@ export class GameManager {
       this.houseInteriorScene?.syncInterior(updated);
       this.onHouseInteriorStateChanged?.(updated, true);
     }
+    this.emitUiNotice('🎒 ပရိဘောဂ ပြန်သိမ်းပြီး', 'success', 2000);
     void this.saveCurrentState(false);
   }
 
