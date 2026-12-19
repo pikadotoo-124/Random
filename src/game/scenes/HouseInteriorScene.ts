@@ -4,7 +4,12 @@
  */
 
 import * as Phaser from 'phaser';
-import { CLOTHING_RENDER_LAYER_ORDER, MAP_CONFIG, MOVEMENT_SPEEDS } from '../constants';
+import {
+  CHARACTER_WORLD_SCALE,
+  CLOTHING_RENDER_LAYER_ORDER,
+  MAP_CONFIG,
+  MOVEMENT_SPEEDS,
+} from '../constants';
 import {
   INTERIOR_FURNITURE_CATALOG,
   findNearestInteriorWalkableTile,
@@ -32,6 +37,7 @@ import { MapSystem } from '../systems/MapSystem';
 import { NetworkSystem, RemotePlayer } from '../systems/NetworkSystem';
 import { resolveVerifiedTitleState } from '../systems/TitleSystem';
 import { createCrispWorldText } from '../utils/WorldText';
+import { PlayerNameplateVisual } from '../utils/PlayerNameplate';
 import { PixelArtGenerator } from '../textures/PixelArtGenerator';
 import {
   ClothingEquipmentSlot,
@@ -141,7 +147,8 @@ export class HouseInteriorScene extends Phaser.Scene {
 
   private playerSprite?: Phaser.GameObjects.Sprite;
   private playerShadow?: Phaser.GameObjects.Image;
-  private playerNameText?: Phaser.GameObjects.Text;
+  private playerNameText?: Phaser.GameObjects.Image | Phaser.GameObjects.Text;
+  private playerNameplate?: PlayerNameplateVisual;
   private playerClothingLayerSlots: Partial<Record<ClothingEquipmentSlot, Phaser.GameObjects.Sprite | null>> = {};
 
   private roomObjects: Phaser.GameObjects.GameObject[] = [];
@@ -157,7 +164,8 @@ export class HouseInteriorScene extends Phaser.Scene {
     {
       sprite: Phaser.GameObjects.Sprite;
       shadow: Phaser.GameObjects.Image;
-      nameText: Phaser.GameObjects.Text;
+      nameText: Phaser.GameObjects.Image | Phaser.GameObjects.Text;
+      nameplate: PlayerNameplateVisual;
       clothingLayers: Partial<Record<ClothingEquipmentSlot, Phaser.GameObjects.Sprite | null>>;
       animCycle: number;
       settleMs: number;
@@ -315,6 +323,9 @@ export class HouseInteriorScene extends Phaser.Scene {
     this.netUnsubs = [];
     this.clearRemoteSprites();
     this.clearRoomVisuals();
+    this.playerNameplate?.destroy();
+    this.playerNameplate = undefined;
+    this.playerNameText = undefined;
     this.playerClothingLayerSlots = {};
   }
 
@@ -345,7 +356,7 @@ export class HouseInteriorScene extends Phaser.Scene {
       }
       entry.sprite.destroy();
       entry.shadow.destroy();
-      entry.nameText.destroy();
+      entry.nameplate.destroy();
     }
     this.remotePlayerSprites.clear();
   }
@@ -377,6 +388,22 @@ export class HouseInteriorScene extends Phaser.Scene {
         const entry = this.remotePlayerSprites.get(playerId);
         const peer = this.networkSystem.remotePlayers.get(playerId);
         if (entry && peer) {
+          const baseTex = PixelArtGenerator.ensurePlayerAppearanceTexture(this.textures, {
+            gender: peer.gender === 'female' ? 'female' : 'male',
+            faceShape: peer.faceShape,
+            hairStyle: peer.hairStyle,
+            hairColor: peer.hairColor,
+            skinTone: peer.skinTone,
+            hideBaseSkirt: Boolean(equippedClothing?.pants || equippedClothing?.suit),
+            hideBaseBoots: Boolean(equippedClothing?.shoes),
+          });
+          if (entry.sprite.texture.key !== baseTex) {
+            const frameIdx =
+              typeof entry.sprite.frame?.name === 'number'
+                ? entry.sprite.frame.name
+                : Number(entry.sprite.frame?.name) || 0;
+            entry.sprite.setTexture(baseTex, frameIdx);
+          }
           this.syncOutfitLayerSprites(
             entry.clothingLayers,
             equippedClothing,
@@ -396,9 +423,34 @@ export class HouseInteriorScene extends Phaser.Scene {
         const entry = this.remotePlayerSprites.get(playerId);
         const peer = this.networkSystem.remotePlayers.get(playerId);
         if (entry) {
-          entry.nameText.setText(
-            WorldScene.formatPlayerNameplateText(playerName, peer?.equippedTitle)
-          );
+          entry.nameplate.update({
+            scene: this,
+            name: playerName,
+            level: peer?.level ?? 1,
+            title: peer?.equippedTitle,
+          });
+        }
+      }),
+      this.networkSystem.on('player_level_updated', (evt) => {
+        const { playerId, level } = (evt.payload || {}) as {
+          playerId?: string;
+          level?: number;
+        };
+        if (!playerId || typeof level !== 'number') return;
+        if (playerId === this.networkSystem.localPlayerId) {
+          this.playerProfile.level = level;
+          this.refreshLocalPlayerNameplate();
+          return;
+        }
+        const entry = this.remotePlayerSprites.get(playerId);
+        const peer = this.networkSystem.remotePlayers.get(playerId);
+        if (entry && peer) {
+          entry.nameplate.update({
+            scene: this,
+            name: peer.name || 'ကစားသမား',
+            level,
+            title: peer.equippedTitle,
+          });
         }
       })
     );
@@ -413,42 +465,64 @@ export class HouseInteriorScene extends Phaser.Scene {
     this.playerShadow = this.add.image(wp.x + 1.5, wp.y + 16.5, 'shadow_round');
     this.playerShadow.setOrigin(0.5, 0.5).setAlpha(0.48).setScale(0.95, 0.72);
 
-    const tex = this.playerProfile?.gender === 'female' ? 'player_female' : 'player_male';
+    const initEquipped = this.playerProfile?.equippedClothing;
+    const tex = PixelArtGenerator.ensurePlayerAppearanceTexture(this.textures, {
+      gender: this.playerProfile?.gender === 'female' ? 'female' : 'male',
+      faceShape: this.playerProfile?.faceShape,
+      hairStyle: this.playerProfile?.hairStyle,
+      hairColor: this.playerProfile?.hairColor,
+      skinTone: this.playerProfile?.skinTone,
+      hideBaseSkirt: Boolean(initEquipped?.pants || initEquipped?.suit),
+      hideBaseBoots: Boolean(initEquipped?.shoes),
+    });
     this.playerSprite = this.add.sprite(wp.x, wp.y + 16, tex, this.getDirectionRowOffset(this.playerDirection));
-    this.playerSprite.setOrigin(0.5, 0.90).setScale(0.5);
+    this.playerSprite.setOrigin(0.5, 0.90).setScale(CHARACTER_WORLD_SCALE);
 
     const initialTitle = resolveVerifiedTitleState({
       ownedTitleIds: this.playerProfile?.ownedTitleIds,
       equippedTitleId: this.playerProfile?.equippedTitleId,
     });
-    this.playerNameText = createCrispWorldText(
-      this,
-      wp.x,
-      wp.y - 32,
-      WorldScene.formatPlayerNameplateText(
-        this.playerProfile?.name || 'ကစားသမား',
-        initialTitle.equippedTitle
-      ),
-      'player'
-    )
-      .setOrigin(0.5)
-      .setDepth(25050);
+    const initialLevel =
+      this.playerProfile?.level ?? this.networkSystem?.localProgression?.level ?? 1;
+    this.playerNameplate = new PlayerNameplateVisual({
+      scene: this,
+      x: wp.x,
+      y: wp.y - 28,
+      name: this.playerProfile?.name || 'ကစားသမား',
+      level: initialLevel,
+      title: initialTitle.equippedTitle,
+      isLocal: true,
+      depth: 25050,
+    });
+    this.playerNameText = this.playerNameplate.textObj;
 
     this.applyEquippedClothing(this.playerProfile?.equippedClothing);
   }
 
   public refreshLocalPlayerNameplate(): void {
-    if (!this.playerNameText || !this.playerProfile) return;
+    if (!this.playerProfile || (!this.playerNameplate && !this.playerNameText)) return;
     const initialTitle = resolveVerifiedTitleState({
       ownedTitleIds: this.playerProfile.ownedTitleIds,
       equippedTitleId: this.playerProfile.equippedTitleId,
     });
-    this.playerNameText.setText(
-      WorldScene.formatPlayerNameplateText(
-        this.playerProfile.name || 'ကစားသမား',
-        initialTitle.equippedTitle
-      )
-    );
+    const resolvedLevel =
+      this.playerProfile.level ?? this.networkSystem?.localProgression?.level ?? 1;
+    if (this.playerNameplate) {
+      this.playerNameplate.update({
+        scene: this,
+        name: this.playerProfile.name || 'ကစားသမား',
+        level: resolvedLevel,
+        title: initialTitle.equippedTitle,
+        allowRichFx: !this.qualityProfile || this.qualityProfile.level !== 'low',
+      });
+    } else if (this.playerNameText && 'setText' in this.playerNameText) {
+      this.playerNameText.setText(
+        WorldScene.formatPlayerNameplateText(
+          this.playerProfile.name || 'ကစားသမား',
+          initialTitle.equippedTitle
+        )
+      );
+    }
   }
 
   public applyEquippedClothing(equipped?: EquippedClothingState | null): void {
@@ -459,6 +533,22 @@ export class HouseInteriorScene extends Phaser.Scene {
       this.playerProfile.gender
     );
     this.playerProfile.equippedClothing = clean;
+    const baseTex = PixelArtGenerator.ensurePlayerAppearanceTexture(this.textures, {
+      gender: this.playerProfile.gender === 'female' ? 'female' : 'male',
+      faceShape: this.playerProfile.faceShape,
+      hairStyle: this.playerProfile.hairStyle,
+      hairColor: this.playerProfile.hairColor,
+      skinTone: this.playerProfile.skinTone,
+      hideBaseSkirt: Boolean(clean?.pants || clean?.suit),
+      hideBaseBoots: Boolean(clean?.shoes),
+    });
+    if (this.playerSprite.texture.key !== baseTex) {
+      const frameIdx =
+        typeof this.playerSprite.frame?.name === 'number'
+          ? this.playerSprite.frame.name
+          : Number(this.playerSprite.frame?.name) || 0;
+      this.playerSprite.setTexture(baseTex, frameIdx);
+    }
     this.syncOutfitLayerSprites(
       this.playerClothingLayerSlots,
       clean,
@@ -1429,8 +1519,8 @@ export class HouseInteriorScene extends Phaser.Scene {
     this.playerSprite.setPosition(wp.x, elevatedY + 16);
     this.playerSprite.setDepth(depth);
     this.playerSprite.setScale(
-      jumpSample.isJumping ? jumpSample.scaleX : 0.5,
-      jumpSample.isJumping ? jumpSample.scaleY : 0.5
+      jumpSample.isJumping ? jumpSample.scaleX : CHARACTER_WORLD_SCALE,
+      jumpSample.isJumping ? jumpSample.scaleY : CHARACTER_WORLD_SCALE
     );
     this.playerSprite.setFrame(
       resolveJumpSpriteFramePose({
@@ -1454,7 +1544,11 @@ export class HouseInteriorScene extends Phaser.Scene {
       }
     }
 
-    this.playerNameText?.setPosition(Math.round(wp.x), Math.round(elevatedY - 32));
+    this.playerNameplate?.setPosition(wp.x, elevatedY - 29, this.cameras?.main?.zoom || 1);
+    this.playerNameplate?.updateAnimation(
+      nowMs,
+      !this.qualityProfile || this.qualityProfile.level !== 'low'
+    );
   }
 
   private destroyRemoteSprite(playerId: string): void {
@@ -1465,7 +1559,7 @@ export class HouseInteriorScene extends Phaser.Scene {
     }
     entry.sprite.destroy();
     entry.shadow.destroy();
-    entry.nameText.destroy();
+    entry.nameplate.destroy();
     this.remotePlayerSprites.delete(playerId);
   }
 
@@ -1499,19 +1593,29 @@ export class HouseInteriorScene extends Phaser.Scene {
         const wp = MapSystem.tileToWorld(initX, initY);
         const shadow = this.add.image(wp.x + 1.5, wp.y + 16.5, 'shadow_round');
         shadow.setOrigin(0.5, 0.5).setAlpha(0.46).setScale(0.95, 0.72);
-        const tex = peer.gender === 'female' ? 'player_female' : 'player_male';
+        const tex = PixelArtGenerator.ensurePlayerAppearanceTexture(this.textures, {
+          gender: peer.gender === 'female' ? 'female' : 'male',
+          faceShape: peer.faceShape,
+          hairStyle: peer.hairStyle,
+          hairColor: peer.hairColor,
+          skinTone: peer.skinTone,
+          hideBaseSkirt: Boolean(peer.equippedClothing?.pants || peer.equippedClothing?.suit),
+          hideBaseBoots: Boolean(peer.equippedClothing?.shoes),
+        });
         const sprite = this.add.sprite(wp.x, wp.y + 16, tex, this.getDirectionRowOffset(peer.direction));
-        sprite.setOrigin(0.5, 0.90).setScale(0.5).setInteractive({ useHandCursor: true });
-        const nameText = createCrispWorldText(
-          this,
-          wp.x,
-          wp.y - 30,
-          WorldScene.formatPlayerNameplateText(peer.name || 'ကစားသမား', peer.equippedTitle),
-          'remotePlayer'
-        )
-          .setOrigin(0.5)
-          .setDepth(25049);
-        nameText.setInteractive({ useHandCursor: true });
+        sprite.setOrigin(0.5, 0.90).setScale(CHARACTER_WORLD_SCALE).setInteractive({ useHandCursor: true });
+        const nameplate = new PlayerNameplateVisual({
+          scene: this,
+          x: wp.x,
+          y: wp.y - 28,
+          name: peer.name || 'ကစားသမား',
+          level: peer.level ?? 1,
+          title: peer.equippedTitle,
+          isLocal: false,
+          depth: 25049,
+          interactive: true,
+        });
+        const nameText = nameplate.textObj;
 
         const clothingLayers: Partial<Record<ClothingEquipmentSlot, Phaser.GameObjects.Sprite | null>> = {};
         this.syncOutfitLayerSprites(
@@ -1524,6 +1628,7 @@ export class HouseInteriorScene extends Phaser.Scene {
           sprite,
           shadow,
           nameText,
+          nameplate,
           clothingLayers,
           animCycle: 0,
           settleMs: 0,
@@ -1562,10 +1667,17 @@ export class HouseInteriorScene extends Phaser.Scene {
       const rRow = this.getDirectionRowOffset(peer.direction);
 
       entry.sprite.setPosition(rx, rElevatedY + 16).setDepth(rDepth);
-      entry.nameText.setPosition(Math.round(rx), Math.round(rElevatedY - 30));
+      entry.nameplate.setPosition(rx, rElevatedY - 29, this.cameras?.main?.zoom || 1);
+      entry.nameplate.updateAnimation(
+        time,
+        !this.qualityProfile || this.qualityProfile.level !== 'low'
+      );
 
       if (isPeerMoving) {
-        entry.sprite.setScale(rJump.isJumping ? rJump.scaleX : 0.5, rJump.isJumping ? rJump.scaleY : 0.5);
+        entry.sprite.setScale(
+          rJump.isJumping ? rJump.scaleX : CHARACTER_WORLD_SCALE,
+          rJump.isJumping ? rJump.scaleY : CHARACTER_WORLD_SCALE
+        );
         entry.animCycle += dt * 4.5 * 1.65;
         const rStep = HouseInteriorScene.WALK_FRAME_SEQUENCE[Math.floor(entry.animCycle) % 4];
         entry.lastStep = rStep;
@@ -1581,7 +1693,10 @@ export class HouseInteriorScene extends Phaser.Scene {
       } else if (entry.settleMs > 0) {
         entry.settleMs = Math.max(0, entry.settleMs - delta);
         const activeStride = entry.settleMs > 30;
-        entry.sprite.setScale(rJump.isJumping ? rJump.scaleX : 0.5, rJump.isJumping ? rJump.scaleY : 0.5);
+        entry.sprite.setScale(
+          rJump.isJumping ? rJump.scaleX : CHARACTER_WORLD_SCALE,
+          rJump.isJumping ? rJump.scaleY : CHARACTER_WORLD_SCALE
+        );
         entry.sprite.setFrame(
           resolveJumpSpriteFramePose({
             dirRowOffset: rRow,
@@ -1594,7 +1709,10 @@ export class HouseInteriorScene extends Phaser.Scene {
         entry.lastStep = 0;
         entry.animCycle = 0;
         const breath = Math.floor(time / 880) % 2 === 0 ? 0 : 3;
-        entry.sprite.setScale(rJump.isJumping ? rJump.scaleX : 0.5, rJump.isJumping ? rJump.scaleY : 0.5);
+        entry.sprite.setScale(
+          rJump.isJumping ? rJump.scaleX : CHARACTER_WORLD_SCALE,
+          rJump.isJumping ? rJump.scaleY : CHARACTER_WORLD_SCALE
+        );
         entry.sprite.setFrame(
           resolveJumpSpriteFramePose({
             dirRowOffset: rRow,

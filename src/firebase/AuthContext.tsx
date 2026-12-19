@@ -15,6 +15,12 @@ import {
   validatePlayerName,
 } from '../game/systems/PlayerIdentitySystem';
 import { CloudSyncState, CURRENT_SAVE_VERSION, SaveSystem, SavedGameState } from '../game/systems/SaveSystem';
+import {
+  normalizeFaceShape,
+  normalizeHairColor,
+  normalizeHairStyle,
+  normalizeSkinTone,
+} from '../game/data/AppearanceCatalog';
 
 export interface BanStatusInfo {
   banned: boolean;
@@ -27,6 +33,7 @@ interface AuthContextType {
   profile: UserProfileDoc | null;
   gameState: SavedGameState | null;
   loading: boolean;
+  creatingProfile: boolean;
   authError: string | null;
   cloudLoadError: string | null;
   isOffline: boolean;
@@ -37,7 +44,16 @@ interface AuthContextType {
   reportServerBan: (reason?: string, bannedAt?: string | null) => void;
   signInWithGoogle: () => Promise<void>;
   signOutUser: () => Promise<void>;
-  createProfileAndStart: (playerName: string, gender: 'male' | 'female') => Promise<void>;
+  createProfileAndStart: (
+    playerName: string,
+    gender: 'male' | 'female',
+    appearance?: {
+      faceShape?: string;
+      hairStyle?: string;
+      hairColor?: string;
+      skinTone?: string;
+    }
+  ) => Promise<void>;
   updateName: (newName: string) => Promise<{ playerName: string; lastNameChangedAt: number | null }>;
   syncAuthoritativeRename: (playerName: string, lastNameChangedAt?: number | null) => void;
   reloadGameState: () => Promise<void>;
@@ -56,6 +72,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [profile, setProfile] = useState<UserProfileDoc | null>(null);
   const [gameState, setGameState] = useState<SavedGameState | null>(null);
   const [loading, setLoading] = useState(true);
+  const [creatingProfile, setCreatingProfile] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [cloudLoadError, setCloudLoadError] = useState<string | null>(null);
   const [isOffline, setIsOffline] = useState(false);
@@ -253,6 +270,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                     ...pending.state.player,
                     coins: doLoad.gameState.inventory.coins,
                     ownedClothing: doLoad.gameState.player.ownedClothing,
+                    ...(doLoad.step84TransitionUnequipped
+                      ? { equippedClothing: {} }
+                      : {}),
                   },
                   inventory: doLoad.gameState.inventory,
                   buildings:
@@ -590,23 +610,40 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   // Create Profile and Start Game (for new players)
-  const createProfileAndStart = async (playerName: string, gender: 'male' | 'female') => {
+  const createProfileAndStart = async (
+    playerName: string,
+    gender: 'male' | 'female',
+    appearance?: {
+      faceShape?: string;
+      hairStyle?: string;
+      hairColor?: string;
+      skinTone?: string;
+    }
+  ) => {
     if (!user) {
-      throw new Error('User must be logged in to create profile');
+      throw new Error('Google အကောင့် ဝင်ရောက်ထားရန် လိုအပ်ပါသည်။');
     }
 
-    const trimmed = playerName.trim();
-    if (trimmed.length < 3 || trimmed.length > 16) {
-      throw new Error('Player Name must be between 3 and 16 characters.');
+    const nameValidation = validatePlayerName(playerName);
+    if (!nameValidation.valid) {
+      throw new Error(nameValidation.reason || 'ကစားသမားအမည် မှားယွင်းနေပါသည်။');
     }
+    const trimmed = nameValidation.normalizedName;
 
-    setLoading(true);
+    setCreatingProfile(true);
     setAuthError(null);
     setCloudLoadError(null);
 
     try {
       if (CloudSaveService.isDOPrimaryEnabled()) {
-        const initRes = await CloudSaveService.initPlayerSaveInDO(user.uid, trimmed, gender);
+        const initRes = await CloudSaveService.initPlayerSaveInDO(user.uid, trimmed, gender, {
+          appearance: {
+            faceShape: normalizeFaceShape(appearance?.faceShape, gender),
+            hairStyle: normalizeHairStyle(appearance?.hairStyle, gender),
+            hairColor: normalizeHairColor(appearance?.hairColor, gender),
+            skinTone: normalizeSkinTone(appearance?.skinTone, gender),
+          },
+        });
         SaveSystem.setKnownSaveRevision(user.uid, initRes.saveRevision);
         setProfile(initRes.profile);
         setGameState(initRes.gameState);
@@ -619,6 +656,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setProfile(newProfile);
 
         const defaultState = SaveSystem.getDefaultState(trimmed, gender);
+        if (appearance) {
+          defaultState.player.faceShape = normalizeFaceShape(appearance.faceShape, gender);
+          defaultState.player.hairStyle = normalizeHairStyle(appearance.hairStyle, gender);
+          defaultState.player.hairColor = normalizeHairColor(appearance.hairColor, gender);
+          defaultState.player.skinTone = normalizeSkinTone(appearance.skinTone, gender);
+        }
         const launchStatus = await fetchLaunchStatus(undefined, 2500);
         if (launchStatus?.officialResetEpoch) {
           defaultState.playerWorldChanges = {
@@ -633,7 +676,25 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     } catch (err: any) {
       console.error('[CloudSave Error] Failed to initialize player save:', err);
+      const isHardServerReject =
+        err instanceof CloudSaveRequestError &&
+        (err.status === 400 || err.status === 401 || err.status === 403 || err.fallbackAllowed === false);
+
+      if (CloudSaveService.isDOPrimaryEnabled() || isHardServerReject) {
+        const msg =
+          err instanceof Error && err.message
+            ? err.message
+            : 'Cloud ပရိုဖိုင် ဖန်တီး၍ မရနိုင်သေးပါ။ ထပ်မံကြိုးစားပါ။';
+        throw new Error(msg);
+      }
+
       const defaultState = SaveSystem.getDefaultState(trimmed, gender);
+      if (appearance) {
+        defaultState.player.faceShape = normalizeFaceShape(appearance.faceShape, gender);
+        defaultState.player.hairStyle = normalizeHairStyle(appearance.hairStyle, gender);
+        defaultState.player.hairColor = normalizeHairColor(appearance.hairColor, gender);
+        defaultState.player.skinTone = normalizeSkinTone(appearance.skinTone, gender);
+      }
       setGameState(defaultState);
       SaveSystem.queuePendingLocalSave(user.uid, defaultState, 'Central Plaza (Main City)');
       setProfile({
@@ -646,7 +707,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
       setAuthError('Profile saved locally. Cloud will sync automatically when available.');
     } finally {
-      setLoading(false);
+      if (mountedRef.current) setCreatingProfile(false);
     }
   };
 
@@ -788,6 +849,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         profile,
         gameState,
         loading,
+        creatingProfile,
         authError,
         cloudLoadError,
         isOffline,

@@ -4,8 +4,21 @@
  */
 
 import * as Phaser from 'phaser';
-import { AUNTY_GYI_CATALOG } from '../constants';
+import {
+  AUNTY_GYI_CATALOG,
+  CHARACTER_FRAME_HEIGHT,
+  CHARACTER_FRAME_WIDTH,
+  CHARACTER_SPRITE_RES_MULTIPLIER,
+} from '../constants';
+import {
+  getDefaultAppearanceForGender,
+  normalizeFaceShape,
+  normalizeHairColor,
+  normalizeHairStyle,
+  normalizeSkinTone,
+} from '../data/AppearanceCatalog';
 import { ClothingSystem } from '../systems/ClothingSystem';
+import { NPC_CHARACTER_DESIGN_PRESETS, drawCharacterFrame } from './CharacterArtRenderer';
 import { ClothingRenderer } from './ClothingRenderer';
 import { CropSpriteGenerator } from './CropSpriteGenerator';
 
@@ -65,17 +78,23 @@ export class PixelArtGenerator {
     this.createVillageShopBuildings(textures);
     this.createFarmEnvironmentSprites(textures);
 
-    // 4. Stylized 2D Characters & NPCs (2x Resolution 64x88 frames, 4 directions x 4 steps: idle, left, right, breath)
-    this.createCharacterSpritesheet(textures, 'player_male', '#e08e45', '#1c1917', '#2563eb', 'male', 'player');
-    this.createCharacterSpritesheet(textures, 'player_female', '#f2a65a', '#7c2d12', '#059669', 'female', 'player');
-    this.createCharacterSpritesheet(textures, 'npc_merchant', '#e8a258', '#451a03', '#7c3aed', 'male', 'merchant');
-    this.createCharacterSpritesheet(textures, 'npc_settler', '#f2b866', '#1e293b', '#d97706', 'female', 'settler');
-    this.createCharacterSpritesheet(textures, 'npc_elder', '#d9a473', '#e2e8f0', '#0f766e', 'male', 'elder');
-    this.createCharacterSpritesheet(textures, 'npc_blacksmith', '#d97f3e', '#451a03', '#991b1b', 'male', 'blacksmith');
-    this.createCharacterSpritesheet(textures, 'npc_florist', '#f5ae68', '#78350f', '#ec4899', 'female', 'florist');
-    this.createCharacterSpritesheet(textures, 'npc_baker', '#f3b76a', '#b45309', '#f59e0b', 'female', 'baker');
-    this.createCharacterSpritesheet(textures, 'npc_grocer', '#efaa62', '#78350f', '#16a34a', 'female', 'grocer');
-    this.createCharacterSpritesheet(textures, 'npc_farmer', '#d98845', '#713f12', '#15803d', 'male', 'farmer');
+    // 4. Premium Semi-Realistic 3x HD Characters & All 12 Individualized NPCs (96x132 frames, scaled 1/3)
+    const defaultMale = getDefaultAppearanceForGender('male');
+    const defaultFemale = getDefaultAppearanceForGender('female');
+    this.createCharacterSpritesheet(textures, 'player_male', defaultMale.skinTone, defaultMale.hairColor, '#3b5b7a', 'male', 'player', defaultMale.hairStyle);
+    this.createCharacterSpritesheet(textures, 'player_female', defaultFemale.skinTone, defaultFemale.hairColor, '#4c7a5f', 'female', 'player', defaultFemale.hairStyle);
+    for (const preset of Object.values(NPC_CHARACTER_DESIGN_PRESETS)) {
+      this.createCharacterSpritesheet(
+        textures,
+        preset.textureKey,
+        preset.skinColor,
+        preset.hairColor,
+        preset.clothesColor,
+        preset.gender,
+        preset.role,
+        preset.hairStyle
+      );
+    }
     this.createClothingSpritesheets(textures);
 
     // 5. Environmental Particles & Step 5/6/7 Atmosphere, Wildlife, Landmarks & Zone Composition
@@ -9103,9 +9122,63 @@ export class PixelArtGenerator {
     }
   }
 
-  // 23. High-Resolution 2x Stardew-Inspired 2D Character Spritesheet (64x88 per frame, rendered at scale 0.5)
+  // 23. Premium Semi-Realistic 3x HD Character Spritesheet (96x132 per frame, rendered at CHARACTER_WORLD_SCALE = 1/3)
   // 20 frames: [Down 0..3, Left 4..7, Right 8..11, Up 12..15, Seated 16..19 (Down/Left/Right/Up)]
   // stepIndex mapping: 0 = TRUE IDLE (feet planted), 1 = LEFT STRIDE, 2 = RIGHT STRIDE, 3 = IDLE BREATH (feet planted)
+  public static ensurePlayerAppearanceTexture(
+    textures: Phaser.Textures.TextureManager,
+    opts: {
+      gender: 'male' | 'female';
+      faceShape?: string;
+      hairStyle?: string;
+      hairColor?: string;
+      skinTone?: string;
+      hideBaseSkirt?: boolean;
+      hideBaseBoots?: boolean;
+    }
+  ): string {
+    const gender = opts.gender === 'female' ? 'female' : 'male';
+    const def = getDefaultAppearanceForGender(gender);
+    const faceShape = normalizeFaceShape(opts.faceShape, gender);
+    const hairStyle = normalizeHairStyle(opts.hairStyle, gender);
+    const hairColor = normalizeHairColor(opts.hairColor, gender);
+    const skinTone = normalizeSkinTone(opts.skinTone, gender);
+    const hideBaseSkirt = Boolean(opts.hideBaseSkirt);
+    const hideBaseBoots = Boolean(opts.hideBaseBoots);
+
+    if (
+      faceShape === def.faceShape &&
+      hairStyle === def.hairStyle &&
+      hairColor.toLowerCase() === def.hairColor.toLowerCase() &&
+      skinTone.toLowerCase() === def.skinTone.toLowerCase() &&
+      !hideBaseSkirt &&
+      !hideBaseBoots
+    ) {
+      return gender === 'female' ? 'player_female' : 'player_male';
+    }
+
+    const cleanSkin = skinTone.replace('#', '').toLowerCase();
+    const cleanHair = hairColor.replace('#', '').toLowerCase();
+    const flagsKey = `${hideBaseSkirt ? '_ns' : ''}${hideBaseBoots ? '_nb' : ''}`;
+    const customKey = `player_custom_${gender}_${faceShape}_${hairStyle}_${cleanSkin}_${cleanHair}${flagsKey}`;
+    if (!textures.exists(customKey)) {
+      this.createCharacterSpritesheet(
+        textures,
+        customKey,
+        skinTone,
+        hairColor,
+        gender === 'female' ? '#4c7a5f' : '#3b5b7a',
+        gender,
+        'player',
+        hairStyle,
+        faceShape,
+        hideBaseSkirt,
+        hideBaseBoots
+      );
+    }
+    return customKey;
+  }
+
   private static createCharacterSpritesheet(
     textures: Phaser.Textures.TextureManager,
     key: string,
@@ -9113,620 +9186,40 @@ export class PixelArtGenerator {
     hairColor: string,
     clothesColor: string,
     gender: 'male' | 'female',
-    role: 'player' | 'merchant' | 'settler' | 'elder' | 'blacksmith' | 'florist' | 'baker' | 'grocer' | 'farmer' = 'player'
+    role: string = 'player',
+    hairStyle?: string,
+    faceShape?: string,
+    hideBaseSkirt: boolean = false,
+    hideBaseBoots: boolean = false
   ) {
     if (textures.exists(key)) return;
 
-    const frameW = 64;
-    const frameH = 88;
+    const frameW = CHARACTER_FRAME_WIDTH;
+    const frameH = CHARACTER_FRAME_HEIGHT;
     const totalFrames = 20;
     const canvas = document.createElement('canvas');
     canvas.width = frameW * totalFrames;
     canvas.height = frameH;
     const ctx = canvas.getContext('2d')!;
-    const outline = '#1b1411';
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
 
     for (let f = 0; f < totalFrames; f++) {
-      const isSeated = f >= 16;
-      const dirIndex = isSeated ? f - 16 : Math.floor(f / 4); // 0=down, 1=left, 2=right, 3=up
-      const stepIndex = isSeated ? 0 : f % 4; // 0=idle, 1=left stride, 2=right stride, 3=idle breath
-
       ctx.save();
       ctx.translate(f * frameW, 0);
-      ctx.scale(2, 2); // 32x44 logical sprite space rendered crisply at 2x resolution
-
-      // Feet remain firmly planted in idle (0) and idle-breath (3); seated lowers torso +2.5px onto seat cushion
-      const isStride = !isSeated && (stepIndex === 1 || stepIndex === 2);
-      const strideBob = isStride ? -1.05 : 0;
-      const breathOffset = !isSeated && stepIndex === 3 ? -0.55 : 0;
-      const bodyBob = isSeated ? 2.5 : strideBob + breathOffset;
-      const headBob = isSeated ? 2.4 : strideBob * 0.95 + (stepIndex === 3 ? -0.65 : 0);
-
-      // --- 1. LEGS & SHADED BOOTS (ground contact aligned cleanly at y = 39.6 for originY = 0.90) ---
-      const pantsColor =
-        role === 'elder' ? '#134e4a' : role === 'farmer' ? '#1e40af' : role === 'merchant' ? '#312e81' : '#2b3648';
-      const bootLeatherColor = role === 'blacksmith' ? '#3f2010' : role === 'elder' ? '#4a2c18' : '#5c3317';
-      const bootHighlightColor = role === 'blacksmith' ? '#61341b' : '#854d27';
-      const bootSoleColor = '#170e08';
-
-      const drawBoot = (bx: number, by: number, w = 4.6, h = 5.2, shaded = false) => {
-        ctx.fillStyle = outline;
-        ctx.beginPath();
-        ctx.roundRect(bx - 0.65, by - 0.5, w + 1.3, h + 1.15, 1.15);
-        ctx.fill();
-        // Trousers cuff
-        ctx.fillStyle = pantsColor;
-        ctx.fillRect(bx, by, w, 1.55);
-        // Boot leather
-        ctx.fillStyle = shaded ? '#422410' : bootLeatherColor;
-        ctx.fillRect(bx, by + 1.45, w, h - 2.45);
-        if (!shaded) {
-          ctx.fillStyle = bootHighlightColor;
-          ctx.fillRect(bx + 0.45, by + 1.65, w * 0.44, h - 2.9);
-        }
-        // Sole & subtle toe cap rim
-        ctx.fillStyle = bootSoleColor;
-        ctx.fillRect(bx - 0.25, by + h - 1.25, w + 0.5, 1.25);
-      };
-
-      if (isSeated) {
-        // Seated bent thigh contour connecting hips to hanging/tucked boots
-        ctx.fillStyle = outline;
-        if (dirIndex === 1) {
-          ctx.fillRect(10.0, 33.4, 9.2, 3.0);
-          ctx.fillStyle = pantsColor;
-          ctx.fillRect(10.4, 33.8, 8.4, 2.2);
-          drawBoot(12.2, 35.1, 4.3, 4.1, true);
-          drawBoot(10.5, 35.4, 4.6, 4.2, false);
-        } else if (dirIndex === 2) {
-          ctx.fillRect(12.8, 33.4, 9.2, 3.0);
-          ctx.fillStyle = pantsColor;
-          ctx.fillRect(13.2, 33.8, 8.4, 2.2);
-          drawBoot(15.5, 35.1, 4.3, 4.1, true);
-          drawBoot(16.9, 35.4, 4.6, 4.2, false);
-        } else {
-          ctx.fillRect(9.7, 33.5, 5.2, 2.4);
-          ctx.fillRect(17.1, 33.5, 5.2, 2.4);
-          ctx.fillStyle = pantsColor;
-          ctx.fillRect(10.1, 33.8, 4.4, 1.8);
-          ctx.fillRect(17.5, 33.8, 4.4, 1.8);
-          drawBoot(10.0, 34.8, 4.6, 4.3, false);
-          drawBoot(17.4, 34.8, 4.6, 4.3, false);
-        }
-      } else if (dirIndex === 0 || dirIndex === 3) {
-        // Front / Back views: left & right boots planted cleanly at y = 34.4 (+5.2 = 39.6) during idle/breath
-        const leftLegY = stepIndex === 1 ? 33.0 : stepIndex === 2 ? 34.8 : 34.4;
-        const rightLegY = stepIndex === 2 ? 33.0 : stepIndex === 1 ? 34.8 : 34.4;
-        drawBoot(10.6, leftLegY + strideBob, 4.6, 5.2, stepIndex === 2);
-        drawBoot(16.8, rightLegY + strideBob, 4.6, 5.2, stepIndex === 1);
-      } else if (dirIndex === 1) {
-        // Left isometric profile: crisp depth separation between far boot and near boot
-        const frontShift = stepIndex === 1 ? -2.7 : stepIndex === 2 ? 2.3 : 0;
-        const backShift = -frontShift;
-        const frontLift = stepIndex === 1 ? -0.8 : 0;
-        const backLift = stepIndex === 2 ? -0.8 : 0;
-        if (isStride) {
-          drawBoot(13.4 + backShift, 34.4 + strideBob + backLift, 4.3, 5.0, true);
-        }
-        drawBoot(13.0 + frontShift, 34.4 + strideBob + frontLift, 4.8, 5.2, false);
-      } else {
-        // Right isometric profile
-        const frontShift = stepIndex === 1 ? 2.7 : stepIndex === 2 ? -2.3 : 0;
-        const backShift = -frontShift;
-        const frontLift = stepIndex === 1 ? -0.8 : 0;
-        const backLift = stepIndex === 2 ? -0.8 : 0;
-        if (isStride) {
-          drawBoot(14.3 + backShift, 34.4 + strideBob + backLift, 4.3, 5.0, true);
-        }
-        drawBoot(14.2 + frontShift, 34.4 + strideBob + frontLift, 4.8, 5.2, false);
-      }
-
-      // --- 2. TORSO, TUNIC & ROLE OUTFITS ---
-      const torsoW = gender === 'female' ? 11.6 : role === 'blacksmith' ? 13.4 : 12.6;
-      const torsoX = 16 - torsoW / 2;
-      const torsoH = isSeated ? (role === 'elder' ? 12.0 : 11.0) : role === 'elder' ? 13.6 : 12.2;
-
-      ctx.fillStyle = outline;
-      ctx.beginPath();
-      ctx.roundRect(torsoX - 0.85, 22.0 + bodyBob, torsoW + 1.7, torsoH + 1.6, 3.0);
-      ctx.fill();
-
-      ctx.fillStyle = clothesColor;
-      ctx.beginPath();
-      ctx.roundRect(torsoX, 22.8 + bodyBob, torsoW, torsoH, 2.3);
-      ctx.fill();
-
-      // Top-left sunlight rim & hem shadow for crisp readability against grass & trees
-      const torsoShade = ctx.createLinearGradient(torsoX, 22.8 + bodyBob, torsoX + torsoW, 22.8 + torsoH + bodyBob);
-      torsoShade.addColorStop(0, 'rgba(255, 251, 235, 0.28)');
-      torsoShade.addColorStop(0.52, 'rgba(255, 255, 255, 0)');
-      torsoShade.addColorStop(1, 'rgba(22, 14, 10, 0.34)');
-      ctx.fillStyle = torsoShade;
-      ctx.beginPath();
-      ctx.roundRect(torsoX, 22.8 + bodyBob, torsoW, torsoH, 2.3);
-      ctx.fill();
-
-      // Role-specific torso attire & aprons
-      if (role === 'farmer') {
-        // Classic denim overalls over green shirt
-        ctx.fillStyle = '#1d4ed8';
-        ctx.fillRect(torsoX + 1.4, 23.0 + bodyBob, 2.0, 4.4);
-        ctx.fillRect(torsoX + torsoW - 3.4, 23.0 + bodyBob, 2.0, 4.4);
-        ctx.fillRect(torsoX + 1.0, 26.8 + bodyBob, torsoW - 2.0, 7.8);
-        ctx.fillStyle = '#fbbf24';
-        ctx.fillRect(torsoX + 1.8, 26.8 + bodyBob, 1.1, 1.1);
-        ctx.fillRect(torsoX + torsoW - 2.9, 26.8 + bodyBob, 1.1, 1.1);
-      } else if (role === 'blacksmith') {
-        // Heavy dark leather forge apron & iron buckle
-        ctx.fillStyle = '#451a03';
-        ctx.fillRect(torsoX + 1.8, 24.4 + bodyBob, torsoW - 3.6, 10.6);
-        ctx.fillStyle = '#78350f';
-        ctx.fillRect(torsoX + 2.4, 24.8 + bodyBob, torsoW - 5.2, 4.2);
-        ctx.fillStyle = '#94a3b8';
-        ctx.fillRect(15.0, 29.8 + bodyBob, 2.0, 1.4);
-      } else if (role === 'baker' || role === 'grocer' || role === 'florist') {
-        // Cream cottage apron with colored ribbon tie
-        const apronColor = role === 'grocer' ? '#f0fdf4' : '#fffbeb';
-        ctx.fillStyle = apronColor;
-        ctx.beginPath();
-        ctx.roundRect(torsoX + 2.0, 26.0 + bodyBob, torsoW - 4.0, 9.2, 1.4);
-        ctx.fill();
-        if (role === 'grocer') {
-          ctx.fillStyle = '#86efac';
-          ctx.fillRect(torsoX + 2.4, 29.2 + bodyBob, torsoW - 4.8, 1.4);
-        } else if (role === 'florist') {
-          ctx.fillStyle = '#f472b6';
-          ctx.fillRect(15.0, 28.0 + bodyBob, 2.0, 2.0);
-        } else {
-          ctx.fillStyle = '#fde68a';
-          ctx.fillRect(torsoX + 2.8, 29.8 + bodyBob, torsoW - 5.6, 2.2);
-        }
-      } else if (role === 'elder') {
-        // Gold-trimmed elder robe stole
-        ctx.fillStyle = '#fef3c7';
-        ctx.fillRect(14.5, 22.8 + bodyBob, 3.0, 12.8);
-        ctx.fillStyle = '#eab308';
-        ctx.fillRect(torsoX, 34.4 + bodyBob, torsoW, 1.3);
-      } else if (role === 'merchant') {
-        // Cream waistcoat & diagonal leather satchel strap
-        ctx.fillStyle = '#fef3c7';
-        ctx.fillRect(14.2, 23.0 + bodyBob, 3.6, 7.8);
-        ctx.strokeStyle = '#78350f';
-        ctx.lineWidth = 1.6;
-        ctx.beginPath();
-        ctx.moveTo(torsoX + 1.2, 23.0 + bodyBob);
-        ctx.lineTo(torsoX + torsoW - 1.2, 31.8 + bodyBob);
-        ctx.stroke();
-      } else if (role === 'settler') {
-        // Warm woven traveler scarf & satchel strap
-        ctx.fillStyle = '#0d9488';
-        ctx.fillRect(torsoX + 1.2, 22.8 + bodyBob, torsoW - 2.4, 2.4);
-        ctx.fillRect(15.2, 24.8 + bodyBob, 2.2, 3.4);
-      } else {
-        // Player tunic center placket
-        ctx.fillStyle = 'rgba(28, 20, 14, 0.2)';
-        ctx.fillRect(15.6, 25.6 + bodyBob, 0.85, 5.4);
-      }
-
-      // Collar / Scarf Detail
-      if (dirIndex === 0 && role !== 'elder' && role !== 'blacksmith' && role !== 'settler') {
-        ctx.fillStyle = gender === 'female' ? '#fff1f2' : '#f8fafc';
-        ctx.beginPath();
-        ctx.moveTo(13.2, 22.8 + bodyBob);
-        ctx.lineTo(16, 25.8 + bodyBob);
-        ctx.lineTo(18.8, 22.8 + bodyBob);
-        ctx.closePath();
-        ctx.fill();
-      } else if (dirIndex === 3) {
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.18)';
-        ctx.fillRect(torsoX + 2, 23.2 + bodyBob, torsoW - 4, 1.4);
-      }
-
-      // Leather Belt & Brass Buckle (skip over full elder robe)
-      if (role !== 'elder') {
-        ctx.fillStyle = '#6b3410';
-        ctx.fillRect(torsoX, 31.0 + bodyBob, torsoW, 2.5);
-        ctx.fillStyle = '#92400e';
-        ctx.fillRect(torsoX, 31.0 + bodyBob, torsoW, 0.9);
-        ctx.fillStyle = '#fbbf24';
-        ctx.fillRect(14.5, 30.8 + bodyBob, 3.0, 2.7);
-        ctx.fillStyle = '#fef3c7';
-        ctx.fillRect(15.1, 31.2 + bodyBob, 1.8, 1.4);
-      }
-
-      // Tunic flared skirt hem for female characters
-      if (gender === 'female') {
-        ctx.fillStyle = clothesColor;
-        ctx.fillRect(torsoX - 0.4, 33.0 + bodyBob, torsoW + 0.8, isSeated ? 1.5 : 2.2);
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.24)';
-        ctx.fillRect(torsoX - 0.4, (isSeated ? 33.8 : 34.7) + bodyBob, torsoW + 0.8, 0.7);
-      }
-
-      // --- ARMS & HANDS WITH NATURAL SWING OR RELAXED SEATED POSE ---
-      const armBreath = !isSeated && stepIndex === 3 ? 0.35 : 0;
-      if (dirIndex === 0 || dirIndex === 3) {
-        const leftArmSwing = isSeated ? 0.8 : stepIndex === 1 ? 1.7 : stepIndex === 2 ? -1.7 : 0;
-        const rightArmSwing = isSeated ? 0.8 : -leftArmSwing;
-        const armLeftX = torsoX - 2.6 - armBreath + (isSeated ? 0.45 : 0);
-        const armRightX = torsoX + torsoW - 0.4 + armBreath - (isSeated ? 0.45 : 0);
-
-        for (const [ax, swing] of [
-          [armLeftX, leftArmSwing],
-          [armRightX, rightArmSwing],
-        ]) {
-          ctx.fillStyle = outline;
-          ctx.beginPath();
-          ctx.roundRect(ax - 0.5, 22.6 + bodyBob + swing * 0.55, 3.8, 8.2, 1.25);
-          ctx.fill();
-          ctx.fillStyle = role === 'blacksmith' ? skinColor : clothesColor;
-          ctx.fillRect(ax, 23.1 + bodyBob + swing * 0.55, 2.8, 4.1);
-          if (role !== 'blacksmith') {
-            ctx.fillStyle = 'rgba(255, 255, 255, 0.24)';
-            ctx.fillRect(ax, 23.1 + bodyBob + swing * 0.55, 2.8, 1.1);
-          } else {
-            ctx.fillStyle = clothesColor;
-            ctx.fillRect(ax, 23.1 + bodyBob + swing * 0.55, 2.8, 2.0);
-          }
-          ctx.fillStyle = skinColor;
-          ctx.fillRect(ax, 27.1 + bodyBob + swing * 0.55, 2.8, 3.1);
-        }
-
-        // Elder's carved wooden walking staff on right side
-        if (role === 'elder') {
-          ctx.fillStyle = outline;
-          ctx.fillRect(armRightX + 1.5, 19.5 + bodyBob, 2.2, 20.0);
-          ctx.fillStyle = '#78350f';
-          ctx.fillRect(armRightX + 1.9, 20.0 + bodyBob, 1.4, 19.0);
-          ctx.fillStyle = '#fbbf24';
-          ctx.fillRect(armRightX + 1.6, 19.4 + bodyBob, 2.0, 1.6);
-        }
-      } else if (dirIndex === 1) {
-        const armOffset = isSeated ? -1.4 : stepIndex === 1 ? 2.7 : stepIndex === 2 ? -2.7 : 0;
-        ctx.fillStyle = outline;
-        ctx.beginPath();
-        ctx.roundRect(13.2 + armOffset, 23.2 + bodyBob, 4.2, 8.2, 1.25);
-        ctx.fill();
-        ctx.fillStyle = clothesColor;
-        ctx.fillRect(13.6 + armOffset, 23.7 + bodyBob, 3.4, role === 'blacksmith' ? 2.2 : 4.0);
-        ctx.fillStyle = skinColor;
-        ctx.fillRect(13.6 + armOffset, (role === 'blacksmith' ? 25.9 : 27.7) + bodyBob, 3.4, role === 'blacksmith' ? 5.0 : 3.2);
-      } else {
-        const armOffset = isSeated ? 1.4 : stepIndex === 1 ? -2.7 : stepIndex === 2 ? 2.7 : 0;
-        ctx.fillStyle = outline;
-        ctx.beginPath();
-        ctx.roundRect(14.6 + armOffset, 23.2 + bodyBob, 4.2, 8.2, 1.25);
-        ctx.fill();
-        ctx.fillStyle = clothesColor;
-        ctx.fillRect(15.0 + armOffset, 23.7 + bodyBob, 3.4, role === 'blacksmith' ? 2.2 : 4.0);
-        ctx.fillStyle = skinColor;
-        ctx.fillRect(15.0 + armOffset, (role === 'blacksmith' ? 25.9 : 27.7) + bodyBob, 3.4, role === 'blacksmith' ? 5.0 : 3.2);
-      }
-
-      // --- 3. HEAD & EXPRESSIVE ISOMETRIC FACE ---
-      ctx.fillStyle = outline;
-      ctx.beginPath();
-      ctx.roundRect(8.3, 7.5 + headBob, 15.4, 14.9, 6.6);
-      ctx.fill();
-
-      ctx.fillStyle = skinColor;
-      ctx.beginPath();
-      ctx.roundRect(9.2, 8.3 + headBob, 13.6, 13.4, 5.8);
-      ctx.fill();
-
-      // Warm top-left highlight & gentle chin shadow
-      const headGrad = ctx.createRadialGradient(14.0, 11.6 + headBob, 1, 16, 15 + headBob, 7.4);
-      headGrad.addColorStop(0, 'rgba(255, 255, 255, 0.26)');
-      headGrad.addColorStop(0.62, 'rgba(255, 255, 255, 0)');
-      headGrad.addColorStop(1, 'rgba(110, 40, 14, 0.22)');
-      ctx.fillStyle = headGrad;
-      ctx.beginPath();
-      ctx.roundRect(9.2, 8.3 + headBob, 13.6, 13.4, 5.8);
-      ctx.fill();
-
-      // Side ears for front view
-      if (dirIndex === 0) {
-        ctx.fillStyle = outline;
-        ctx.fillRect(8.0, 13.9 + headBob, 1.4, 3.4);
-        ctx.fillRect(22.6, 13.9 + headBob, 1.4, 3.4);
-        ctx.fillStyle = skinColor;
-        ctx.fillRect(8.4, 14.3 + headBob, 1.2, 2.6);
-        ctx.fillRect(22.4, 14.3 + headBob, 1.2, 2.6);
-      }
-
-      if (dirIndex === 0) {
-        // Warm cheek blush
-        ctx.fillStyle = 'rgba(244, 63, 94, 0.34)';
-        ctx.beginPath();
-        ctx.ellipse(11.3, 17.5 + headBob, 1.9, 1.0, 0, 0, Math.PI * 2);
-        ctx.ellipse(20.7, 17.5 + headBob, 1.9, 1.0, 0, 0, Math.PI * 2);
-        ctx.fill();
-
-        // Expressive Eyebrows
-        ctx.fillStyle = hairColor;
-        ctx.fillRect(11.8, 12.1 + headBob, 2.9, 0.95);
-        ctx.fillRect(17.3, 12.1 + headBob, 2.9, 0.95);
-
-        // Crisp Sclera + Deep Iris Eyes + Catchlights
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(11.9, 13.4 + headBob, 2.9, 3.0);
-        ctx.fillRect(17.2, 13.4 + headBob, 2.9, 3.0);
-
-        ctx.fillStyle = '#17131d';
-        ctx.fillRect(12.3, 13.5 + headBob, 2.3, 2.8);
-        ctx.fillRect(17.4, 13.5 + headBob, 2.3, 2.8);
-
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(12.5, 13.8 + headBob, 1.0, 1.0);
-        ctx.fillRect(17.6, 13.8 + headBob, 1.0, 1.0);
-        ctx.fillRect(13.7, 15.3 + headBob, 0.6, 0.6);
-        ctx.fillRect(18.8, 15.3 + headBob, 0.6, 0.6);
-
-        // Subtle pixel nose & friendly smile
-        ctx.fillStyle = 'rgba(124, 45, 18, 0.32)';
-        ctx.fillRect(15.6, 16.4 + headBob, 0.9, 0.9);
-
-        ctx.strokeStyle = '#7c2d12';
-        ctx.lineWidth = 0.85;
-        ctx.beginPath();
-        ctx.moveTo(14.5, 18.6 + headBob);
-        ctx.quadraticCurveTo(16, 19.5 + headBob, 17.5, 18.6 + headBob);
-        ctx.stroke();
-
-        // Distinct Elder & Blacksmith facial hair
-        if (role === 'elder') {
-          ctx.fillStyle = '#e2e8f0';
-          ctx.beginPath();
-          ctx.moveTo(11.8, 17.8 + headBob);
-          ctx.lineTo(20.2, 17.8 + headBob);
-          ctx.lineTo(18.4, 22.8 + headBob);
-          ctx.lineTo(13.6, 22.8 + headBob);
-          ctx.closePath();
-          ctx.fill();
-          ctx.strokeStyle = '#94a3b8';
-          ctx.lineWidth = 0.6;
-          ctx.stroke();
-        } else if (role === 'blacksmith') {
-          ctx.fillStyle = '#451a03';
-          ctx.fillRect(12.2, 18.8 + headBob, 7.6, 2.6);
-        }
-      } else if (dirIndex === 1) {
-        ctx.fillStyle = 'rgba(244, 63, 94, 0.32)';
-        ctx.beginPath();
-        ctx.ellipse(11.8, 17.5 + headBob, 1.8, 1.0, 0, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.fillStyle = hairColor;
-        ctx.fillRect(10.6, 12.1 + headBob, 2.5, 0.95);
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(10.6, 13.4 + headBob, 2.6, 2.9);
-        ctx.fillStyle = '#17131d';
-        ctx.fillRect(10.7, 13.5 + headBob, 2.2, 2.8);
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(10.9, 13.8 + headBob, 1.0, 1.0);
-
-        ctx.fillStyle = '#7c2d12';
-        ctx.fillRect(10.2, 18.6 + headBob, 2.1, 0.9);
-        if (role === 'elder') {
-          ctx.fillStyle = '#e2e8f0';
-          ctx.fillRect(9.5, 18.2 + headBob, 4.2, 4.0);
-        } else if (role === 'blacksmith') {
-          ctx.fillStyle = '#451a03';
-          ctx.fillRect(10.0, 18.8 + headBob, 4.0, 2.4);
-        }
-      } else if (dirIndex === 2) {
-        ctx.fillStyle = 'rgba(244, 63, 94, 0.32)';
-        ctx.beginPath();
-        ctx.ellipse(20.2, 17.5 + headBob, 1.8, 1.0, 0, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.fillStyle = hairColor;
-        ctx.fillRect(18.9, 12.1 + headBob, 2.5, 0.95);
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(18.8, 13.4 + headBob, 2.6, 2.9);
-        ctx.fillStyle = '#17131d';
-        ctx.fillRect(19.1, 13.5 + headBob, 2.2, 2.8);
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(19.2, 13.8 + headBob, 1.0, 1.0);
-
-        ctx.fillStyle = '#7c2d12';
-        ctx.fillRect(19.7, 18.6 + headBob, 2.1, 0.9);
-        if (role === 'elder') {
-          ctx.fillStyle = '#e2e8f0';
-          ctx.fillRect(18.3, 18.2 + headBob, 4.2, 4.0);
-        } else if (role === 'blacksmith') {
-          ctx.fillStyle = '#451a03';
-          ctx.fillRect(18.0, 18.8 + headBob, 4.0, 2.4);
-        }
-      }
-
-      // --- 4. VOLUMETRIC LAYERED HAIR ---
-      ctx.fillStyle = hairColor;
-      if (dirIndex === 0) {
-        ctx.beginPath();
-        ctx.arc(16, 11.4 + headBob, 7.6, Math.PI * 0.92, Math.PI * 2.08);
-        ctx.fill();
-        ctx.strokeStyle = outline;
-        ctx.lineWidth = 0.85;
-        ctx.stroke();
-
-        ctx.fillStyle = hairColor;
-        ctx.fillRect(8.8, 10.6 + headBob, 3.2, 5.2);
-        ctx.fillRect(20.0, 10.6 + headBob, 3.2, 5.2);
-        ctx.fillRect(11.8, 9.5 + headBob, 8.4, 2.4);
-        ctx.fillRect(13.6, 11.2 + headBob, 2.2, 1.5);
-        ctx.fillRect(17.2, 11.2 + headBob, 2.0, 1.3);
-
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.36)';
-        ctx.lineWidth = 1.15;
-        ctx.beginPath();
-        ctx.arc(16, 8.9 + headBob, 4.6, Math.PI * 1.12, Math.PI * 1.88);
-        ctx.stroke();
-
-        if (gender === 'female') {
-          ctx.fillStyle = hairColor;
-          ctx.fillRect(8.0, 15.0 + headBob, 2.9, 8.6);
-          ctx.fillRect(21.1, 15.0 + headBob, 2.9, 8.6);
-          const ribbonCol = role === 'florist' ? '#f9a8d4' : role === 'grocer' ? '#4ade80' : '#f472b6';
-          ctx.fillStyle = ribbonCol;
-          ctx.fillRect(8.0, 17.5 + headBob, 2.9, 1.5);
-          ctx.fillRect(21.1, 17.5 + headBob, 2.9, 1.5);
-        }
-      } else if (dirIndex === 1) {
-        ctx.beginPath();
-        ctx.arc(16.4, 11.4 + headBob, 7.5, Math.PI * 0.72, Math.PI * 1.98);
-        ctx.fill();
-        ctx.strokeStyle = outline;
-        ctx.lineWidth = 0.85;
-        ctx.stroke();
-
-        ctx.fillStyle = hairColor;
-        ctx.fillRect(10.0, 10.6 + headBob, 4.4, 3.0);
-        ctx.fillRect(17.6, 12.2 + headBob, 5.8, 7.2);
-        ctx.fillStyle = skinColor;
-        ctx.fillRect(16.2, 14.5 + headBob, 1.8, 2.6);
-
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.30)';
-        ctx.lineWidth = 1.1;
-        ctx.beginPath();
-        ctx.arc(16.4, 9.2 + headBob, 4.5, Math.PI * 1.0, Math.PI * 1.75);
-        ctx.stroke();
-
-        if (gender === 'female') {
-          ctx.fillStyle = hairColor;
-          ctx.fillRect(17.4, 15.0 + headBob, 4.5, 9.0);
-          ctx.fillStyle = role === 'florist' ? '#f9a8d4' : role === 'grocer' ? '#4ade80' : '#f472b6';
-          ctx.fillRect(17.8, 17.2 + headBob, 3.2, 1.4);
-        }
-      } else if (dirIndex === 2) {
-        ctx.beginPath();
-        ctx.arc(15.6, 11.4 + headBob, 7.5, Math.PI * 1.02, Math.PI * 2.28);
-        ctx.fill();
-        ctx.strokeStyle = outline;
-        ctx.lineWidth = 0.85;
-        ctx.stroke();
-
-        ctx.fillStyle = hairColor;
-        ctx.fillRect(17.6, 10.6 + headBob, 4.4, 3.0);
-        ctx.fillRect(8.6, 12.2 + headBob, 5.8, 7.2);
-        ctx.fillStyle = skinColor;
-        ctx.fillRect(14.0, 14.5 + headBob, 1.8, 2.6);
-
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.30)';
-        ctx.lineWidth = 1.1;
-        ctx.beginPath();
-        ctx.arc(15.6, 9.2 + headBob, 4.5, Math.PI * 1.25, Math.PI * 2.0);
-        ctx.stroke();
-
-        if (gender === 'female') {
-          ctx.fillStyle = hairColor;
-          ctx.fillRect(10.1, 15.0 + headBob, 4.5, 9.0);
-          ctx.fillStyle = role === 'florist' ? '#f9a8d4' : role === 'grocer' ? '#4ade80' : '#f472b6';
-          ctx.fillRect(11.0, 17.2 + headBob, 3.2, 1.4);
-        }
-      } else {
-        ctx.beginPath();
-        ctx.roundRect(8.4, 6.2 + headBob, 15.2, 15.8, 6.8);
-        ctx.fill();
-        ctx.strokeStyle = outline;
-        ctx.lineWidth = 0.85;
-        ctx.stroke();
-
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.16)';
-        ctx.fillRect(10.5, 19.2 + headBob, 11, 2.4);
-
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.30)';
-        ctx.lineWidth = 1.3;
-        ctx.beginPath();
-        ctx.arc(16, 11.4 + headBob, 4.8, Math.PI * 1.18, Math.PI * 1.82);
-        ctx.stroke();
-
-        if (gender === 'female') {
-          ctx.fillStyle = hairColor;
-          ctx.fillRect(9.2, 16.0 + headBob, 3.6, 8.0);
-          ctx.fillRect(19.2, 16.0 + headBob, 3.6, 8.0);
-          ctx.fillStyle = role === 'florist' ? '#f9a8d4' : role === 'grocer' ? '#4ade80' : '#f472b6';
-          ctx.fillRect(9.2, 18.0 + headBob, 3.6, 1.4);
-          ctx.fillRect(19.2, 18.0 + headBob, 3.6, 1.4);
-        }
-      }
-
-      // --- 5. DISTINCTIVE NPC HEADWEAR & SIGNATURES ---
-      if (role === 'baker') {
-        // Puffy white baker toque hat
-        ctx.fillStyle = outline;
-        ctx.beginPath();
-        ctx.ellipse(16, 5.2 + headBob, 7.2, 3.6, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#ffffff';
-        ctx.beginPath();
-        ctx.ellipse(16, 5.2 + headBob, 6.4, 2.9, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#f1f5f9';
-        ctx.fillRect(10.4, 6.8 + headBob, 11.2, 2.4);
-        ctx.strokeStyle = outline;
-        ctx.lineWidth = 0.8;
-        ctx.strokeRect(10.4, 6.8 + headBob, 11.2, 2.4);
-      } else if (role === 'farmer') {
-        // Wide golden straw sun hat with red band
-        ctx.fillStyle = outline;
-        ctx.beginPath();
-        ctx.ellipse(16, 8.2 + headBob, 10.6, 3.2, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#eab308';
-        ctx.beginPath();
-        ctx.ellipse(16, 8.0 + headBob, 9.8, 2.6, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#ca8a04';
-        ctx.beginPath();
-        ctx.roundRect(10.8, 3.8 + headBob, 10.4, 4.2, 2.0);
-        ctx.fill();
-        ctx.strokeStyle = outline;
-        ctx.lineWidth = 0.8;
-        ctx.stroke();
-        ctx.fillStyle = '#dc2626';
-        ctx.fillRect(10.8, 6.6 + headBob, 10.4, 1.3);
-      } else if (role === 'merchant') {
-        // Plum merchant beret with brass feather clasp
-        ctx.fillStyle = outline;
-        ctx.beginPath();
-        ctx.ellipse(16, 6.8 + headBob, 8.0, 3.2, -0.1, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#6d28d9';
-        ctx.beginPath();
-        ctx.ellipse(16, 6.8 + headBob, 7.2, 2.5, -0.1, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#fbbf24';
-        ctx.fillRect(11.0, 6.4 + headBob, 1.8, 1.6);
-      } else if (role === 'florist') {
-        // Woven floral crown with daisies & rose buds
-        ctx.fillStyle = '#65a30d';
-        ctx.fillRect(9.8, 7.6 + headBob, 12.4, 1.8);
-        ctx.fillStyle = '#f43f5e';
-        ctx.fillRect(10.8, 7.0 + headBob, 2.4, 2.4);
-        ctx.fillStyle = '#fef08a';
-        ctx.fillRect(14.8, 6.8 + headBob, 2.4, 2.4);
-        ctx.fillStyle = '#ec4899';
-        ctx.fillRect(18.8, 7.1 + headBob, 2.4, 2.4);
-      } else if (role === 'blacksmith') {
-        // Crimson forge headband
-        ctx.fillStyle = '#991b1b';
-        ctx.fillRect(9.0, 8.6 + headBob, 14.0, 2.0);
-        ctx.fillStyle = '#fca5a5';
-        ctx.fillRect(11.0, 8.9 + headBob, 3.5, 0.7);
-      } else if (role === 'grocer') {
-        // Fresh coral-amber kerchief headband
-        ctx.fillStyle = '#f97316';
-        ctx.fillRect(9.2, 8.4 + headBob, 13.6, 2.1);
-        ctx.fillStyle = '#fed7aa';
-        ctx.fillRect(15.0, 7.8 + headBob, 2.2, 1.8);
-      } else if (role === 'settler') {
-        // Warm traveler teal hair ribbon
-        ctx.fillStyle = '#0d9488';
-        ctx.fillRect(9.4, 8.4 + headBob, 13.2, 1.9);
-        ctx.fillStyle = '#5eead4';
-        ctx.fillRect(18.6, 7.6 + headBob, 2.4, 1.8);
-      }
-
+      ctx.scale(CHARACTER_SPRITE_RES_MULTIPLIER, CHARACTER_SPRITE_RES_MULTIPLIER);
+      drawCharacterFrame(ctx, {
+        role: role as any,
+        gender,
+        frameIndex: f,
+        skinColor,
+        hairColor,
+        hairStyle: hairStyle as any,
+        faceShape: faceShape as any,
+        hideBaseSkirt,
+        hideBaseBoots,
+        clothesColor,
+      });
       ctx.restore();
     }
 
@@ -9737,8 +9230,8 @@ export class PixelArtGenerator {
   }
 
   private static createClothingSpritesheets(textures: Phaser.Textures.TextureManager): void {
-    const frameW = 64;
-    const frameH = 88;
+    const frameW = CHARACTER_FRAME_WIDTH;
+    const frameH = CHARACTER_FRAME_HEIGHT;
     const totalFrames = 20;
 
     for (const item of AUNTY_GYI_CATALOG) {
@@ -9751,12 +9244,14 @@ export class PixelArtGenerator {
         canvas.width = frameW * totalFrames;
         canvas.height = frameH;
         const ctx = canvas.getContext('2d')!;
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
         ctx.clearRect(0, 0, canvas.width, canvas.height);
 
         for (let f = 0; f < totalFrames; f++) {
           ctx.save();
           ctx.translate(f * frameW, 0);
-          ctx.scale(2, 2);
+          ctx.scale(CHARACTER_SPRITE_RES_MULTIPLIER, CHARACTER_SPRITE_RES_MULTIPLIER);
           ClothingRenderer.drawClothingFrame(ctx, item.itemId, gender, f);
           ctx.restore();
         }

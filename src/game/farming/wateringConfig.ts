@@ -92,7 +92,7 @@ export const FARM_COUNTRYSIDE_MARKET_VENDOR = {
   tileX: 26,
   tileY: 88,
   interactionRange: 2.0,
-  spriteKey: 'npc_merchant',
+  spriteKey: 'npc_countryside_vendor',
   name: 'မခင်လှ (လယ်ယာဈေးသည်)',
   role: 'merchant' as const,
   color: '#fde68a',

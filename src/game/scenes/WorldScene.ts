@@ -8,6 +8,7 @@ import {
   ANIMAL_SPECIES,
   AUNTY_GYI_LOCATION,
   BUILDABLE_ZONE_BOUNDS,
+  CHARACTER_WORLD_SCALE,
   CLOTHING_RENDER_LAYER_ORDER,
   CRAFTING_RECIPES,
   CRAFTING_STATION_LOCATION,
@@ -186,6 +187,7 @@ import {
 } from '../types';
 import { SoundSynth } from '../utils/SoundSynth';
 import { createCrispWorldText } from '../utils/WorldText';
+import { PlayerNameplateVisual } from '../utils/PlayerNameplate';
 import {
   AdaptiveGraphicsController,
   QualityProfile,
@@ -232,7 +234,8 @@ export class WorldScene extends Phaser.Scene {
   public playerToolSprite!: Phaser.GameObjects.Sprite;
   private playerWaterBadgeSprite: Phaser.GameObjects.Sprite | null = null;
   private waterBucketState: WaterBucketCarryState = createInitialWaterBucketState();
-  public playerNameText!: Phaser.GameObjects.Text;
+  public playerNameText!: Phaser.GameObjects.Image | Phaser.GameObjects.Text;
+  private playerNameplate?: PlayerNameplateVisual;
   public playerDirection: 'down' | 'left' | 'right' | 'up' = 'down';
   public isMoving = false;
   public isGathering = false;
@@ -429,7 +432,8 @@ export class WorldScene extends Phaser.Scene {
       sprite: Phaser.GameObjects.Sprite;
       toolSprite: Phaser.GameObjects.Sprite;
       clothingLayers: Partial<Record<ClothingEquipmentSlot, Phaser.GameObjects.Sprite>>;
-      nameText: Phaser.GameObjects.Text;
+      nameText: Phaser.GameObjects.Image | Phaser.GameObjects.Text;
+      nameplate: PlayerNameplateVisual;
       animCycle: number;
       settleMs: number;
       lastStep: number;
@@ -2824,7 +2828,7 @@ export class WorldScene extends Phaser.Scene {
       const shadow = this.add.image(sx + 1.5, sy + 0.5, 'shadow_round').setOrigin(0.5, 0.5).setDepth(d + 21).setAlpha(0.46).setScale(0.92, 0.68);
       const npc = this.add.sprite(sx, sy, tex, dirFrame);
       npc.setOrigin(0.5, 0.90);
-      npc.setScale(0.5);
+      npc.setScale(CHARACTER_WORLD_SCALE);
       npc.setDepth(d + 52);
 
       // Keep NPCs physically solid so players cannot walk straight through villagers
@@ -2942,7 +2946,7 @@ export class WorldScene extends Phaser.Scene {
     // Civic Town Hall (3x2 at 12..14, 22..23)
     placeTownBuilding(12, 22, 3, 2, 'obj_house_town_hall', 196 / 256, 'မြို့တော်ခန်းမ (Town Hall)', '#bae6fd', 156);
     placeTownProp(11, 23, 'obj_flower_pot', 0.85, true, [0.75, 0.52]);
-    spawnTownNpc(14, 24, 'npc_elder', 'ဦးကျော် (မြို့တော်စာရေး)', '#bae6fd', 'down', 'elder', 0, 0);
+    spawnTownNpc(14, 24, 'npc_clerk', 'ဦးကျော် (မြို့တော်စာရေး)', '#bae6fd', 'down', 'elder', 0, 0);
 
     // Cozy Travelers Inn (3x2 at 11..13, 26..27)
     placeTownBuilding(11, 26, 3, 2, 'obj_house_inn', 186 / 244, 'ခရီးသွားတည်းခိုခန်း (Cozy Inn)', '#fde68a', 148);
@@ -2958,7 +2962,7 @@ export class WorldScene extends Phaser.Scene {
     placeTownProp(14, 33, 'obj_shop_stall', 0.84, true, [1.35, 0.88]);
     placeTownProp(11, 34, 'obj_crate_fruit', 0.83, true, [0.8, 0.55]);
     placeTownProp(15, 34, 'obj_barrel', 0.87, true, [0.75, 0.52]);
-    spawnTownNpc(13, 34, 'npc_merchant', 'သီဟ (အနောက်ဈေးသည်)', '#fdba74', 'down', 'merchant', 0, 0);
+    spawnTownNpc(13, 34, 'npc_west_merchant', 'သီဟ (အနောက်ဈေးသည်)', '#fdba74', 'down', 'merchant', 0, 0);
 
     placeTownProp(18, 35, 'obj_bench', 0.83, true, [1.1, 0.72]);
     placeTownProp(14, 37, 'obj_bench', 0.83, true, [1.1, 0.72]);
@@ -3010,7 +3014,7 @@ export class WorldScene extends Phaser.Scene {
     placeTownProp(36, 32, 'obj_shop_stall', 0.84, true, [1.35, 0.88]);
     placeTownProp(34, 34, 'obj_picnic_table', 0.81, true, [1.2, 0.78]);
     placeTownProp(36, 34, 'obj_crate_fruit', 0.83, true, [0.8, 0.55]);
-    spawnTownNpc(35, 33, 'npc_settler', 'အာရီယာ (ဈေးသည်)', '#fdba74', 'down', 'settler', 0, 0);
+    spawnTownNpc(35, 33, 'npc_market_vendor', 'အာရီယာ (ဈေးသည်)', '#fdba74', 'down', 'settler', 0, 0);
 
     // Pocket Park (ပန်းခြံငယ်)
     placeTownProp(33, 37, 'obj_bench', 0.83, true, [1.1, 0.72]);
@@ -4413,7 +4417,11 @@ export class WorldScene extends Phaser.Scene {
         (nextX + nextY) * 100 + 52
       );
     }
-    this.playerNameText?.setPosition(Math.round(wp.x), Math.round(wp.y - 32));
+    const curZoom = this.cameras?.main?.zoom || 1;
+    this.playerNameplate?.setPosition(wp.x, wp.y - 29, curZoom);
+    if (!this.playerNameplate) {
+      this.playerNameText?.setPosition(Math.round(wp.x), Math.round(wp.y - 29));
+    }
     if (this.cameras?.main) {
       this.camFollowX = wp.x;
       this.camFollowY = wp.y;
@@ -4443,11 +4451,20 @@ export class WorldScene extends Phaser.Scene {
     this.playerShadow.setDepth((this.playerTileX + this.playerTileY) * 100 + 21);
     this.playerShadow.setAlpha(0.5).setScale(0.96, 0.72);
 
-    const textureKey = this.playerProfile.gender === 'female' ? 'player_female' : 'player_male';
+    const initialEquipped = this.playerProfile.equippedClothing;
+    const textureKey = PixelArtGenerator.ensurePlayerAppearanceTexture(this.textures, {
+      gender: this.playerProfile.gender,
+      faceShape: this.playerProfile.faceShape,
+      hairStyle: this.playerProfile.hairStyle,
+      hairColor: this.playerProfile.hairColor,
+      skinTone: this.playerProfile.skinTone,
+      hideBaseSkirt: Boolean(initialEquipped?.pants || initialEquipped?.suit),
+      hideBaseBoots: Boolean(initialEquipped?.shoes),
+    });
     const initialFrame = this.getDirectionRowOffset(this.playerDirection);
     this.playerSprite = this.add.sprite(x, y + 16, textureKey, initialFrame);
     this.playerSprite.setOrigin(0.5, 0.90);
-    this.playerSprite.setScale(0.5); // 2x crisp 64x88 spritesheet rendered at exact 32x44 world size
+    this.playerSprite.setScale(CHARACTER_WORLD_SCALE); // 3x HD 96x132 spritesheet rendered at exact 32x44 world size
     this.playerSprite.setDepth((this.playerTileX + this.playerTileY) * 100 + 52);
 
     // Held action tool sprite overlay (Axe, Pickaxe, Scythe, Hunt)
@@ -4467,19 +4484,21 @@ export class WorldScene extends Phaser.Scene {
       equippedTitleId: this.playerProfile.equippedTitleId,
     });
 
-    // Player floating name tag (kept crisp above atmosphere overlay; renders title only when owned+equipped)
-    this.playerNameText = createCrispWorldText(
-      this,
+    const initialLevel =
+      this.playerProfile.level ?? this.networkSystem?.localProgression?.level ?? 1;
+
+    // Player floating prestige nameplate (kept crisp above atmosphere overlay; renders title only when owned+equipped)
+    this.playerNameplate = new PlayerNameplateVisual({
+      scene: this,
       x,
-      y - 32,
-      WorldScene.formatPlayerNameplateText(
-        this.playerProfile.name || 'ကစားသမား',
-        initialTitleState.equippedTitle
-      ),
-      'player'
-    )
-      .setOrigin(0.5)
-      .setDepth(25050);
+      y: y - 28,
+      name: this.playerProfile.name || 'ကစားသမား',
+      level: initialLevel,
+      title: initialTitleState.equippedTitle,
+      isLocal: true,
+      depth: 25050,
+    });
+    this.playerNameText = this.playerNameplate.textObj;
 
     // Gathering progress bar graphics & fishing rod/line overlays
     this.gatherProgressBarBg = this.add.graphics().setDepth(25055).setVisible(false);
@@ -4503,17 +4522,29 @@ export class WorldScene extends Phaser.Scene {
   }
 
   public refreshLocalPlayerNameplate(): void {
-    if (!this.playerNameText) return;
+    if (!this.playerNameplate && !this.playerNameText) return;
     const titleState = resolveVerifiedTitleState({
       ownedTitleIds: this.playerProfile.ownedTitleIds,
       equippedTitleId: this.playerProfile.equippedTitleId,
     });
-    this.playerNameText.setText(
-      WorldScene.formatPlayerNameplateText(
-        this.playerProfile.name || 'ကစားသမား',
-        titleState.equippedTitle
-      )
-    );
+    const resolvedLevel =
+      this.playerProfile.level ?? this.networkSystem?.localProgression?.level ?? 1;
+    if (this.playerNameplate) {
+      this.playerNameplate.update({
+        scene: this,
+        name: this.playerProfile.name || 'ကစားသမား',
+        level: resolvedLevel,
+        title: titleState.equippedTitle,
+        allowRichFx: this.qualityProfile?.level !== 'low',
+      });
+    } else if (this.playerNameText && 'setText' in this.playerNameText) {
+      this.playerNameText.setText(
+        WorldScene.formatPlayerNameplateText(
+          this.playerProfile.name || 'ကစားသမား',
+          titleState.equippedTitle
+        )
+      );
+    }
   }
 
   private findRemotePlayerHitAtWorldPoint(worldX: number, worldY: number): string | null {
@@ -4629,6 +4660,23 @@ export class WorldScene extends Phaser.Scene {
     this.playerProfile.equippedClothing = clean;
 
     if (!this.playerSprite || !this.textures) return;
+    const baseTex = PixelArtGenerator.ensurePlayerAppearanceTexture(this.textures, {
+      gender: this.playerProfile.gender,
+      faceShape: this.playerProfile.faceShape,
+      hairStyle: this.playerProfile.hairStyle,
+      hairColor: this.playerProfile.hairColor,
+      skinTone: this.playerProfile.skinTone,
+      hideBaseSkirt: Boolean(clean?.pants || clean?.suit),
+      hideBaseBoots: Boolean(clean?.shoes),
+    });
+    if (this.playerSprite.texture.key !== baseTex) {
+      const currentFrame =
+        typeof this.playerSprite.frame?.name === 'number'
+          ? this.playerSprite.frame.name
+          : Number(this.playerSprite.frame?.name) || 0;
+      this.playerSprite.setTexture(baseTex, currentFrame);
+    }
+
     this.syncOutfitLayerSprites(
       this.playerClothingLayerSlots,
       clean,
@@ -4655,7 +4703,6 @@ export class WorldScene extends Phaser.Scene {
       const tileX = typeof peer.tileX === 'number' ? peer.tileX : (peer.positionX ?? 30);
       const tileY = typeof peer.tileY === 'number' ? peer.tileY : (peer.positionY ?? 30);
       const displayName = peer.name || peer.playerName || 'ကစားသမား';
-      const formattedName = WorldScene.formatPlayerNameplateText(displayName, peer.equippedTitle);
       const dir = (peer.direction || peer.facingDirection || 'down') as 'down' | 'left' | 'right' | 'up';
       const { x, y } = MapSystem.tileToWorld(tileX, tileY);
 
@@ -4666,10 +4713,18 @@ export class WorldScene extends Phaser.Scene {
       rShadow.setAlpha(0.48).setScale(0.95, 0.72);
       this.remotePlayerShadows.set(id, rShadow);
 
-      const tex = peer.gender === 'female' ? 'player_female' : 'player_male';
+      const tex = PixelArtGenerator.ensurePlayerAppearanceTexture(this.textures, {
+        gender: peer.gender === 'female' ? 'female' : 'male',
+        faceShape: peer.faceShape,
+        hairStyle: peer.hairStyle,
+        hairColor: peer.hairColor,
+        skinTone: peer.skinTone,
+        hideBaseSkirt: Boolean(peer.equippedClothing?.pants || peer.equippedClothing?.suit),
+        hideBaseBoots: Boolean(peer.equippedClothing?.shoes),
+      });
       const sprite = this.add.sprite(x, y + 16, tex, this.getDirectionRowOffset(dir));
       sprite.setOrigin(0.5, 0.90);
-      sprite.setScale(0.5);
+      sprite.setScale(CHARACTER_WORLD_SCALE);
       sprite.setDepth((tileX + tileY) * 100 + 52);
       sprite.setInteractive({ useHandCursor: true });
 
@@ -4678,10 +4733,18 @@ export class WorldScene extends Phaser.Scene {
       toolSprite.setDepth((tileX + tileY) * 100 + 54);
       toolSprite.setVisible(false);
 
-      const nameText = createCrispWorldText(this, x, y - 30, formattedName, 'remotePlayer')
-        .setOrigin(0.5)
-        .setDepth(25049);
-      nameText.setInteractive({ useHandCursor: true });
+      const nameplate = new PlayerNameplateVisual({
+        scene: this,
+        x,
+        y: y - 28,
+        name: displayName,
+        level: peer.level ?? 1,
+        title: peer.equippedTitle,
+        isLocal: false,
+        depth: 25049,
+        interactive: true,
+      });
+      const nameText = nameplate.textObj;
 
       const clothingLayers: Partial<Record<ClothingEquipmentSlot, Phaser.GameObjects.Sprite>> = {};
       this.syncOutfitLayerSprites(
@@ -4699,6 +4762,7 @@ export class WorldScene extends Phaser.Scene {
         toolSprite,
         clothingLayers,
         nameText,
+        nameplate,
         animCycle: 0,
         settleMs: 0,
         lastStep: 0,
@@ -4715,7 +4779,7 @@ export class WorldScene extends Phaser.Scene {
     if (peer.interiorHouseId) {
       entry.sprite.setVisible(false);
       entry.toolSprite.setVisible(false);
-      entry.nameText.setVisible(false);
+      entry.nameplate.setVisible(false);
       this.remotePlayerShadows.get(id)?.setVisible(false);
       this.syncLayerTransformsToBase(entry.clothingLayers, entry.sprite, 0);
     }
@@ -4728,12 +4792,28 @@ export class WorldScene extends Phaser.Scene {
       const { player } = evt.payload;
       const syncedPeer = this.networkSystem.remotePlayers.get(player.playerId) || player;
       const entry = this.getOrCreateRemoteSprite(player.playerId, syncedPeer);
-      entry.nameText.setText(
-        WorldScene.formatPlayerNameplateText(
-          syncedPeer.name || player.playerName || 'ကစားသမား',
-          syncedPeer.equippedTitle
-        )
-      );
+      const baseTex = PixelArtGenerator.ensurePlayerAppearanceTexture(this.textures, {
+        gender: syncedPeer.gender === 'female' ? 'female' : 'male',
+        faceShape: syncedPeer.faceShape,
+        hairStyle: syncedPeer.hairStyle,
+        hairColor: syncedPeer.hairColor,
+        skinTone: syncedPeer.skinTone,
+        hideBaseSkirt: Boolean(syncedPeer.equippedClothing?.pants || syncedPeer.equippedClothing?.suit),
+        hideBaseBoots: Boolean(syncedPeer.equippedClothing?.shoes),
+      });
+      if (entry.sprite.texture.key !== baseTex) {
+        const frameIdx =
+          typeof entry.sprite.frame?.name === 'number'
+            ? entry.sprite.frame.name
+            : Number(entry.sprite.frame?.name) || 0;
+        entry.sprite.setTexture(baseTex, frameIdx);
+      }
+      entry.nameplate.update({
+        scene: this,
+        name: syncedPeer.name || player.playerName || 'ကစားသမား',
+        level: syncedPeer.level ?? player.level ?? 1,
+        title: syncedPeer.equippedTitle,
+      });
       this.syncOutfitLayerSprites(
         entry.clothingLayers,
         syncedPeer.equippedClothing,
@@ -4754,6 +4834,22 @@ export class WorldScene extends Phaser.Scene {
       const entry = this.remotePlayerSprites.get(playerId);
       const peer = this.networkSystem.remotePlayers.get(playerId);
       if (entry && peer) {
+        const baseTex = PixelArtGenerator.ensurePlayerAppearanceTexture(this.textures, {
+          gender: peer.gender === 'female' ? 'female' : 'male',
+          faceShape: peer.faceShape,
+          hairStyle: peer.hairStyle,
+          hairColor: peer.hairColor,
+          skinTone: peer.skinTone,
+          hideBaseSkirt: Boolean(equippedClothing?.pants || equippedClothing?.suit),
+          hideBaseBoots: Boolean(equippedClothing?.shoes),
+        });
+        if (entry.sprite.texture.key !== baseTex) {
+          const frameIdx =
+            typeof entry.sprite.frame?.name === 'number'
+              ? entry.sprite.frame.name
+              : Number(entry.sprite.frame?.name) || 0;
+          entry.sprite.setTexture(baseTex, frameIdx);
+        }
         this.syncOutfitLayerSprites(
           entry.clothingLayers,
           equippedClothing,
@@ -4780,9 +4876,40 @@ export class WorldScene extends Phaser.Scene {
       const entry = this.remotePlayerSprites.get(playerId);
       const peer = this.networkSystem.remotePlayers.get(playerId);
       if (entry) {
-        entry.nameText.setText(
-          WorldScene.formatPlayerNameplateText(playerName, peer?.equippedTitle)
-        );
+        entry.nameplate.update({
+          scene: this,
+          name: playerName,
+          level: peer?.level ?? 1,
+          title: peer?.equippedTitle,
+        });
+      }
+    });
+
+    // 1C-2. Real-time Prestige Level Sync
+    this.networkSystem.on('player_level_updated', (evt) => {
+      const { playerId, level, leveledUp } = (evt.payload || {}) as {
+        playerId?: string;
+        level?: number;
+        leveledUp?: boolean;
+      };
+      if (!playerId || typeof level !== 'number') return;
+      if (playerId === this.networkSystem.localPlayerId) {
+        this.playerProfile.level = level;
+        this.refreshLocalPlayerNameplate();
+        return;
+      }
+      const entry = this.remotePlayerSprites.get(playerId);
+      const peer = this.networkSystem.remotePlayers.get(playerId);
+      if (entry && peer) {
+        entry.nameplate.update({
+          scene: this,
+          name: peer.name || 'ကစားသမား',
+          level,
+          title: peer.equippedTitle,
+        });
+        if (leveledUp && !peer.interiorHouseId && entry.sprite.visible) {
+          this.spawnFloatingText(peer.tileX, peer.tileY - 0.6, `⭐ Level ${level}!`, '#fde047');
+        }
       }
     });
 
@@ -4811,7 +4938,7 @@ export class WorldScene extends Phaser.Scene {
         }
         entry.sprite.destroy();
         entry.toolSprite.destroy();
-        entry.nameText.destroy();
+        entry.nameplate.destroy();
         this.remotePlayerSprites.delete(playerId);
       }
       const shadow = this.remotePlayerShadows.get(playerId);
@@ -7732,7 +7859,7 @@ export class WorldScene extends Phaser.Scene {
     this.lastValidWalkableX = this.playerTileX;
     this.lastValidWalkableY = this.playerTileY;
 
-    this.playerSprite?.setScale(0.5, 0.5);
+    this.playerSprite?.setScale(CHARACTER_WORLD_SCALE, CHARACTER_WORLD_SCALE);
     this.playerSprite?.setAngle(0);
 
     if (broadcast) {
@@ -8126,7 +8253,10 @@ export class WorldScene extends Phaser.Scene {
     charSprite.setFrame(rowOffset + actionFrame);
     charSprite.setPosition(footX, footY + pose.playerOffsetY);
     charSprite.setAngle(pose.playerLeanAngleDeg);
-    charSprite.setScale(0.5 * pose.playerSquashX, 0.5 * pose.playerSquashY);
+    charSprite.setScale(
+      CHARACTER_WORLD_SCALE * pose.playerSquashX,
+      CHARACTER_WORLD_SCALE * pose.playerSquashY
+    );
 
     if (toolSprite.texture.key !== pose.textureKey) {
       toolSprite.setTexture(pose.textureKey);
@@ -8220,7 +8350,7 @@ export class WorldScene extends Phaser.Scene {
     const { x: pScreenX, y: pScreenY } = MapSystem.tileToWorld(this.playerTileX, this.playerTileY);
     this.playerSprite.setPosition(pScreenX, pScreenY + 16);
     this.playerSprite.setAngle(0);
-    this.playerSprite.setScale(0.5, 0.5);
+    this.playerSprite.setScale(CHARACTER_WORLD_SCALE, CHARACTER_WORLD_SCALE);
     this.playerSprite.setFrame(this.getDirectionRowOffset(this.playerDirection));
     this.syncLayerTransformsToBase(
       this.playerClothingLayerSlots,
@@ -8519,7 +8649,7 @@ export class WorldScene extends Phaser.Scene {
     const { x: pScreenX, y: pScreenY } = MapSystem.tileToWorld(this.playerTileX, this.playerTileY);
     this.playerSprite.setPosition(pScreenX, pScreenY + 16);
     this.playerSprite.setAngle(0);
-    this.playerSprite.setScale(0.5, 0.5);
+    this.playerSprite.setScale(CHARACTER_WORLD_SCALE, CHARACTER_WORLD_SCALE);
     this.playerSprite.setFrame(this.getDirectionRowOffset(this.playerDirection));
     this.syncLayerTransformsToBase(
       this.playerClothingLayerSlots,
@@ -9222,7 +9352,7 @@ export class WorldScene extends Phaser.Scene {
           this.playerDirection = activeFacing;
           this.playerSprite.setPosition(pScreenX, pScreenY + 16);
           this.playerSprite.setDepth(playerDepth);
-          this.playerSprite.setScale(0.5, 0.5);
+          this.playerSprite.setScale(CHARACTER_WORLD_SCALE, CHARACTER_WORLD_SCALE);
           this.playerSprite.setAngle(rideTx.angle);
           this.playerSprite.setFrame(16 + Math.floor(this.getDirectionRowOffset(activeFacing) / 4));
           this.syncLayerTransformsToBase(this.playerClothingLayerSlots, this.playerSprite, playerDepth);
@@ -9234,7 +9364,8 @@ export class WorldScene extends Phaser.Scene {
             this.playerShadow.setAlpha(0.24);
           }
 
-          this.playerNameText.setPosition(Math.round(pScreenX), Math.round(pScreenY - 30));
+          this.playerNameplate?.setPosition(pScreenX, pScreenY - 29, this.cameras.main.zoom);
+          this.playerNameplate?.updateAnimation(time, this.qualityProfile?.level !== 'low');
         }
       } else {
         pScreenX = benchWorld.x + seatOffset.dx;
@@ -9245,7 +9376,7 @@ export class WorldScene extends Phaser.Scene {
         this.playerDirection = activeFacing;
         this.playerSprite.setPosition(pScreenX, pScreenY + 16);
         this.playerSprite.setDepth(playerDepth);
-        this.playerSprite.setScale(0.5, 0.5);
+        this.playerSprite.setScale(CHARACTER_WORLD_SCALE, CHARACTER_WORLD_SCALE);
         this.playerSprite.setAngle(0);
         this.playerSprite.setFrame(16 + Math.floor(this.getDirectionRowOffset(activeFacing) / 4));
         this.syncLayerTransformsToBase(this.playerClothingLayerSlots, this.playerSprite, playerDepth);
@@ -9257,7 +9388,8 @@ export class WorldScene extends Phaser.Scene {
           this.playerShadow.setAlpha(0.24);
         }
 
-        this.playerNameText.setPosition(Math.round(pScreenX), Math.round(pScreenY - 30));
+        this.playerNameplate?.setPosition(pScreenX, pScreenY - 29, this.cameras.main.zoom);
+        this.playerNameplate?.updateAnimation(time, this.qualityProfile?.level !== 'low');
       }
     } else {
       const wp = MapSystem.tileToWorld(this.playerTileX, this.playerTileY);
@@ -9304,8 +9436,8 @@ export class WorldScene extends Phaser.Scene {
         this.playerSprite.setDepth(playerDepth);
         this.playerSprite.setAngle(0);
         this.playerSprite.setScale(
-          jumpSample.isJumping ? jumpSample.scaleX : 0.5,
-          jumpSample.isJumping ? jumpSample.scaleY : 0.5
+          jumpSample.isJumping ? jumpSample.scaleX : CHARACTER_WORLD_SCALE,
+          jumpSample.isJumping ? jumpSample.scaleY : CHARACTER_WORLD_SCALE
         );
         if (jumpSample.isJumping) {
           this.playerSprite.setFrame(
@@ -9364,7 +9496,8 @@ export class WorldScene extends Phaser.Scene {
         }
       }
 
-      this.playerNameText.setPosition(Math.round(pScreenX), Math.round(elevatedY - 32));
+      this.playerNameplate?.setPosition(pScreenX, elevatedY - 29, this.cameras.main.zoom);
+      this.playerNameplate?.updateAnimation(time, this.qualityProfile?.level !== 'low');
     }
 
     // 3A. Roof, Tall Tree Canopy & Tall Landmark Occlusion Peek-Through
@@ -9419,7 +9552,7 @@ export class WorldScene extends Phaser.Scene {
         peer.tileY = peer.targetTileY;
         if (entry.sprite.visible) entry.sprite.setVisible(false);
         if (entry.toolSprite.visible) entry.toolSprite.setVisible(false);
-        if (entry.nameText.visible) entry.nameText.setVisible(false);
+        if (entry.nameplate.visible) entry.nameplate.setVisible(false);
         if (rShadow?.visible) rShadow.setVisible(false);
         this.syncLayerTransformsToBase(entry.clothingLayers, entry.sprite, 0);
         continue;
@@ -9476,14 +9609,14 @@ export class WorldScene extends Phaser.Scene {
       if (!remoteInView) {
         if (entry.sprite.visible) entry.sprite.setVisible(false);
         if (entry.toolSprite.visible) entry.toolSprite.setVisible(false);
-        if (entry.nameText.visible) entry.nameText.setVisible(false);
+        if (entry.nameplate.visible) entry.nameplate.setVisible(false);
         if (rShadow?.visible) rShadow.setVisible(false);
         this.syncLayerTransformsToBase(entry.clothingLayers, entry.sprite, (peer.tileX + peer.tileY) * 100 + 52);
         continue;
       }
 
       if (!entry.sprite.visible) entry.sprite.setVisible(true);
-      if (!entry.nameText.visible) entry.nameText.setVisible(true);
+      if (!entry.nameplate.visible) entry.nameplate.setVisible(true);
       if (rShadow && !rShadow.visible) rShadow.setVisible(true);
 
       if (rBench) {
@@ -9525,9 +9658,10 @@ export class WorldScene extends Phaser.Scene {
         entry.sprite.setPosition(sx, sy + 16);
         entry.sprite.setDepth(rSeatedDepth);
         entry.sprite.setAngle(rAngleDeg);
-        entry.sprite.setScale(0.5, 0.5);
+        entry.sprite.setScale(CHARACTER_WORLD_SCALE, CHARACTER_WORLD_SCALE);
         entry.sprite.setFrame(16 + Math.floor(this.getDirectionRowOffset(rFacing) / 4));
-        entry.nameText.setPosition(Math.round(sx), Math.round(sy - 30));
+        entry.nameplate.setPosition(sx, sy - 29, this.cameras.main.zoom);
+        entry.nameplate.updateAnimation(time, this.qualityProfile?.level !== 'low');
 
         this.syncLayerTransformsToBase(entry.clothingLayers, entry.sprite, rSeatedDepth);
 
@@ -9552,7 +9686,8 @@ export class WorldScene extends Phaser.Scene {
 
       entry.sprite.setPosition(rx, rElevatedY + 16);
       entry.sprite.setDepth((peer.tileX + peer.tileY) * 100 + 52);
-      entry.nameText.setPosition(Math.round(rx), Math.round(rElevatedY - 30));
+      entry.nameplate.setPosition(rx, rElevatedY - 29, this.cameras.main.zoom);
+      entry.nameplate.updateAnimation(time, this.qualityProfile?.level !== 'low');
 
       const rRow = this.getDirectionRowOffset(peer.direction);
       let rStrideActive = false;
@@ -9562,7 +9697,10 @@ export class WorldScene extends Phaser.Scene {
         entry.lastGatherStrike = 0;
         entry.toolSprite.setVisible(false);
         entry.sprite.setAngle(0);
-        entry.sprite.setScale(rJump.isJumping ? rJump.scaleX : 0.5, rJump.isJumping ? rJump.scaleY : 0.5);
+        entry.sprite.setScale(
+          rJump.isJumping ? rJump.scaleX : CHARACTER_WORLD_SCALE,
+          rJump.isJumping ? rJump.scaleY : CHARACTER_WORLD_SCALE
+        );
 
         const effSpeed = Math.max(
           dt > 0 ? stepDist / dt : 0,
@@ -9585,7 +9723,10 @@ export class WorldScene extends Phaser.Scene {
         entry.gatherElapsedMs = 0;
         entry.toolSprite.setVisible(false);
         entry.sprite.setAngle(0);
-        entry.sprite.setScale(rJump.isJumping ? rJump.scaleX : 0.5, rJump.isJumping ? rJump.scaleY : 0.5);
+        entry.sprite.setScale(
+          rJump.isJumping ? rJump.scaleX : CHARACTER_WORLD_SCALE,
+          rJump.isJumping ? rJump.scaleY : CHARACTER_WORLD_SCALE
+        );
         entry.settleMs = Math.max(0, entry.settleMs - delta);
         rStrideActive = entry.settleMs > 30;
         entry.sprite.setFrame(
@@ -9623,7 +9764,10 @@ export class WorldScene extends Phaser.Scene {
         entry.lastGatherStrike = 0;
         entry.toolSprite.setVisible(false);
         entry.sprite.setAngle(0);
-        entry.sprite.setScale(rJump.isJumping ? rJump.scaleX : 0.5, rJump.isJumping ? rJump.scaleY : 0.5);
+        entry.sprite.setScale(
+          rJump.isJumping ? rJump.scaleX : CHARACTER_WORLD_SCALE,
+          rJump.isJumping ? rJump.scaleY : CHARACTER_WORLD_SCALE
+        );
         entry.lastStep = 0;
         entry.animCycle = 0;
         entry.sprite.setFrame(rRow);
@@ -9647,7 +9791,10 @@ export class WorldScene extends Phaser.Scene {
         entry.lastGatherStrike = 0;
         entry.toolSprite.setVisible(false);
         entry.sprite.setAngle(0);
-        entry.sprite.setScale(rJump.isJumping ? rJump.scaleX : 0.5, rJump.isJumping ? rJump.scaleY : 0.5);
+        entry.sprite.setScale(
+          rJump.isJumping ? rJump.scaleX : CHARACTER_WORLD_SCALE,
+          rJump.isJumping ? rJump.scaleY : CHARACTER_WORLD_SCALE
+        );
         entry.lastStep = 0;
         entry.animCycle = 0;
         const rBreathStep = Math.floor((time + entry.phaseOffset * 1000) / 880) % 2 === 0 ? 0 : 3;

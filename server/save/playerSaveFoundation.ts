@@ -5,6 +5,13 @@
 
 import firebaseAppletConfig from '../../firebase-applet-config.json';
 import { MAP_CONFIG } from '../../src/game/constants';
+import {
+  getDefaultAppearanceForGender,
+  normalizeFaceShape,
+  normalizeHairColor,
+  normalizeHairStyle,
+  normalizeSkinTone,
+} from '../../src/game/data/AppearanceCatalog';
 import { ClothingSystem } from '../../src/game/systems/ClothingSystem';
 import {
   getNameChangeCooldownStatus,
@@ -35,7 +42,29 @@ import {
 
 export const PLAYER_SAVE_KEY_PREFIX = 'player_save:';
 export const VOICE_PRIVACY_STORAGE_PREFIX = 'voice_privacy:';
+export const STEP84_TRANSITION_STORAGE_PREFIX = 'step84_character_transition_v1:';
 export const FOUNDATION_SAVE_VERSION = 2; // Aligned 1:1 with CURRENT_SAVE_VERSION = 2
+
+export function getStep84TransitionStorageKey(uid: string): string {
+  return `${STEP84_TRANSITION_STORAGE_PREFIX}${uid}`;
+}
+
+export interface Step84CharacterTransitionRecord {
+  applied: true;
+  appliedAt: string;
+  appliedAtMs: number;
+  unequippedCount: number;
+  unequippedSlots: string[];
+  reason: 'legacy_unequip' | 'new_player_post_step84';
+}
+
+export interface Step84CharacterTransitionResult {
+  transitionedNow: boolean;
+  alreadyTransitioned: boolean;
+  marker: Step84CharacterTransitionRecord;
+  unequippedSlots: string[];
+  record?: DOPlayerSaveRecord;
+}
 
 export type SaveCutoverMode = 'do_primary' | 'legacy_firestore';
 
@@ -87,6 +116,8 @@ export interface DOPlayerSaveRecord {
     name: string;
     gender: 'male' | 'female';
     skinTone: string;
+    faceShape?: string;
+    hairStyle?: string;
     hairColor: string;
     clothesColor: string;
     currentTool: string | null;
@@ -199,6 +230,10 @@ export interface DOPlayerSaveWriteInput {
   currentZone?: string;
   playerName?: string;
   gender?: 'male' | 'female';
+  skinTone?: string;
+  faceShape?: string;
+  hairStyle?: string;
+  hairColor?: string;
   positionX?: number;
   positionY?: number;
   facingDirection?: FacingDirection;
@@ -715,9 +750,11 @@ export function buildDOPlayerSaveFromLegacy(params: {
     player: {
       name: playerName,
       gender,
-      skinTone: gender === 'female' ? '#f59e0b' : '#d97706',
-      hairColor: gender === 'female' ? '#78350f' : '#292524',
-      clothesColor: gender === 'female' ? '#10b981' : '#3b82f6',
+      skinTone: normalizeSkinTone(undefined, gender),
+      faceShape: normalizeFaceShape(undefined, gender),
+      hairStyle: normalizeHairStyle(undefined, gender),
+      hairColor: normalizeHairColor(undefined, gender),
+      clothesColor: getDefaultAppearanceForGender(gender).clothesColor,
       currentTool: ps ? ps.currentTool : 'axe_basic',
       facingDirection,
       equippedClothing: normalizedEquipped,
@@ -1128,9 +1165,11 @@ export class PlayerSaveFoundationService {
           player: {
             name,
             gender,
-            skinTone: gender === 'female' ? '#f59e0b' : '#d97706',
-            hairColor: gender === 'female' ? '#78350f' : '#292524',
-            clothesColor: gender === 'female' ? '#10b981' : '#3b82f6',
+            skinTone: normalizeSkinTone(params.input.skinTone ?? existing?.player.skinTone, gender),
+            faceShape: normalizeFaceShape(params.input.faceShape ?? existing?.player.faceShape, gender),
+            hairStyle: normalizeHairStyle(params.input.hairStyle ?? existing?.player.hairStyle, gender),
+            hairColor: normalizeHairColor(params.input.hairColor ?? existing?.player.hairColor, gender),
+            clothesColor: getDefaultAppearanceForGender(gender).clothesColor,
             currentTool,
             facingDirection,
             equippedClothing,
@@ -1537,6 +1576,10 @@ export class PlayerSaveFoundationService {
     authenticatedUid: string | null | undefined;
     playerName: unknown;
     gender: unknown;
+    skinTone?: unknown;
+    faceShape?: unknown;
+    hairStyle?: unknown;
+    hairColor?: unknown;
     officialResetEpoch?: string | null;
     persistEconomy?: () => Promise<void>;
   }): Promise<DOPlayerSaveWriteResult> {
@@ -1596,6 +1639,7 @@ export class PlayerSaveFoundationService {
           await params.persistEconomy();
         }
 
+        const defaultAppearance = getDefaultAppearanceForGender(cleanGender);
         const record: DOPlayerSaveRecord = {
           schemaVersion: FOUNDATION_SAVE_VERSION,
           uid,
@@ -1606,9 +1650,11 @@ export class PlayerSaveFoundationService {
           player: {
             name: cleanName,
             gender: cleanGender,
-            skinTone: cleanGender === 'female' ? '#f59e0b' : '#d97706',
-            hairColor: cleanGender === 'female' ? '#78350f' : '#292524',
-            clothesColor: cleanGender === 'female' ? '#10b981' : '#3b82f6',
+            skinTone: normalizeSkinTone(params.skinTone, cleanGender),
+            faceShape: normalizeFaceShape(params.faceShape, cleanGender),
+            hairStyle: normalizeHairStyle(params.hairStyle, cleanGender),
+            hairColor: normalizeHairColor(params.hairColor, cleanGender),
+            clothesColor: defaultAppearance.clothesColor,
             currentTool: 'axe_basic',
             facingDirection: 'down',
             equippedClothing: ClothingSystem.normalizeEquippedClothing(
@@ -1639,6 +1685,20 @@ export class PlayerSaveFoundationService {
 
         try {
           await params.storage.put(storageKey, record);
+          const markerKey = getStep84TransitionStorageKey(uid);
+          const existingMarker = await params.storage.get<Step84CharacterTransitionRecord | undefined>(
+            markerKey
+          );
+          if (!existingMarker?.applied) {
+            await params.storage.put(markerKey, {
+              applied: true,
+              appliedAt: nowIso,
+              appliedAtMs: nowMs,
+              unequippedCount: 0,
+              unequippedSlots: [],
+              reason: 'new_player_post_step84',
+            } satisfies Step84CharacterTransitionRecord);
+          }
         } catch (err: any) {
           return {
             ok: false,
@@ -1767,9 +1827,11 @@ export class PlayerSaveFoundationService {
               player: {
                 name: params.fallbackPlayer?.name || 'Settler',
                 gender,
-                skinTone: gender === 'female' ? '#f59e0b' : '#d97706',
-                hairColor: gender === 'female' ? '#78350f' : '#292524',
-                clothesColor: gender === 'female' ? '#10b981' : '#3b82f6',
+                skinTone: normalizeSkinTone(undefined, gender),
+                faceShape: normalizeFaceShape(undefined, gender),
+                hairStyle: normalizeHairStyle(undefined, gender),
+                hairColor: normalizeHairColor(undefined, gender),
+                clothesColor: getDefaultAppearanceForGender(gender).clothesColor,
                 currentTool: 'axe_basic',
                 facingDirection: 'down',
                 equippedClothing: ClothingSystem.normalizeEquippedClothing(
@@ -1846,6 +1908,112 @@ export class PlayerSaveFoundationService {
       }
     }
   }
+
+  /**
+   * Marks a brand-new post-Step-84 character save as already transitioned so future outfits are never stripped.
+   */
+  public async markStep84TransitionAppliedForNewPlayer(
+    storage: DOStorageAdapter,
+    uid: string,
+    nowMs = Date.now()
+  ): Promise<Step84CharacterTransitionRecord> {
+    const markerKey = getStep84TransitionStorageKey(uid);
+    const existing = await storage.get<Step84CharacterTransitionRecord | undefined>(markerKey);
+    if (existing?.applied) {
+      return existing;
+    }
+    const cleanNow = Number.isFinite(nowMs) && nowMs > 0 ? Math.floor(nowMs) : Date.now();
+    const record: Step84CharacterTransitionRecord = {
+      applied: true,
+      appliedAt: new Date(cleanNow).toISOString(),
+      appliedAtMs: cleanNow,
+      unequippedCount: 0,
+      unequippedSlots: [],
+      reason: 'new_player_post_step84',
+    };
+    await storage.put(markerKey, record);
+    return record;
+  }
+
+  /**
+   * Step 84 Idempotent One-Time Unequip Migration:
+   * - Runs once per UID under the per-UID save mutex.
+   * - Unequips any legacy `equippedClothing` (`{}`) while leaving `ownedClothing`, Gold, Inventory,
+   *   EXP/Level, Daily Tasks, Farm Plots, Buildings, `saveRevision`, and Save Version 2 100% untouched.
+   * - Never strips outfits again on subsequent logins/reconnects once `step84_character_transition_v1:${uid}` exists.
+   */
+  public async applyStep84CharacterTransitionIfNeeded(
+    storage: DOStorageAdapter,
+    uid: string,
+    nowMs = Date.now()
+  ): Promise<Step84CharacterTransitionResult> {
+    const prevTail = this.saveTailByUid.get(uid) || Promise.resolve();
+
+    const task = prevTail
+      .catch(() => undefined)
+      .then(async (): Promise<Step84CharacterTransitionResult> => {
+        const markerKey = getStep84TransitionStorageKey(uid);
+        const existingMarker = await storage.get<Step84CharacterTransitionRecord | undefined>(markerKey);
+        const existingRecord = (await this.getPlayerSave(storage, uid)) ?? undefined;
+
+        if (existingMarker?.applied) {
+          return {
+            transitionedNow: false,
+            alreadyTransitioned: true,
+            marker: existingMarker,
+            unequippedSlots: [],
+            record: existingRecord,
+          };
+        }
+
+        const cleanNow = Number.isFinite(nowMs) && nowMs > 0 ? Math.floor(nowMs) : Date.now();
+        const nowIso = new Date(cleanNow).toISOString();
+        const prevEquipped = existingRecord?.player?.equippedClothing || {};
+        const unequippedSlots = Object.entries(prevEquipped)
+          .filter(([, val]) => typeof val === 'string' && val.trim().length > 0)
+          .map(([slot]) => slot);
+
+        const marker: Step84CharacterTransitionRecord = {
+          applied: true,
+          appliedAt: nowIso,
+          appliedAtMs: cleanNow,
+          unequippedCount: unequippedSlots.length,
+          unequippedSlots,
+          reason: 'legacy_unequip',
+        };
+
+        let nextRecord = existingRecord;
+        if (existingRecord) {
+          nextRecord = {
+            ...existingRecord,
+            lastSavedAt: nowIso,
+            player: {
+              ...existingRecord.player,
+              equippedClothing: {},
+            },
+          };
+          await storage.put(getPlayerSaveStorageKey(uid), nextRecord);
+        }
+        await storage.put(markerKey, marker);
+
+        return {
+          transitionedNow: true,
+          alreadyTransitioned: false,
+          marker,
+          unequippedSlots,
+          record: nextRecord,
+        };
+      });
+
+    this.saveTailByUid.set(uid, task);
+    try {
+      return await task;
+    } finally {
+      if (this.saveTailByUid.get(uid) === task) {
+        this.saveTailByUid.delete(uid);
+      }
+    }
+  }
 }
 
 /**
@@ -1908,6 +2076,12 @@ export function buildHydratedClientBundleFromDO(params: {
       currentZone: record.currentZone || 'Central Plaza (Main City)',
       player: {
         ...record.player,
+        skinTone: normalizeSkinTone(record.player.skinTone, record.player.gender),
+        faceShape: normalizeFaceShape(record.player.faceShape, record.player.gender),
+        hairStyle: normalizeHairStyle(record.player.hairStyle, record.player.gender),
+        hairColor: normalizeHairColor(record.player.hairColor, record.player.gender),
+        clothesColor:
+          record.player.clothesColor || getDefaultAppearanceForGender(record.player.gender).clothesColor,
         coins: authoritativeGold,
         ownedClothing: authoritativeOwnedClothing,
         equippedClothing: authoritativeEquipped,

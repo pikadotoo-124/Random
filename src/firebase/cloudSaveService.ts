@@ -22,6 +22,13 @@ import {
   normalizeVoicePrivacySettings,
 } from '../game/types';
 import { MAP_CONFIG } from '../game/constants';
+import {
+  getDefaultAppearanceForGender,
+  normalizeFaceShape,
+  normalizeHairColor,
+  normalizeHairStyle,
+  normalizeSkinTone,
+} from '../game/data/AppearanceCatalog';
 import { BuildingSystem } from '../game/systems/BuildingSystem';
 import { ClothingSystem } from '../game/systems/ClothingSystem';
 import { isFenceBuildingType, isFenceGateType, isLampBuildingType } from '../game/systems/FenceTopology';
@@ -133,6 +140,7 @@ export interface DOLoadResult {
   economyPreservedFromDO?: boolean;
   storageKey?: string;
   saveRevision?: number;
+  step84TransitionUnequipped?: boolean;
   officialResetEpoch?: string | null;
   profile?: UserProfileDoc;
   gameState?: SavedGameState;
@@ -568,6 +576,7 @@ export class CloudSaveService {
       economyPreservedFromDO: Boolean(data.economyPreservedFromDO),
       storageKey: typeof data.storageKey === 'string' ? data.storageKey : undefined,
       saveRevision: typeof data.saveRevision === 'number' ? data.saveRevision : 1,
+      step84TransitionUnequipped: Boolean(data.step84TransitionUnequipped),
       officialResetEpoch:
         typeof data.officialResetEpoch === 'string' ? data.officialResetEpoch : null,
       profile,
@@ -584,7 +593,14 @@ export class CloudSaveService {
     uid: string,
     playerName: string,
     gender: 'male' | 'female',
-    options?: Pick<CloudSaveOptions, 'baseUrlOverride' | 'idTokenOverride' | 'fetchImpl'>
+    options?: Pick<CloudSaveOptions, 'baseUrlOverride' | 'idTokenOverride' | 'fetchImpl'> & {
+      appearance?: {
+        faceShape?: string;
+        hairStyle?: string;
+        hairColor?: string;
+        skinTone?: string;
+      };
+    }
   ): Promise<DOInitResult> {
     const fetchFn = options?.fetchImpl || fetch;
     const base =
@@ -615,6 +631,10 @@ export class CloudSaveService {
             uid,
             playerName: playerName.trim(),
             gender,
+            ...(options?.appearance?.faceShape ? { faceShape: options.appearance.faceShape } : {}),
+            ...(options?.appearance?.hairStyle ? { hairStyle: options.appearance.hairStyle } : {}),
+            ...(options?.appearance?.hairColor ? { hairColor: options.appearance.hairColor } : {}),
+            ...(options?.appearance?.skinTone ? { skinTone: options.appearance.skinTone } : {}),
           }),
           cache: 'no-store',
           ...(controller ? { signal: controller.signal } : {}),
@@ -1076,12 +1096,15 @@ export class CloudSaveService {
           ? Math.max(0, playerDoc.gold)
           : 25;
 
+      const defaultAppearance = getDefaultAppearanceForGender(profile.gender);
       const playerProfile: PlayerProfile = {
         name: profile.playerName,
         gender: profile.gender,
-        skinTone: profile.gender === 'male' ? '#d97706' : '#f59e0b',
-        hairColor: profile.gender === 'male' ? '#292524' : '#78350f',
-        clothesColor: profile.gender === 'male' ? '#3b82f6' : '#10b981',
+        skinTone: defaultAppearance.skinTone,
+        faceShape: defaultAppearance.faceShape,
+        hairStyle: defaultAppearance.hairStyle,
+        hairColor: defaultAppearance.hairColor,
+        clothesColor: defaultAppearance.clothesColor,
         coins: safeGold,
         currentTool: (playerDoc.equipment?.currentTool as any) ?? 'axe_basic',
         facingDirection,
@@ -1240,14 +1263,19 @@ export class CloudSaveService {
         storage: (b.storage || []).map((s) => ({ item: s.item, quantity: s.quantity })),
       }));
 
+    const safeGender: 'male' | 'female' = state.player.gender === 'female' ? 'female' : 'male';
     return {
       ...(saveId ? { saveId } : {}),
       clientTimestamp: safeSavedMs,
       positionX: safePosX,
       positionY: safePosY,
       currentZone: (state.currentZone || currentZone).slice(0, 128),
-      gender: state.player.gender === 'female' ? 'female' : 'male',
+      gender: safeGender,
       playerName: (state.player.name || 'Settler').slice(0, 16),
+      skinTone: normalizeSkinTone(state.player.skinTone, safeGender),
+      faceShape: normalizeFaceShape(state.player.faceShape, safeGender),
+      hairStyle: normalizeHairStyle(state.player.hairStyle, safeGender),
+      hairColor: normalizeHairColor(state.player.hairColor, safeGender),
       equipment: {
         currentTool: state.player.currentTool || null,
         facingDirection,

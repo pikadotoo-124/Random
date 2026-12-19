@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  CLOTHING_CATEGORIES,
   CLOTHING_SLOT_INFO,
   ITEMS,
   getClothingItemById,
@@ -29,6 +30,7 @@ import {
 import { ClothingEquipResult, ClothingSystem } from '../game/systems/ClothingSystem';
 import { InventorySystem } from '../game/systems/InventorySystem';
 import {
+  ClothingCategory,
   ClothingEquipmentSlot,
   EquippedClothingState,
   InventorySlot,
@@ -52,6 +54,10 @@ interface InventoryModalProps {
     quantity?: number
   ) => Promise<{ ok: boolean; inventorySlots?: InventorySlot[]; reason?: string }>;
   playerGender?: 'male' | 'female';
+  faceShape?: string;
+  hairStyle?: string;
+  hairColor?: string;
+  skinTone?: string;
   ownedClothing?: string[];
   equippedClothing?: EquippedClothingState;
   onEquipClothing?: (itemId: string) => ClothingEquipResult;
@@ -83,6 +89,10 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
   isOnlineInventoryAvailable = true,
   onDiscardItem,
   playerGender = 'male',
+  faceShape,
+  hairStyle,
+  hairColor,
+  skinTone,
   ownedClothing = [],
   equippedClothing = {},
   onEquipClothing,
@@ -101,6 +111,8 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
   const [selectedClothingId, setSelectedClothingId] = useState<string | null>(
     ownedClothing[0] ?? null
   );
+  const [wardrobeCategory, setWardrobeCategory] = useState<'all' | ClothingCategory>('all');
+  const [wardrobeTryOn, setWardrobeTryOn] = useState<boolean>(true);
   const [previewDir, setPreviewDir] = useState<0 | 1 | 2 | 3>(0);
   const [wardrobeFeedback, setWardrobeFeedback] = useState<{ ok: boolean; text: string } | null>(
     null
@@ -160,13 +172,43 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
     [ownedClothing]
   );
 
+  const filteredOwnedItems = useMemo(() => {
+    if (wardrobeCategory === 'all') return ownedItems;
+    return ownedItems.filter((item) => item.category === wardrobeCategory);
+  }, [ownedItems, wardrobeCategory]);
+
   const selectedGarment = useMemo(() => {
     if (selectedClothingId) {
-      const found = ownedItems.find((i) => i.itemId === selectedClothingId);
+      const found = filteredOwnedItems.find((i) => i.itemId === selectedClothingId);
       if (found) return found;
+      const anyOwned = ownedItems.find((i) => i.itemId === selectedClothingId);
+      if (anyOwned) return anyOwned;
     }
-    return ownedItems[0] || null;
-  }, [selectedClothingId, ownedItems]);
+    return filteredOwnedItems[0] || ownedItems[0] || null;
+  }, [selectedClothingId, filteredOwnedItems, ownedItems]);
+
+  const wardrobePreviewOutfit = useMemo<EquippedClothingState>(() => {
+    if (!wardrobeTryOn || !selectedGarment) return equippedClothing;
+    if (!ClothingSystem.isGenderCompatible(selectedGarment, playerGender)) return equippedClothing;
+    const next: EquippedClothingState = {
+      ...equippedClothing,
+      [selectedGarment.equipmentSlot]: selectedGarment.itemId,
+    };
+    if (selectedGarment.equipmentSlot === 'tshirt') {
+      delete next.suit;
+    }
+    return next;
+  }, [wardrobeTryOn, selectedGarment, equippedClothing, playerGender]);
+
+  const handleSelectWardrobeItem = (itemId: string) => {
+    setSelectedClothingId(itemId);
+    setWardrobeFeedback(null);
+    if (itemId === 'acc_amber_backpack') {
+      setPreviewDir(3);
+    } else if (previewDir === 3) {
+      setPreviewDir(0);
+    }
+  };
 
   const handleDiscard = async () => {
     if (
@@ -659,47 +701,86 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                   </p>
                 </div>
               ) : (
-                <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 pb-1">
-                  {ownedItems.map((item) => {
-                    const isEquipped = equippedClothing[item.equipmentSlot] === item.itemId;
-                    const isSelected = selectedGarment?.itemId === item.itemId;
-                    const compatible = ClothingSystem.isGenderCompatible(item, playerGender);
-                    return (
-                      <button
-                        key={item.itemId}
-                        type="button"
-                        onClick={() => {
-                          setSelectedClothingId(item.itemId);
-                          setWardrobeFeedback(null);
-                        }}
-                        className={`p-2 rounded-xl border flex flex-col items-center gap-1 transition cursor-pointer ${
-                          isSelected
-                            ? 'border-rose-400 bg-rose-500/15 ring-2 ring-rose-400/25'
-                            : isEquipped
-                            ? 'border-emerald-500/45 bg-emerald-950/18 hover:border-emerald-400/70'
-                            : 'border-[#3d3428] bg-[#211c16] hover:border-[#5e5140]'
-                        }`}
-                      >
-                        <ClothingItemPreviewCanvas
-                          itemId={item.itemId}
-                          gender={playerGender}
-                          className="w-10 h-10"
-                        />
-                        <span className="text-[10px] font-bold text-stone-100 truncate w-full text-center">
-                          {item.displayNameMy || item.displayName}
-                        </span>
-                        {isEquipped ? (
-                          <span className="text-[9px] font-bold px-1.5 rounded bg-emerald-500/20 text-emerald-300">
-                            ဝတ်ထား
-                          </span>
-                        ) : !compatible ? (
-                          <span className="text-[9px] font-semibold px-1.5 rounded bg-stone-800 text-stone-300">
-                            {item.applicableGender === 'female' ? 'Female' : 'Male'}
-                          </span>
-                        ) : null}
-                      </button>
-                    );
-                  })}
+                <div className="space-y-2.5">
+                  {/* Category filter chips */}
+                  <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                    <button
+                      type="button"
+                      onClick={() => setWardrobeCategory('all')}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border shrink-0 transition cursor-pointer ${
+                        wardrobeCategory === 'all'
+                          ? 'bg-amber-500/20 border-amber-400 text-amber-200'
+                          : 'bg-[#1a1612] border-[#342d24] text-[#b7ad9d] hover:text-white'
+                      }`}
+                    >
+                      အားလုံး ({ownedItems.length})
+                    </button>
+                    {CLOTHING_CATEGORIES.map((cat) => {
+                      const count = ownedItems.filter((i) => i.category === cat.id).length;
+                      if (count === 0) return null;
+                      const active = wardrobeCategory === cat.id;
+                      return (
+                        <button
+                          key={cat.id}
+                          type="button"
+                          onClick={() => setWardrobeCategory(cat.id)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border shrink-0 transition cursor-pointer ${
+                            active
+                              ? 'bg-amber-500/20 border-amber-400 text-amber-200'
+                              : 'bg-[#1a1612] border-[#342d24] text-[#b7ad9d] hover:text-white'
+                          }`}
+                        >
+                          {cat.icon} {cat.labelMy} ({count})
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {filteredOwnedItems.length === 0 ? (
+                    <div className={`${UI_THEME.subCard} p-4 text-center text-xs text-[#a99e8e]`}>
+                      ဤအမျိုးအစားတွင် ဝယ်ယူထားသော ဝတ်စုံ မရှိသေးပါ။
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 pb-1">
+                      {filteredOwnedItems.map((item) => {
+                        const isEquipped = equippedClothing[item.equipmentSlot] === item.itemId;
+                        const isSelected = selectedGarment?.itemId === item.itemId;
+                        const compatible = ClothingSystem.isGenderCompatible(item, playerGender);
+                        return (
+                          <button
+                            key={item.itemId}
+                            type="button"
+                            onClick={() => handleSelectWardrobeItem(item.itemId)}
+                            className={`p-2 rounded-xl border flex flex-col items-center gap-1 transition cursor-pointer ${
+                              isSelected
+                                ? 'border-rose-400 bg-rose-500/15 ring-2 ring-rose-400/25'
+                                : isEquipped
+                                ? 'border-emerald-500/45 bg-emerald-950/18 hover:border-emerald-400/70'
+                                : 'border-[#3d3428] bg-[#211c16] hover:border-[#5e5140]'
+                            }`}
+                          >
+                            <ClothingItemPreviewCanvas
+                              itemId={item.itemId}
+                              gender={playerGender}
+                              className="w-11 h-11"
+                            />
+                            <span className="text-[10px] font-bold text-stone-100 truncate w-full text-center">
+                              {item.displayNameMy || item.displayName}
+                            </span>
+                            {isEquipped ? (
+                              <span className="text-[9px] font-bold px-1.5 rounded bg-emerald-500/20 text-emerald-300">
+                                ဝတ်ထား
+                              </span>
+                            ) : !compatible ? (
+                              <span className="text-[9px] font-semibold px-1.5 rounded bg-stone-800 text-stone-300">
+                                {item.applicableGender === 'female' ? 'Female' : 'Male'}
+                              </span>
+                            ) : null}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -707,17 +788,36 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
             {/* Right (Top on narrow mobile): Live Character Outfit Preview & Equip Controls */}
             <div className={`${UI_THEME.subCard} md:col-span-5 p-3 sm:p-4 flex flex-col justify-between gap-2.5 sm:gap-3 shrink-0 order-first md:order-last`}>
               <div className="flex md:flex-col items-center gap-3 md:gap-2">
-                <div className="w-20 h-28 sm:w-24 sm:h-32 rounded-xl bg-gradient-to-b from-[#28221b] to-[#17130f] border border-[#443a2e] flex items-center justify-center shrink-0">
+                <div className="w-16 h-22 sm:w-24 sm:h-32 rounded-xl bg-gradient-to-b from-[#28221b] to-[#17130f] border border-[#443a2e] flex items-center justify-center shrink-0 overflow-hidden">
                   <CharacterOutfitPreviewCanvas
                     gender={playerGender}
-                    equipped={equippedClothing}
+                    equipped={wardrobePreviewOutfit}
                     direction={previewDir}
-                    className="w-20 h-28 sm:w-24 sm:h-32"
+                    faceShape={faceShape}
+                    hairStyle={hairStyle}
+                    hairColor={hairColor}
+                    skinTone={skinTone}
+                    animateIdle
+                    className="w-16 h-22 sm:w-24 sm:h-32"
                   />
                 </div>
                 <div className="flex-1 md:w-full space-y-1.5">
-                  <div className="text-center text-[11px] font-semibold text-stone-300">
-                    {playerGender === 'female' ? '👩 Female Outfit' : '👨 Male Outfit'}
+                  <div className="flex md:flex-col items-center justify-between gap-1">
+                    <div className="text-center text-[11px] font-semibold text-stone-300">
+                      {playerGender === 'female' ? '👩 Female Outfit' : '👨 Male Outfit'}
+                    </div>
+                    <button
+                      type="button"
+                      data-testid="wardrobe-tryon-toggle"
+                      onClick={() => setWardrobeTryOn((v) => !v)}
+                      className={`px-2 py-0.5 rounded-md text-[10px] font-semibold border transition cursor-pointer ${
+                        wardrobeTryOn
+                          ? 'bg-emerald-500/18 border-emerald-400/50 text-emerald-200'
+                          : 'bg-[#1a1612] border-[#342d24] text-[#9e9484]'
+                      }`}
+                    >
+                      {wardrobeTryOn ? '✨ စမ်းဝတ်ကြည့်: ဖွင့်' : 'စမ်းဝတ်ကြည့်: ပိတ်'}
+                    </button>
                   </div>
                   <div className="flex items-center justify-between bg-[#1b1713] border border-[#342d24] rounded-lg px-1 py-0.5">
                     <button

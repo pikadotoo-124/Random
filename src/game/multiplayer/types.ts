@@ -32,6 +32,8 @@ import {
   WorldClockSnapshot,
 } from '../types';
 import { DailyRewardClaimResult, DailyRewardClientState } from '../rewards/dailyLoginReward';
+import { DailyTaskClaimResult, DailyTasksClientState } from '../progression/dailyTasks';
+import { PlayerProgressionSnapshot } from '../progression/levelProgression';
 
 export interface PlayerPresenceState {
   playerId: string; // Firebase UID
@@ -45,11 +47,16 @@ export interface PlayerPresenceState {
   actionTool?: ActionToolKind;
   equippedClothing?: EquippedClothingState;
   equippedTitle?: TitleDefinition | null;
+  faceShape?: string;
+  hairStyle?: string;
+  hairColor?: string;
+  skinTone?: string;
   seatedBenchId?: string;
   seatedSeatIndex?: number;
   acceptsVoiceCalls?: boolean;
   isInVoiceCall?: boolean;
   interiorHouseId?: string | null;
+  level?: number;
   color: string;
   lastUpdate: number;
 }
@@ -98,6 +105,8 @@ export interface WorldSyncState {
   inventorySlots?: InventorySlot[];
   inventoryVerified?: boolean;
   ownedClothing?: string[];
+  localEquippedClothing?: EquippedClothingState;
+  step84TransitionUnequipped?: boolean;
   benchSeats?: Record<string, (string | null)[]>;
   recentChat: ChatMessage[];
   officialResetEpoch?: string | null;
@@ -106,6 +115,8 @@ export interface WorldSyncState {
   unclaimedMailboxCount?: number;
   ownerPlayerActivity?: OwnerPlayerActivityRecord[];
   dailyReward?: DailyRewardClientState;
+  progression?: PlayerProgressionSnapshot;
+  dailyTasks?: DailyTasksClientState;
 }
 
 export type ConnectionStatus =
@@ -128,6 +139,10 @@ export type ClientMessage =
           positionY: number;
           facingDirection?: 'down' | 'left' | 'right' | 'up';
           equippedClothing?: EquippedClothingState;
+          faceShape?: string;
+          hairStyle?: string;
+          hairColor?: string;
+          skinTone?: string;
           coins?: number;
           voicePrivacy?: VoicePrivacySettings;
         };
@@ -469,6 +484,17 @@ export type ClientMessage =
         houseId: string;
         txId?: string;
         furnitureId: string;
+      };
+    }
+  | {
+      type: 'c:daily_tasks_get';
+      payload?: Record<string, never>;
+    }
+  | {
+      type: 'c:daily_task_claim';
+      payload: {
+        taskId: string;
+        txId?: string;
       };
     };
 
@@ -1134,5 +1160,31 @@ export type ServerMessage =
         exitTileX: number;
         exitTileY: number;
         reason: string;
+      };
+    }
+  | {
+      type: 's:daily_tasks_state';
+      payload: DailyTasksClientState;
+    }
+  | {
+      type: 's:daily_task_claim_result';
+      payload: DailyTaskClaimResult & { progression?: PlayerProgressionSnapshot };
+    }
+  | {
+      type: 's:progression_sync';
+      payload: {
+        progression: PlayerProgressionSnapshot;
+        dailyTasks: DailyTasksClientState;
+        expGained?: number;
+        leveledUp?: boolean;
+        previousLevel?: number;
+      };
+    }
+  | {
+      type: 's:player_level_updated';
+      payload: {
+        playerId: string;
+        level: number;
+        leveledUp?: boolean;
       };
     };

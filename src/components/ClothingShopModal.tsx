@@ -32,6 +32,10 @@ import { UI_THEME } from './uiTheme';
 interface ClothingShopModalProps {
   coins: number;
   gender: 'male' | 'female';
+  faceShape?: string;
+  hairStyle?: string;
+  hairColor?: string;
+  skinTone?: string;
   ownedClothing: string[];
   equippedClothing: EquippedClothingState;
   isOnlineShopAvailable?: boolean;
@@ -52,6 +56,10 @@ const DIRECTION_LABELS: Record<0 | 1 | 2 | 3, string> = {
 export const ClothingShopModal: React.FC<ClothingShopModalProps> = ({
   coins,
   gender,
+  faceShape,
+  hairStyle,
+  hairColor,
+  skinTone,
   ownedClothing,
   equippedClothing,
   isOnlineShopAvailable = true,
@@ -63,9 +71,11 @@ export const ClothingShopModal: React.FC<ClothingShopModalProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<'shop' | 'wardrobe'>('shop');
   const [activeCategory, setActiveCategory] = useState<'all' | ClothingCategory>('all');
+  const [compatibleOnly, setCompatibleOnly] = useState<boolean>(false);
   const [selectedItemId, setSelectedItemId] = useState<string>(AUNTY_GYI_CATALOG[0].itemId);
   const [previewTryOn, setPreviewTryOn] = useState<boolean>(true);
   const [previewDir, setPreviewDir] = useState<0 | 1 | 2 | 3>(0);
+  const [confirmBuyItemId, setConfirmBuyItemId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [isPurchasePending, setIsPurchasePending] = useState(false);
   const purchaseGuardRef = useRef(false);
@@ -73,13 +83,16 @@ export const ClothingShopModal: React.FC<ClothingShopModalProps> = ({
   const ownedSet = useMemo(() => new Set(ownedClothing), [ownedClothing]);
 
   const filteredItems = useMemo(() => {
-    const base =
+    let base =
       activeTab === 'wardrobe'
         ? AUNTY_GYI_CATALOG.filter((item) => ownedSet.has(item.itemId))
         : [...AUNTY_GYI_CATALOG];
+    if (compatibleOnly) {
+      base = base.filter((item) => ClothingSystem.isGenderCompatible(item, gender));
+    }
     if (activeCategory === 'all') return base;
     return base.filter((item) => item.category === activeCategory);
-  }, [activeTab, activeCategory, ownedSet]);
+  }, [activeTab, activeCategory, compatibleOnly, gender, ownedSet]);
 
   const selectedItem: ClothingItemDefinition | undefined = useMemo(() => {
     const found = getClothingItemById(selectedItemId);
@@ -123,6 +136,17 @@ export const ClothingShopModal: React.FC<ClothingShopModalProps> = ({
     equippedClothing.suit && equippedClothing.tshirt && !isPreviewingTshirtOverSuit
   );
 
+  const handleSelectItem = (item: ClothingItemDefinition) => {
+    setSelectedItemId(item.itemId);
+    setConfirmBuyItemId(null);
+    setFeedback(null);
+    if (item.itemId === 'acc_amber_backpack') {
+      setPreviewDir(3);
+    } else if (selectedItemId === 'acc_amber_backpack') {
+      setPreviewDir(0);
+    }
+  };
+
   const handleBuyClick = async (item: ClothingItemDefinition) => {
     if (!isOnlineShopAvailable || purchaseGuardRef.current || isPurchasePending) {
       SoundSynth.playRustle();
@@ -134,6 +158,7 @@ export const ClothingShopModal: React.FC<ClothingShopModalProps> = ({
     try {
       const res = await onBuy(item.itemId);
       setFeedback({ ok: res.ok, text: res.messageMy });
+      setConfirmBuyItemId(null);
       if (res.ok) {
         SoundSynth.playCoin();
       } else {
@@ -205,7 +230,7 @@ export const ClothingShopModal: React.FC<ClothingShopModalProps> = ({
                 Aunty Gyi အထည်ဆိုင်
               </h2>
               <p className="text-xs text-[#b7ad9d] leading-snug truncate">
-                ဖက်ရှင်ဝတ်စုံ ၁၂ မျိုး · ဝယ်ယူပြီး ချက်ချင်းဝတ်ဆင်နိုင်သည်
+                ဖက်ရှင်ဝတ်စုံ {AUNTY_GYI_CATALOG.length} မျိုး · ဝယ်ယူပြီး ချက်ချင်းဝတ်ဆင်နိုင်သည်
               </p>
             </div>
           </div>
@@ -261,6 +286,21 @@ export const ClothingShopModal: React.FC<ClothingShopModalProps> = ({
             </div>
 
             <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setCompatibleOnly((v) => !v)}
+                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition cursor-pointer ${
+                  compatibleOnly
+                    ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                    : 'bg-[#1e1a15] border-[#383026] text-[#b7ad9d] hover:text-white'
+                }`}
+              >
+                {compatibleOnly
+                  ? gender === 'female'
+                    ? '👩 Female Compatible'
+                    : '👨 Male Compatible'
+                  : '✨ All Styles'}
+              </button>
               {equippedCount > 0 && (
                 <button
                   type="button"
@@ -272,7 +312,7 @@ export const ClothingShopModal: React.FC<ClothingShopModalProps> = ({
                   <span>အားလုံးချွတ်</span>
                 </button>
               )}
-              <div className="text-[11px] font-medium text-[#b7ad9d]">
+              <div className="hidden sm:block text-[11px] font-medium text-[#b7ad9d]">
                 Character:{' '}
                 <span className="text-stone-100 font-bold">
                   {gender === 'female' ? '👩 Female' : '👨 Male'}
@@ -311,8 +351,8 @@ export const ClothingShopModal: React.FC<ClothingShopModalProps> = ({
           </div>
         </div>
 
-        {/* Main Body: independent scroll panes on md+ (tablets/landscape/desktop) & compact Preview-first split on portrait mobile */}
-        <div className="flex-1 min-h-0 flex flex-col md:grid md:grid-cols-12 gap-3 sm:gap-4 p-3 sm:p-5 overflow-hidden">
+        {/* Main Body: independent scroll panes on md+ & generous scrollable catalog on mobile */}
+        <div className="flex-1 min-h-0 flex flex-col md:grid md:grid-cols-12 gap-2.5 sm:gap-4 p-3 sm:p-5 overflow-hidden">
           {/* Item Catalog Grid */}
           <div className="md:col-span-7 flex-1 min-h-0 overflow-y-auto pr-0.5 order-last md:order-first">
             {filteredItems.length === 0 ? (
@@ -333,7 +373,7 @@ export const ClothingShopModal: React.FC<ClothingShopModalProps> = ({
                 </button>
               </div>
             ) : (
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 sm:gap-2.5 pb-1">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 sm:gap-2.5 pb-2">
                 {filteredItems.map((item) => {
                   const isOwned = ownedSet.has(item.itemId);
                   const isEquipped = equippedClothing[item.equipmentSlot] === item.itemId;
@@ -345,11 +385,8 @@ export const ClothingShopModal: React.FC<ClothingShopModalProps> = ({
                     <button
                       key={item.itemId}
                       type="button"
-                      onClick={() => {
-                        setSelectedItemId(item.itemId);
-                        setFeedback(null);
-                      }}
-                      className={`text-left rounded-xl border p-2.5 flex flex-col gap-1.5 transition cursor-pointer ${
+                      onClick={() => handleSelectItem(item)}
+                      className={`text-left rounded-xl border p-2 sm:p-2.5 flex flex-col gap-1.5 transition cursor-pointer ${
                         isSelected
                           ? 'border-rose-400 bg-rose-500/14 ring-2 ring-rose-400/25'
                           : isEquipped
@@ -409,16 +446,21 @@ export const ClothingShopModal: React.FC<ClothingShopModalProps> = ({
             )}
           </div>
 
-          {/* Right Panel (Top on portrait mobile): Live Preview + Item Detail & Actions */}
-          <div className="md:col-span-5 flex flex-col gap-2.5 sm:gap-3 shrink-0 md:min-h-0 md:overflow-y-auto order-first md:order-last">
+          {/* Right Panel (Compact top bar on portrait mobile so catalog keeps generous scroll area) */}
+          <div className="md:col-span-5 flex flex-col gap-2 sm:gap-3 shrink-0 md:min-h-0 md:overflow-y-auto order-first md:order-last">
             {/* Live Character Outfit Preview Card */}
-            <div className={`${UI_THEME.subCard} p-2.5 sm:p-3.5 flex items-center gap-3 border-rose-500/25`}>
-              <div className="relative w-20 h-28 sm:w-24 sm:h-32 rounded-xl bg-gradient-to-b from-[#28221b] to-[#17130f] border border-[#443a2e] flex items-center justify-center shrink-0">
+            <div className={`${UI_THEME.subCard} p-2 sm:p-3.5 flex items-center gap-2.5 sm:gap-3 border-rose-500/25`}>
+              <div className="relative w-16 h-22 sm:w-24 sm:h-32 rounded-xl bg-gradient-to-b from-[#28221b] to-[#17130f] border border-[#443a2e] flex items-center justify-center shrink-0">
                 <CharacterOutfitPreviewCanvas
                   gender={gender}
                   equipped={previewOutfit}
                   direction={previewDir}
-                  className="w-20 h-28 sm:w-24 sm:h-32"
+                  faceShape={faceShape}
+                  hairStyle={hairStyle}
+                  hairColor={hairColor}
+                  skinTone={skinTone}
+                  animateIdle
+                  className="w-16 h-22 sm:w-24 sm:h-32"
                 />
               </div>
 
@@ -594,23 +636,58 @@ export const ClothingShopModal: React.FC<ClothingShopModalProps> = ({
                           ရွှေဒင်္ဂါး မလုံလောက်ပါ (နောက်ထပ် {missingGold} ရွှေ လိုအပ်သည်)
                         </div>
                       )}
-                      <button
-                        type="button"
-                        disabled={!isOnlineShopAvailable || missingGold > 0 || isPurchasePending}
-                        onClick={() => void handleBuyClick(selectedItem)}
-                        className={`w-full py-2.5 px-4 min-h-[44px] rounded-xl text-xs font-bold flex items-center justify-center gap-2 ${
-                          !isOnlineShopAvailable || missingGold > 0 || isPurchasePending
-                            ? UI_THEME.disabledBtn
-                            : UI_THEME.primaryAmberBtn
-                        }`}
-                      >
-                        <ShoppingBag size={15} />
-                        <span>
-                          {isPurchasePending
-                            ? 'ဆာဗာဖြင့် ဝယ်ယူနေသည်...'
-                            : `ဝယ်ယူမည် · 🪙 ${selectedItem.goldPrice} ရွှေ`}
-                        </span>
-                      </button>
+                      {confirmBuyItemId === selectedItem.itemId ? (
+                        <div className="p-2.5 rounded-xl bg-[#272017] border border-amber-400/50 space-y-2">
+                          <div className="flex items-center justify-between text-[11px] text-amber-100">
+                            <span className="font-bold">
+                              ဝယ်ယူရန် အတည်ပြုပါသလား?
+                            </span>
+                            <span className="font-mono text-amber-300">
+                              🪙 {coins} → {coins - selectedItem.goldPrice}
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-2 gap-2">
+                            <button
+                              type="button"
+                              disabled={isPurchasePending}
+                              onClick={() => setConfirmBuyItemId(null)}
+                              className="py-2 px-3 min-h-[40px] rounded-lg text-xs font-semibold bg-[#1b1713] border border-[#44392d] text-stone-300 hover:text-white cursor-pointer"
+                            >
+                              မလုပ်တော့ပါ
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isPurchasePending || !isOnlineShopAvailable || missingGold > 0}
+                              onClick={() => void handleBuyClick(selectedItem)}
+                              data-testid="clothing-confirm-buy"
+                              className={`py-2 px-3 min-h-[40px] rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 ${
+                                isPurchasePending ? UI_THEME.disabledBtn : UI_THEME.primaryAmberBtn
+                              }`}
+                            >
+                              <Check size={14} />
+                              <span>{isPurchasePending ? 'ဝယ်ယူနေသည်...' : 'အတည်ပြုဝယ်'}</span>
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={!isOnlineShopAvailable || missingGold > 0 || isPurchasePending}
+                          onClick={() => setConfirmBuyItemId(selectedItem.itemId)}
+                          className={`w-full py-2.5 px-4 min-h-[44px] rounded-xl text-xs font-bold flex items-center justify-center gap-2 ${
+                            !isOnlineShopAvailable || missingGold > 0 || isPurchasePending
+                              ? UI_THEME.disabledBtn
+                              : UI_THEME.primaryAmberBtn
+                          }`}
+                        >
+                          <ShoppingBag size={15} />
+                          <span>
+                            {isPurchasePending
+                              ? 'ဆာဗာဖြင့် ဝယ်ယူနေသည်...'
+                              : `ဝယ်ယူမည် · 🪙 ${selectedItem.goldPrice} ရွှေ`}
+                          </span>
+                        </button>
+                      )}
                     </div>
                   ) : !isSelectedCompatible ? (
                     <div className="w-full py-2.5 px-4 min-h-[44px] flex items-center justify-center rounded-xl text-xs font-semibold text-center bg-[#231e18] border border-[#3d3428] text-stone-400">

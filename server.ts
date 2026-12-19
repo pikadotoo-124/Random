@@ -16,7 +16,7 @@ import {
   WorldSyncState,
   ChatMessage,
 } from './src/game/multiplayer/types';
-import { MAP_CONFIG } from './src/game/constants';
+import { ITEMS, MAP_CONFIG } from './src/game/constants';
 import {
   FarmCropTilesMap,
   FarmPlotWaterStateMap,
@@ -28,6 +28,12 @@ import {
   normalizeVoicePrivacySettings,
 } from './src/game/types';
 import { ClothingSystem } from './src/game/systems/ClothingSystem';
+import {
+  normalizeFaceShape,
+  normalizeHairColor,
+  normalizeHairStyle,
+  normalizeSkinTone,
+} from './src/game/data/AppearanceCatalog';
 import { resolveVerifiedTitleState } from './src/game/systems/TitleSystem';
 import {
   ALL_FIXED_BENCHES,
@@ -132,6 +138,10 @@ import {
 import { VoiceSignalingService, VoiceTargetedDelivery } from './server/voice/voiceSignalingService';
 import { MailboxService } from './server/mailbox/mailboxService';
 import { DailyLoginRewardService } from './server/rewards/dailyLoginRewardService';
+import {
+  DailyTaskAndLevelService,
+  GameplayProgressActionType,
+} from './server/progression/dailyTaskAndLevelService';
 import {
   buildOwnerPlayerActivityList,
   markKnownPlayerDisconnected,
@@ -271,6 +281,8 @@ export async function createServer(options?: {
   const playerVoicePrivacy = new Map<string, VoicePrivacySettings>();
   const mailboxService = new MailboxService(localSaveStorage, farmLedger);
   const dailyRewardService = new DailyLoginRewardService(localSaveStorage, farmLedger);
+  const progressionService = new DailyTaskAndLevelService(localSaveStorage, farmLedger);
+  await progressionService.applyOneTimeLevel100Grants();
   const startedAtMs = Date.now();
   const startedAtIso = new Date().toISOString();
 
@@ -309,6 +321,51 @@ export async function createServer(options?: {
       }
     }
     return sent;
+  }
+
+  async function applyServerGameplayProgress(params: {
+    playerId: string;
+    action: GameplayProgressActionType;
+    amount?: number;
+    itemId?: string;
+    dedupKey?: string;
+    nowMs?: number;
+  }): Promise<void> {
+    const outcome = await progressionService.recordGameplayAction({
+      uid: params.playerId,
+      action: params.action,
+      amount: params.amount,
+      itemId: params.itemId,
+      dedupKey: params.dedupKey,
+      nowMs: params.nowMs,
+    });
+    if (!outcome.ok || outcome.deduplicated) return;
+    const onlinePlayer = players.get(params.playerId);
+    if (onlinePlayer) {
+      onlinePlayer.level = outcome.newLevel;
+    }
+    if (outcome.expGranted > 0 || outcome.tasksChanged || outcome.leveledUp) {
+      sendToPlayer(params.playerId, {
+        type: 's:progression_sync',
+        payload: {
+          progression: outcome.progression,
+          dailyTasks: outcome.tasksState,
+          expGained: outcome.expGranted,
+          leveledUp: outcome.leveledUp,
+          previousLevel: outcome.previousLevel,
+        },
+      });
+    }
+    if (outcome.leveledUp) {
+      broadcast({
+        type: 's:player_level_updated',
+        payload: {
+          playerId: params.playerId,
+          level: outcome.newLevel,
+          leveledUp: true,
+        },
+      });
+    }
   }
 
   function getVoicePrivacyForPlayer(uid: string): VoicePrivacySettings {
@@ -796,24 +853,52 @@ export async function createServer(options?: {
               deliverVoiceMessages(voiceSignaling.handlePlayerDisconnect(verifiedUid));
             }
 
+            const joinNow = Date.now();
             const gender = profile?.gender === 'female' ? 'female' : 'male';
+            const step84Join = existingSavedRecord
+              ? await saveFoundation.applyStep84CharacterTransitionIfNeeded(
+                  localSaveStorage,
+                  verifiedUid,
+                  joinNow
+                )
+              : null;
+            const authoritativeRecord = step84Join?.record ?? existingSavedRecord ?? undefined;
+            const step84TransitionUnequipped = Boolean(step84Join?.transitionedNow);
+            const authoritativeOwnedForJoin = farmLedger.isClothingVerified(verifiedUid)
+              ? farmLedger.getPlayerOwnedClothing(verifiedUid)
+              : undefined;
             const equippedClothing = ClothingSystem.normalizeEquippedClothing(
-              profile?.equippedClothing ?? existingSavedRecord?.player.equippedClothing,
-              undefined,
+              step84TransitionUnequipped
+                ? {}
+                : authoritativeRecord
+                ? authoritativeRecord.player.equippedClothing
+                : profile?.equippedClothing,
+              authoritativeOwnedForJoin,
               gender
             );
             const titleState = resolveVerifiedTitleState({
-              ownedTitleIds: existingSavedRecord?.player.ownedTitleIds,
-              equippedTitleId: existingSavedRecord?.player.equippedTitleId,
+              ownedTitleIds: authoritativeRecord?.player.ownedTitleIds,
+              equippedTitleId: authoritativeRecord?.player.equippedTitleId,
             });
             const hasStoredVoicePrivacy = Boolean(
-              existingSavedRecord?.player.voicePrivacy ||
+              authoritativeRecord?.player.voicePrivacy ||
                 (await localSaveStorage.get(`${VOICE_PRIVACY_STORAGE_PREFIX}${verifiedUid}`))
             );
             const resolvedVoicePrivacy = hasStoredVoicePrivacy
               ? await saveFoundation.getPlayerVoicePrivacy(localSaveStorage, verifiedUid)
               : normalizeVoicePrivacySettings(profile?.voicePrivacy);
             playerVoicePrivacy.set(verifiedUid, resolvedVoicePrivacy);
+
+            const progInit = await progressionService.ensurePlayerProgression({
+              uid: verifiedUid,
+              email: authResult.claims.email,
+              nowMs: joinNow,
+            });
+            if (progInit.emailMismatch) {
+              console.warn(
+                `[Step83] Email mismatch on c:auth_join for UID ${verifiedUid}; Level 100 grant withheld.`
+              );
+            }
 
             const rawDir = profile?.facingDirection;
             const facingDirection: 'down' | 'left' | 'right' | 'up' =
@@ -824,6 +909,22 @@ export async function createServer(options?: {
               playerId: verifiedUid,
               playerName,
               gender,
+              faceShape: normalizeFaceShape(
+                profile?.faceShape ?? authoritativeRecord?.player.faceShape,
+                gender
+              ),
+              hairStyle: normalizeHairStyle(
+                profile?.hairStyle ?? authoritativeRecord?.player.hairStyle,
+                gender
+              ),
+              hairColor: normalizeHairColor(
+                profile?.hairColor ?? authoritativeRecord?.player.hairColor,
+                gender
+              ),
+              skinTone: normalizeSkinTone(
+                profile?.skinTone ?? authoritativeRecord?.player.skinTone,
+                gender
+              ),
               positionX: Math.max(MAP_CONFIG.MIN_X, Math.min(MAP_CONFIG.MAX_X, profile?.positionX ?? 30)),
               positionY: Math.max(MAP_CONFIG.MIN_Y, Math.min(MAP_CONFIG.MAX_Y, profile?.positionY ?? 30)),
               facingDirection,
@@ -835,6 +936,7 @@ export async function createServer(options?: {
                 Boolean(voiceSignaling.getCallForPlayer(verifiedUid)) &&
                 !resolvedVoicePrivacy.hideActiveCallStatus,
               interiorHouseId: null,
+              level: progInit.progression.level,
               color: gender === 'female' ? '#10b981' : '#3b82f6',
               lastUpdate: Date.now(),
             };
@@ -852,7 +954,6 @@ export async function createServer(options?: {
             });
 
             // 1. Send authoritative room state to joining player (including authoritative Gold balance)
-            const joinNow = Date.now();
             const joinClock = getServerWorldClockSnapshot(joinNow);
             wildlifeAuthority.tick(
               joinNow,
@@ -901,6 +1002,8 @@ export async function createServer(options?: {
               inventorySlots: farmLedger.getPlayerInventory(verifiedUid),
               inventoryVerified: farmLedger.isInventoryVerified(verifiedUid),
               ownedClothing: farmLedger.getPlayerOwnedClothing(verifiedUid),
+              localEquippedClothing: equippedClothing,
+              ...(step84TransitionUnequipped ? { step84TransitionUnequipped: true } : {}),
               benchSeats: serializeBenchSeats(),
               recentChat: chatHistory.slice(-20),
               officialResetEpoch,
@@ -908,6 +1011,8 @@ export async function createServer(options?: {
               voicePrivacy: resolvedVoicePrivacy,
               unclaimedMailboxCount,
               dailyReward,
+              progression: progInit.progression,
+              dailyTasks: progInit.tasksState,
               ...(ownerPlayerActivity ? { ownerPlayerActivity } : {}),
             };
 
@@ -1078,6 +1183,25 @@ export async function createServer(options?: {
                   harvestedBy: playerId,
                 },
               });
+
+              const progressAction: GameplayProgressActionType | null =
+                node.type === 'tree'
+                  ? 'gather_wood'
+                  : node.type === 'rock'
+                  ? 'gather_stone'
+                  : node.type === 'bush'
+                  ? 'gather_fiber'
+                  : node.type === 'animal'
+                  ? 'gather_animal_meat'
+                  : null;
+              if (progressAction) {
+                await applyServerGameplayProgress({
+                  playerId,
+                  action: progressAction,
+                  amount: node.type === 'tree' || node.type === 'rock' ? 1 : node.yieldAmount,
+                  dedupKey: `gather:${nodeId}:${gatherRes.respawnAt}`,
+                });
+              }
             }
             break;
           }
@@ -1168,6 +1292,12 @@ export async function createServer(options?: {
                   respawnAt: claim.respawnAt,
                   harvestedBy: playerId,
                 },
+              });
+              await applyServerGameplayProgress({
+                playerId,
+                action: 'fish_catch',
+                amount: 1,
+                dedupKey: `fish:${claim.sessionId || `${claim.nodeId}:${claim.respawnAt}`}`,
               });
             }
             break;
@@ -1649,6 +1779,21 @@ export async function createServer(options?: {
                 deduplicated: trade.deduplicated,
               },
             }));
+            if (
+              trade.ok &&
+              !trade.deduplicated &&
+              trade.action === 'sell_item' &&
+              trade.itemId &&
+              ITEMS[trade.itemId as keyof typeof ITEMS]?.category === 'crop'
+            ) {
+              await applyServerGameplayProgress({
+                playerId,
+                action: 'sell_crop',
+                amount: trade.quantity || 1,
+                itemId: trade.itemId,
+                dedupKey: trade.txId ? `sell:${trade.txId}` : undefined,
+              });
+            }
             break;
           }
 
@@ -1982,6 +2127,23 @@ export async function createServer(options?: {
                   inventorySlots: grantRes.inventorySlots,
                 },
               }));
+
+              const wildlifeAction: GameplayProgressActionType | null =
+                attackRes.kind === 'crocodile'
+                  ? 'hunt_crocodile'
+                  : attackRes.kind === 'boar'
+                  ? 'hunt_boar'
+                  : attackRes.kind === 'leopard'
+                  ? 'hunt_leopard'
+                  : null;
+              if (wildlifeAction) {
+                await applyServerGameplayProgress({
+                  playerId,
+                  action: wildlifeAction,
+                  amount: attackRes.kind === 'crocodile' ? 1 : attackRes.dropQty || 1,
+                  dedupKey: `wildlife:${attackRes.wildlifeId}:${attackRes.respawnAt || Date.now()}`,
+                });
+              }
             } else {
               ws.send(JSON.stringify({
                 type: 's:wildlife_attack_result',
@@ -2263,6 +2425,13 @@ export async function createServer(options?: {
                 payload: {
                   farmCropTiles: { ...farmCropTiles },
                 },
+              });
+              await applyServerGameplayProgress({
+                playerId,
+                action: 'plant_crop',
+                amount: 1,
+                dedupKey: txId ? `plant:${txId}` : `plant:${val.key}:${now}`,
+                nowMs: now,
               });
             }
             break;
@@ -2572,6 +2741,13 @@ export async function createServer(options?: {
                 payload: {
                   farmCropTiles: { ...farmCropTiles },
                 },
+              });
+              await applyServerGameplayProgress({
+                playerId,
+                action: 'harvest_crop',
+                amount: val.spec.harvestYield,
+                dedupKey: txId ? `harvest:${txId}` : `harvest:${val.key}:${now}`,
+                nowMs: now,
               });
             }
             break;
@@ -2962,6 +3138,74 @@ export async function createServer(options?: {
             });
             ws.send(JSON.stringify({
               type: 's:daily_reward_claim_result',
+              payload: res,
+            }));
+            break;
+          }
+
+          case 'c:daily_tasks_get': {
+            const playerId = sockets.get(ws);
+            if (!playerId) return;
+            const ensured = await progressionService.ensurePlayerProgression({
+              uid: playerId,
+              nowMs: Date.now(),
+            });
+            ws.send(JSON.stringify({
+              type: 's:daily_tasks_state',
+              payload: ensured.tasksState,
+            }));
+            break;
+          }
+
+          case 'c:daily_task_claim': {
+            const playerId = sockets.get(ws);
+            if (!playerId) return;
+            const rate = rateLimiter.check(`daily_task_claim:${playerId}`, 25, 60000);
+            if (!rate.allowed) {
+              const ensured = await progressionService.ensurePlayerProgression({
+                uid: playerId,
+                nowMs: Date.now(),
+              });
+              ws.send(JSON.stringify({
+                type: 's:daily_task_claim_result',
+                payload: {
+                  ok: false,
+                  txId: typeof msg.payload?.txId === 'string' ? msg.payload.txId : undefined,
+                  taskId: typeof msg.payload?.taskId === 'string' ? msg.payload.taskId : '',
+                  goldBalance: farmLedger.getPlayerGold(playerId),
+                  tasksState: ensured.tasksState,
+                  progression: ensured.progression,
+                  code: 'RATE_LIMITED',
+                  reason: 'ခဏစောင့်ပြီးမှ ထပ်မံထုတ်ယူပါ။',
+                },
+              }));
+              return;
+            }
+            const res = await progressionService.claimDailyTask({
+              uid: playerId,
+              taskId: msg.payload?.taskId,
+              txId: msg.payload?.txId,
+              nowMs: Date.now(),
+              persistEconomy: options?.persistEconomy,
+            });
+            if (res.ok && res.progression) {
+              const onlinePlayer = players.get(playerId);
+              if (onlinePlayer) {
+                onlinePlayer.level = res.progression.level;
+              }
+              if (res.leveledUp) {
+                broadcast({
+                  type: 's:player_level_updated',
+                  payload: {
+                    playerId,
+                    level: res.progression.level,
+                    leveledUp: true,
+                  },
+                });
+              }
+            }
+            ws.send(JSON.stringify({
+              type: 's:daily_task_claim_result',
               payload: res,
             }));
             break;
@@ -3764,8 +4008,14 @@ export async function createServer(options?: {
       }
     }
 
+    const step84LoadRes = await saveFoundation.applyStep84CharacterTransitionIfNeeded(
+      localSaveStorage,
+      loadRes.record.uid
+    );
+    const hydratedRecord = step84LoadRes.record || loadRes.record;
+
     const bundle = buildHydratedClientBundleFromDO({
-      record: loadRes.record,
+      record: hydratedRecord,
       farmLedger,
       placedBuildings,
     });
@@ -3779,7 +4029,8 @@ export async function createServer(options?: {
       performedFirestoreReads: loadRes.performedFirestoreReads,
       economyPreservedFromDO: loadRes.economyPreservedFromDO,
       storageKey: loadRes.storageKey,
-      saveRevision: loadRes.record.saveRevision,
+      saveRevision: hydratedRecord.saveRevision,
+      step84TransitionUnequipped: Boolean(step84LoadRes.transitionedNow),
       officialResetEpoch,
       profile: bundle.profile,
       gameState: bundle.gameState,
@@ -3837,6 +4088,10 @@ export async function createServer(options?: {
       authenticatedUid: sessionUser.uid,
       playerName,
       gender: req.body?.gender,
+      skinTone: req.body?.skinTone,
+      faceShape: req.body?.faceShape,
+      hairStyle: req.body?.hairStyle,
+      hairColor: req.body?.hairColor,
       officialResetEpoch,
       persistEconomy: options?.persistEconomy
         ? () => options.persistEconomy!(farmLedger.getEconomyPersistPayload())
@@ -4140,6 +4395,11 @@ export async function createServer(options?: {
         ? (body.playerWorldChanges as Record<string, unknown>)
         : undefined;
 
+    const step84PreSave = await saveFoundation.applyStep84CharacterTransitionIfNeeded(
+      localSaveStorage,
+      sessionUser.uid
+    );
+
     const doSaveRes = await saveFoundation.savePlayerRecordToDO({
       storage: localSaveStorage,
       farmLedger,
@@ -4158,6 +4418,10 @@ export async function createServer(options?: {
         currentZone: typeof body.currentZone === 'string' ? body.currentZone : undefined,
         playerName: typeof body.playerName === 'string' ? body.playerName : undefined,
         gender: body.gender === 'female' ? 'female' : body.gender === 'male' ? 'male' : undefined,
+        skinTone: typeof body.skinTone === 'string' ? body.skinTone : undefined,
+        faceShape: typeof body.faceShape === 'string' ? body.faceShape : undefined,
+        hairStyle: typeof body.hairStyle === 'string' ? body.hairStyle : undefined,
+        hairColor: typeof body.hairColor === 'string' ? body.hairColor : undefined,
         positionX: typeof body.positionX === 'number' ? body.positionX : undefined,
         positionY: typeof body.positionY === 'number' ? body.positionY : undefined,
         facingDirection: eqRaw.facingDirection as any,
@@ -4167,7 +4431,7 @@ export async function createServer(options?: {
             : typeof eqRaw.currentTool === 'string'
             ? eqRaw.currentTool
             : undefined,
-        equippedClothing: eqRaw.equippedClothing as any,
+        equippedClothing: step84PreSave.transitionedNow ? {} : (eqRaw.equippedClothing as any),
         voicePrivacy:
           body.voicePrivacy !== undefined
             ? normalizeVoicePrivacySettings(body.voicePrivacy)

@@ -50,8 +50,85 @@ import {
   TitleDefinition,
 } from '../game/types';
 import { SoundSynth } from '../game/utils/SoundSynth';
+import {
+  PlayerProgressionSnapshot,
+  buildProgressionSnapshot,
+  clampPlayerLevel,
+  formatLevelBadgeText,
+  getPrestigeTierSpec,
+} from '../game/progression/levelProgression';
 import { CharacterOutfitPreviewCanvas } from './ClothingPreviewCanvas';
 import { UI_THEME } from './uiTheme';
+
+const PrestigeLevelHeaderCard: React.FC<{
+  level: number;
+  progression?: PlayerProgressionSnapshot | null;
+  showExpBar?: boolean;
+}> = ({ level, progression, showExpBar = false }) => {
+  const safeLevel = clampPlayerLevel(progression?.level ?? level);
+  const tier = getPrestigeTierSpec(safeLevel);
+  const lvLabel = formatLevelBadgeText(safeLevel);
+  const expPct =
+    progression && !progression.isLevelCap
+      ? Math.max(0, Math.min(100, Math.round(progression.progressRatio * 100)))
+      : 100;
+
+  return (
+    <div
+      className="rounded-xl border p-3.5 space-y-2.5 shadow-lg"
+      style={{
+        background: `linear-gradient(135deg, ${tier.bgRgba}, rgba(18, 15, 12, 0.96))`,
+        borderColor: tier.borderHex,
+      }}
+    >
+      <div className="flex items-center justify-between gap-2.5">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div
+            className="px-2.5 py-1 rounded-lg border text-xs sm:text-sm font-mono font-extrabold tracking-tight shrink-0 whitespace-nowrap shadow-sm"
+            style={{
+              color: tier.textHex,
+              backgroundColor: 'rgba(12, 10, 8, 0.72)',
+              borderColor: tier.borderHex,
+            }}
+          >
+            {tier.badgeTextPrefix ? `${tier.badgeTextPrefix} ` : ''}
+            {lvLabel}
+          </div>
+          <div className="min-w-0">
+            <div className="text-xs sm:text-sm font-bold text-white truncate">
+              {tier.labelMy}
+            </div>
+            <div className="text-[11px] text-[#cfc5b5] truncate">
+              {tier.labelEn} · Level {safeLevel}
+            </div>
+          </div>
+        </div>
+
+        {showExpBar && progression && (
+          <span className="text-[11px] font-mono font-semibold text-[#e6dccb] tabular-nums whitespace-nowrap shrink-0">
+            {progression.isLevelCap
+              ? `${lvLabel}`
+              : `${progression.exp.toLocaleString()} / ${progression.nextLevelExp.toLocaleString()} EXP`}
+          </span>
+        )}
+      </div>
+
+      {showExpBar && progression && (
+        <div className="space-y-1">
+          <div className="w-full h-2 rounded-full bg-black/45 border border-white/10 overflow-hidden">
+            <div
+              className="h-full rounded-full transition-all duration-300"
+              style={{
+                width: `${expPct}%`,
+                background: `linear-gradient(90deg, ${tier.secondaryHex}, ${tier.accentHex})`,
+              }}
+            />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
 
 interface CollectionsDisplaySectionProps {
   collections: PlayerCollectionsSnapshot;
@@ -257,6 +334,7 @@ const WornOutfitChipList: React.FC<{
 
 interface PlayerProfileModalProps {
   playerProfile: PlayerProfile;
+  progression?: PlayerProgressionSnapshot | null;
   userId?: string;
   coins: number;
   connectionStatus: ConnectionStatus;
@@ -269,6 +347,7 @@ interface PlayerProfileModalProps {
 
 export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
   playerProfile,
+  progression,
   userId,
   coins,
   connectionStatus,
@@ -415,6 +494,16 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
 
         {/* Content */}
         <div className="p-4 sm:p-6 overflow-y-auto space-y-4">
+          {/* 0. Server-Authoritative Level & Prestige Banner */}
+          <PrestigeLevelHeaderCard
+            level={progression?.level ?? playerProfile.level ?? 1}
+            progression={
+              progression ??
+              buildProgressionSnapshot(playerProfile.level ?? 1, playerProfile.exp ?? 0)
+            }
+            showExpBar
+          />
+
           {/* 1. Identity, Live Equipped Avatar & Rename Cooldown */}
           <div className={`${UI_THEME.subCard} p-4 space-y-3`}>
             <div className="flex flex-col sm:flex-row items-center sm:items-start gap-4">
@@ -424,6 +513,11 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
                     gender={playerProfile.gender}
                     equipped={equippedClothing}
                     direction={previewDirection}
+                    faceShape={playerProfile.faceShape}
+                    hairStyle={playerProfile.hairStyle}
+                    hairColor={playerProfile.hairColor}
+                    skinTone={playerProfile.skinTone}
+                    animateIdle
                     className="w-20 h-26"
                   />
                 </div>
@@ -674,6 +768,7 @@ export const PlayerProfileModal: React.FC<PlayerProfileModalProps> = ({
 interface PublicPlayerProfileModalProps {
   targetName: string;
   targetGender: 'male' | 'female';
+  fallbackLevel?: number;
   fallbackClothing?: EquippedClothingState;
   fallbackTitle?: TitleDefinition | null;
   profile: PublicPlayerProfile | null;
@@ -706,6 +801,7 @@ const EMPTY_PUBLIC_COLLECTIONS: PlayerCollectionsSnapshot = {
 export const PublicPlayerProfileModal: React.FC<PublicPlayerProfileModalProps> = ({
   targetName,
   targetGender,
+  fallbackLevel,
   fallbackClothing,
   fallbackTitle,
   profile,
@@ -724,6 +820,7 @@ export const PublicPlayerProfileModal: React.FC<PublicPlayerProfileModalProps> =
 
   const displayName = profile?.displayName || targetName || 'ကစားသမား';
   const displayGender = profile?.gender || targetGender || 'male';
+  const displayLevel = clampPlayerLevel(profile?.level ?? fallbackLevel ?? 1);
   const displayClothing = (profile?.equippedClothing || fallbackClothing || {}) as EquippedClothingState;
   const displayTitle = profile ? profile.equippedTitle : fallbackTitle || null;
   const collections = profile?.collections || EMPTY_PUBLIC_COLLECTIONS;
@@ -781,6 +878,9 @@ export const PublicPlayerProfileModal: React.FC<PublicPlayerProfileModalProps> =
 
         {/* Body */}
         <div className="p-4 sm:p-6 overflow-y-auto space-y-4">
+          {/* 0. Public Verified Level & Prestige Banner (no Gold/EXP leaked) */}
+          <PrestigeLevelHeaderCard level={displayLevel} showExpBar={false} />
+
           {/* 1. Public Character Identity & Live Avatar */}
           <div className={`${UI_THEME.subCard} p-4 flex flex-col sm:flex-row items-center sm:items-start gap-4`}>
             <div className="flex flex-col items-center gap-1.5 shrink-0">
@@ -789,6 +889,11 @@ export const PublicPlayerProfileModal: React.FC<PublicPlayerProfileModalProps> =
                   gender={displayGender}
                   equipped={displayClothing}
                   direction={previewDirection}
+                  faceShape={profile?.faceShape}
+                  hairStyle={profile?.hairStyle}
+                  hairColor={profile?.hairColor}
+                  skinTone={profile?.skinTone}
+                  animateIdle
                   className="w-20 h-26"
                 />
               </div>

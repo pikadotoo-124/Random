@@ -14,6 +14,7 @@ import { BuildMenuModal } from './components/BuildMenuModal';
 import { CharacterSelectModal } from './components/CharacterSelectModal';
 import { ClothingShopModal } from './components/ClothingShopModal';
 import { DailyRewardModal } from './components/DailyRewardModal';
+import { DailyTasksModal } from './components/DailyTasksModal';
 import { FarmPlotPurchaseModal } from './components/FarmPlotPurchaseModal';
 import { FoodCraftingModal } from './components/FoodCraftingModal';
 import { HouseInteriorHUD } from './components/HouseInteriorHUD';
@@ -50,6 +51,16 @@ import type {
   DailyRewardClaimResult,
   DailyRewardClientState,
 } from './game/rewards/dailyLoginReward';
+import {
+  buildEmptyDailyTasksClientState,
+  type DailyTaskClaimResult,
+  type DailyTasksClientState,
+} from './game/progression/dailyTasks';
+import {
+  MIN_PLAYER_LEVEL,
+  buildProgressionSnapshot,
+  type PlayerProgressionSnapshot,
+} from './game/progression/levelProgression';
 import type {
   InteriorBuildHudStatus,
   InteriorSelectedFurnitureInfo,
@@ -191,6 +202,7 @@ function GamePlay() {
     | 'settings'
     | 'admin'
     | 'daily_reward'
+    | 'daily_tasks'
     | null
   >(null);
   const [buildMenuCategory, setBuildMenuCategory] = useState<BuildMenuCategoryId>('houses');
@@ -205,6 +217,15 @@ function GamePlay() {
   const [dailyRewardState, setDailyRewardState] = useState<DailyRewardClientState | null>(null);
   const [isClaimingDailyReward, setIsClaimingDailyReward] = useState<boolean>(false);
   const [dailyRewardFeedback, setDailyRewardFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
+  const [progressionState, setProgressionState] = useState<PlayerProgressionSnapshot>(() =>
+    buildProgressionSnapshot(MIN_PLAYER_LEVEL, 0)
+  );
+  const [dailyTasksState, setDailyTasksState] = useState<DailyTasksClientState | null>(null);
+  const [claimingDailyTaskId, setClaimingDailyTaskId] = useState<string | null>(null);
+  const [dailyTasksFeedback, setDailyTasksFeedback] = useState<{
     type: 'success' | 'error';
     message: string;
   } | null>(null);
@@ -283,6 +304,7 @@ function GamePlay() {
     targetId: string;
     fallbackName: string;
     fallbackGender: 'male' | 'female';
+    fallbackLevel?: number;
     fallbackClothing?: EquippedClothingState;
     fallbackTitle?: TitleDefinition | null;
   } | null>(null);
@@ -371,6 +393,7 @@ function GamePlay() {
         targetId: peer.id,
         fallbackName: peer.name,
         fallbackGender: peer.gender === 'female' ? 'female' : 'male',
+        fallbackLevel: peer.level,
         fallbackClothing: peer.equippedClothing,
         fallbackTitle: peer.equippedTitle ?? null,
       });
@@ -400,6 +423,7 @@ function GamePlay() {
         fallbackName: livePeer?.name || target.name,
         fallbackGender:
           livePeer?.gender === 'female' || target.gender === 'female' ? 'female' : 'male',
+        fallbackLevel: livePeer?.level,
         fallbackClothing: livePeer?.equippedClothing || target.equippedClothing,
         fallbackTitle: livePeer?.equippedTitle ?? target.equippedTitle ?? null,
       });
@@ -540,6 +564,20 @@ function GamePlay() {
         setActiveModal((prev) => (prev === 'daily_reward' ? null : prev));
       }
     };
+    gm.onProgressionChanged = (nextProg) => {
+      setProgressionState(nextProg);
+      setPlayerProfile((prev) => ({
+        ...prev,
+        level: nextProg.level,
+        exp: nextProg.exp,
+      }));
+    };
+    gm.onDailyTasksChanged = (nextTasks) => {
+      setDailyTasksState(nextTasks);
+    };
+    gm.onLevelUp = ({ newLevel }) => {
+      pushToastNotice(`🎉 Level ${newLevel} သို့ တက်မြောက်ပါပြီ!`, 'success', 3800);
+    };
     gm.onGraphicsProfileChanged = (nextProfile, nextPref) => {
       setGraphicsQualityPref(nextPref);
       setActiveGraphicsLevel(nextProfile.level);
@@ -594,6 +632,10 @@ function GamePlay() {
     setDailyRewardState(gm.networkSystem.dailyRewardState);
     setIsClaimingDailyReward(false);
     setDailyRewardFeedback(null);
+    setProgressionState(gm.networkSystem.localProgression);
+    setDailyTasksState(gm.networkSystem.dailyTasksState);
+    setClaimingDailyTaskId(null);
+    setDailyTasksFeedback(null);
     setMailboxToast(null);
     setNearbyWaterPrompt(null);
     setNearbyFarmPlotHud(null);
@@ -639,6 +681,10 @@ function GamePlay() {
           {
             name: gm.playerProfile.name,
             gender: gm.playerProfile.gender,
+            faceShape: gm.playerProfile.faceShape,
+            hairStyle: gm.playerProfile.hairStyle,
+            hairColor: gm.playerProfile.hairColor,
+            skinTone: gm.playerProfile.skinTone,
             positionX: gm.initialPosition.tileX,
             positionY: gm.initialPosition.tileY,
             facingDirection: gm.initialPosition.facingDirection,
@@ -671,6 +717,7 @@ function GamePlay() {
         if (status !== 'connected') {
           setEconomyLedgersVerified(false);
           setIsClaimingDailyReward(false);
+          setClaimingDailyTaskId(null);
           if (status === 'disconnected' || status === 'auth_error' || status === 'room_full') {
             setOnlinePlayers([]);
             setOwnerPlayerActivity([]);
@@ -888,6 +935,54 @@ function GamePlay() {
             type: 'error',
             message: res.reason || 'ဆုလာဘ် ထုတ်ယူ၍မရပါ',
           });
+        }
+      }),
+      gm.networkSystem.on('daily_task_claim_result', (evt) => {
+        const res = evt.payload as
+          | (DailyTaskClaimResult & { progression?: PlayerProgressionSnapshot })
+          | undefined;
+        setClaimingDailyTaskId(null);
+        if (!res) return;
+        if (typeof res.goldBalance === 'number' && Number.isFinite(res.goldBalance)) {
+          setCoins(res.goldBalance);
+        }
+        if (res.tasksState) {
+          setDailyTasksState(res.tasksState);
+        }
+        if (res.progression) {
+          setProgressionState(res.progression);
+        }
+        if (res.ok) {
+          const goldText = `+${(res.goldAwarded ?? 200).toLocaleString()} Gold`;
+          const expText =
+            typeof res.expAwarded === 'number' && res.expAwarded > 0
+              ? ` · +${res.expAwarded} EXP`
+              : '';
+          setDailyTasksFeedback({
+            type: 'success',
+            message: `တာဝန်ဆုလာဘ် ${goldText}${expText} ရရှိပါပြီ!`,
+          });
+        } else {
+          setDailyTasksFeedback({
+            type: 'error',
+            message: res.reason || 'တာဝန်ဆုလာဘ် ထုတ်ယူ၍မရပါ',
+          });
+        }
+      }),
+      gm.networkSystem.on('player_level_updated', (evt) => {
+        const { playerId, level } = (evt.payload || {}) as {
+          playerId?: string;
+          level?: number;
+        };
+        if (!playerId || typeof level !== 'number') return;
+        if (playerId !== user.uid) {
+          setOnlinePlayers(gm.networkSystem.getOnlinePlayers());
+          setSelectedPublicTarget((prev) =>
+            prev && prev.targetId === playerId ? { ...prev, fallbackLevel: level } : prev
+          );
+          setPublicProfileData((prev) =>
+            prev && prev.targetId === playerId ? { ...prev, level } : prev
+          );
         }
       }),
     ];
@@ -1176,6 +1271,24 @@ function GamePlay() {
     net.claimDailyReward();
   }, [isClaimingDailyReward, dailyRewardState, connectionStatus]);
 
+  const handleClaimDailyTask = useCallback(
+    (taskId: string) => {
+      if (claimingDailyTaskId || !taskId) return;
+      const net = gameManagerRef.current?.networkSystem;
+      if (!net || connectionStatus !== 'connected') {
+        setDailyTasksFeedback({
+          type: 'error',
+          message: 'ဆာဗာနှင့် ချိတ်ဆက်မှု ပြန်လည်စစ်ဆေးပြီးမှ ထုတ်ယူပါ',
+        });
+        return;
+      }
+      setDailyTasksFeedback(null);
+      setClaimingDailyTaskId(taskId);
+      net.claimDailyTask(taskId);
+    },
+    [claimingDailyTaskId, connectionStatus]
+  );
+
   // Keep Phaser shortcut/movement input paused whenever a modal, chat, or dialog is open
   useEffect(() => {
     const isBlocked = Boolean(
@@ -1386,6 +1499,14 @@ function GamePlay() {
             setActiveModal('daily_reward');
             return;
           }
+          if (modal === 'daily_tasks') {
+            setDailyTasksFeedback(null);
+            if (connectionStatus === 'connected') {
+              gameManagerRef.current?.networkSystem.requestDailyTasksState();
+            }
+            setActiveModal('daily_tasks');
+            return;
+          }
           if (modal === 'building') {
             setBuildMenuCategory('houses');
           } else if (modal === 'shop') {
@@ -1402,6 +1523,8 @@ function GamePlay() {
         unreadChatCount={unreadChatCount}
         onToggleChat={handleToggleChat}
         dailyRewardState={dailyRewardState}
+        dailyTasksState={dailyTasksState}
+        progression={progressionState}
         atmosphere={atmosphereState}
         isVerifiedOwner={isVerifiedOwner}
         isHudExpanded={isHudExpanded}
@@ -1522,6 +1645,10 @@ function GamePlay() {
                           {
                             name: playerProfile.name,
                             gender: playerProfile.gender,
+                            faceShape: playerProfile.faceShape,
+                            hairStyle: playerProfile.hairStyle,
+                            hairColor: playerProfile.hairColor,
+                            skinTone: playerProfile.skinTone,
                             positionX: playerCoords.x,
                             positionY: playerCoords.y,
                             facingDirection:
@@ -1580,6 +1707,10 @@ function GamePlay() {
                           {
                             name: playerProfile.name,
                             gender: playerProfile.gender,
+                            faceShape: playerProfile.faceShape,
+                            hairStyle: playerProfile.hairStyle,
+                            hairColor: playerProfile.hairColor,
+                            skinTone: playerProfile.skinTone,
                             positionX: playerCoords.x,
                             positionY: playerCoords.y,
                             facingDirection:
@@ -1738,6 +1869,7 @@ function GamePlay() {
       {activeModal === 'profile' && gameManagerRef.current && (
         <PlayerProfileModal
           playerProfile={playerProfile}
+          progression={progressionState}
           userId={user?.uid}
           coins={coins}
           connectionStatus={connectionStatus}
@@ -1773,6 +1905,7 @@ function GamePlay() {
           <PublicPlayerProfileModal
             targetName={selectedPublicTarget.fallbackName}
             targetGender={selectedPublicTarget.fallbackGender}
+            fallbackLevel={selectedPublicTarget.fallbackLevel}
             fallbackClothing={selectedPublicTarget.fallbackClothing}
             fallbackTitle={selectedPublicTarget.fallbackTitle}
             profile={publicProfileData}
@@ -1819,6 +1952,10 @@ function GamePlay() {
             gameManagerRef.current!.discardItem(itemId, quantity)
           }
           playerGender={playerProfile.gender}
+          faceShape={playerProfile.faceShape}
+          hairStyle={playerProfile.hairStyle}
+          hairColor={playerProfile.hairColor}
+          skinTone={playerProfile.skinTone}
           ownedClothing={playerProfile.ownedClothing || []}
           equippedClothing={(playerProfile.equippedClothing || {}) as EquippedClothingState}
           onEquipClothing={(itemId) => gameManagerRef.current!.equipClothing(itemId)}
@@ -1896,6 +2033,10 @@ function GamePlay() {
           <ClothingShopModal
             coins={coins}
             gender={playerProfile.gender}
+            faceShape={playerProfile.faceShape}
+            hairStyle={playerProfile.hairStyle}
+            hairColor={playerProfile.hairColor}
+            skinTone={playerProfile.skinTone}
             ownedClothing={playerProfile.ownedClothing || []}
             equippedClothing={(playerProfile.equippedClothing || {}) as EquippedClothingState}
             isOnlineShopAvailable={connectionStatus === 'connected' && economyLedgersVerified}
@@ -2038,6 +2179,25 @@ function GamePlay() {
           onClose={() => {
             setActiveModal(null);
             setDailyRewardFeedback(null);
+          }}
+        />
+      )}
+
+      {/* 11A-3. Daily Tasks Modal (Server-authoritative 3 Daily Tasks with EXP & 200 Gold) */}
+      {activeModal === 'daily_tasks' && (
+        <DailyTasksModal
+          tasksState={
+            dailyTasksState ??
+            buildEmptyDailyTasksClientState(Date.now(), progressionState.isLevelCap)
+          }
+          progression={progressionState}
+          coins={coins}
+          claimingTaskId={claimingDailyTaskId}
+          feedback={dailyTasksFeedback}
+          onClaimTask={handleClaimDailyTask}
+          onClose={() => {
+            setActiveModal(null);
+            setDailyTasksFeedback(null);
           }}
         />
       )}
@@ -2583,6 +2743,7 @@ function RootContainer() {
     profile,
     gameState,
     loading,
+    creatingProfile,
     cloudLoadError,
     banStatus,
     retryInitialLoad,
@@ -2673,10 +2834,15 @@ function RootContainer() {
   if (!profile) {
     return (
       <CharacterSelectModal
-        onStart={(chosen) => {
-          createProfileAndStart(chosen.name, chosen.gender);
+        onStart={async (chosen) => {
+          await createProfileAndStart(chosen.name, chosen.gender, {
+            faceShape: chosen.faceShape,
+            hairStyle: chosen.hairStyle,
+            hairColor: chosen.hairColor,
+            skinTone: chosen.skinTone,
+          });
         }}
-        isLoading={loading}
+        isLoading={creatingProfile}
       />
     );
   }

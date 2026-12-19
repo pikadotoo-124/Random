@@ -14,6 +14,13 @@ import {
   InteriorSelectedFurnitureInfo,
 } from './scenes/HouseInteriorScene';
 import {
+  getDefaultAppearanceForGender,
+  normalizeFaceShape,
+  normalizeHairColor,
+  normalizeHairStyle,
+  normalizeSkinTone,
+} from './data/AppearanceCatalog';
+import {
   createDefaultHouseInterior,
   hasNonStarterFurniture,
   isHouseType,
@@ -67,6 +74,8 @@ import {
   normalizeVoicePrivacySettings,
 } from './types';
 import { DailyRewardClaimResult, DailyRewardClientState } from './rewards/dailyLoginReward';
+import { DailyTaskClaimResult, DailyTasksClientState } from './progression/dailyTasks';
+import { PlayerProgressionSnapshot } from './progression/levelProgression';
 
 export interface SelectiveWateringHudState {
   active: boolean;
@@ -116,6 +125,9 @@ export class GameManager {
   public onMailboxNotification?: (payload: { unclaimedCount: number; latestParcel?: MailboxParcel }) => void;
   public onOpenMailbox?: (building: PlacedBuilding) => void;
   public onDailyRewardChanged?: (state: DailyRewardClientState | null) => void;
+  public onProgressionChanged?: (progression: PlayerProgressionSnapshot) => void;
+  public onDailyTasksChanged?: (state: DailyTasksClientState | null) => void;
+  public onLevelUp?: (evt: { previousLevel: number; newLevel: number }) => void;
   public onLandParcelsChanged?: (landParcels: LandParcelsMap) => void;
   public onGraphicsProfileChanged?: (profile: QualityProfile, pref: GraphicsQualityPreference) => void;
   public onHouseInteriorStateChanged?: (interior: HouseInteriorRecord | null, isOwner: boolean) => void;
@@ -184,9 +196,16 @@ export class GameManager {
         saved.position?.facingDirection ?? saved.player?.facingDirection ?? profile?.facingDirection
       );
 
+      const defaultApp = getDefaultAppearanceForGender(resolvedGender);
       this.playerProfile = {
         ...(profile || saved.player),
         gender: resolvedGender,
+        skinTone: normalizeSkinTone(saved.player.skinTone ?? profile?.skinTone, resolvedGender),
+        faceShape: normalizeFaceShape(saved.player.faceShape ?? profile?.faceShape, resolvedGender),
+        hairStyle: normalizeHairStyle(saved.player.hairStyle ?? profile?.hairStyle, resolvedGender),
+        hairColor: normalizeHairColor(saved.player.hairColor ?? profile?.hairColor, resolvedGender),
+        clothesColor:
+          (saved.player.clothesColor ?? profile?.clothesColor) || defaultApp.clothesColor,
         coins: saved.inventory.coins,
         currentTool: saved.player.currentTool ?? profile?.currentTool ?? 'axe_basic',
         facingDirection,
@@ -215,12 +234,16 @@ export class GameManager {
       };
       this.hasHydrated = true;
     } else {
+      const fallbackGender = profile?.gender === 'female' ? 'female' : 'male';
+      const defaultApp = getDefaultAppearanceForGender(fallbackGender);
       const baseProf = profile || {
         name: 'Settler',
-        gender: 'male' as const,
-        skinTone: '#d97706',
-        hairColor: '#292524',
-        clothesColor: '#3b82f6',
+        gender: fallbackGender,
+        skinTone: defaultApp.skinTone,
+        faceShape: defaultApp.faceShape,
+        hairStyle: defaultApp.hairStyle,
+        hairColor: defaultApp.hairColor,
+        clothesColor: defaultApp.clothesColor,
         coins: 25,
         currentTool: 'axe_basic' as const,
       };
@@ -233,6 +256,11 @@ export class GameManager {
       const facingDirection = SaveSystem.normalizeDirection(baseProf.facingDirection);
       this.playerProfile = {
         ...baseProf,
+        skinTone: normalizeSkinTone(baseProf.skinTone, baseProf.gender),
+        faceShape: normalizeFaceShape(baseProf.faceShape, baseProf.gender),
+        hairStyle: normalizeHairStyle(baseProf.hairStyle, baseProf.gender),
+        hairColor: normalizeHairColor(baseProf.hairColor, baseProf.gender),
+        clothesColor: baseProf.clothesColor || defaultApp.clothesColor,
         facingDirection,
         ownedClothing,
         equippedClothing,
@@ -318,6 +346,32 @@ export class GameManager {
             : undefined,
         ownedClothing: Array.isArray(syncState.ownedClothing) ? syncState.ownedClothing : undefined,
       });
+      if (syncState.localEquippedClothing !== undefined || syncState.step84TransitionUnequipped) {
+        const authEquipped = ClothingSystem.normalizeEquippedClothing(
+          syncState.step84TransitionUnequipped ? {} : syncState.localEquippedClothing,
+          this.playerProfile.ownedClothing,
+          this.playerProfile.gender
+        );
+        const curSig = ClothingSystem.getOutfitSignature(this.playerProfile.equippedClothing);
+        const authSig = ClothingSystem.getOutfitSignature(authEquipped);
+        if (curSig !== authSig || syncState.step84TransitionUnequipped) {
+          this.playerProfile.equippedClothing = authEquipped;
+          this.worldScene?.applyEquippedClothing(authEquipped);
+          this.houseInteriorScene?.applyEquippedClothing(authEquipped);
+          const snap = this.buildSnapshot();
+          if (snap) {
+            SaveSystem.saveGame(snap.state, this.userId);
+          }
+          this.onClothingChanged?.();
+        }
+        if (syncState.step84TransitionUnequipped) {
+          this.emitUiNotice(
+            '✨ ဇာတ်ကောင်ပုံစံအသစ်အတွက် ဝတ်စုံများကို အိတ်ထဲသို့ ပြန်သိမ်းပေးထားပါသည် (ပိုင်ဆိုင်မှုအားလုံး မပျောက်ပျက်ပါ)',
+            'info',
+            4500
+          );
+        }
+      }
       this.onWaterStateChanged?.({
         units: this.networkSystem.playerWaterUnits,
         maxUnits: this.networkSystem.playerMaxWaterUnits,
@@ -333,6 +387,15 @@ export class GameManager {
       }
       this.onMailboxCountChanged?.(this.networkSystem.unclaimedMailboxCount);
       this.onDailyRewardChanged?.(syncState.dailyReward ?? this.networkSystem.dailyRewardState);
+      const nextProg = syncState.progression ?? this.networkSystem.localProgression;
+      if (nextProg) {
+        this.playerProfile.level = nextProg.level;
+        this.playerProfile.exp = nextProg.exp;
+        this.onProgressionChanged?.(nextProg);
+        this.worldScene?.refreshLocalPlayerNameplate();
+        this.houseInteriorScene?.refreshLocalPlayerNameplate();
+      }
+      this.onDailyTasksChanged?.(syncState.dailyTasks ?? this.networkSystem.dailyTasksState);
       this.worldScene?.refreshMailboxBadges();
     });
 
@@ -538,6 +601,66 @@ export class GameManager {
       }
       if (res.ok) {
         void this.saveCurrentState(false);
+      }
+    });
+
+    this.networkSystem.on('daily_tasks_state', (evt) => {
+      this.onDailyTasksChanged?.((evt.payload as DailyTasksClientState | null) ?? null);
+    });
+
+    this.networkSystem.on('daily_task_claim_result', (evt) => {
+      const res = evt.payload as
+        | (DailyTaskClaimResult & { progression?: PlayerProgressionSnapshot })
+        | undefined;
+      if (!res) return;
+      if (typeof res.goldBalance === 'number' && Number.isFinite(res.goldBalance)) {
+        this.applyAuthoritativeSnapshot({ gold: res.goldBalance });
+      }
+      if (res.progression) {
+        this.playerProfile.level = res.progression.level;
+        this.playerProfile.exp = res.progression.exp;
+        this.onProgressionChanged?.(res.progression);
+        this.worldScene?.refreshLocalPlayerNameplate();
+        this.houseInteriorScene?.refreshLocalPlayerNameplate();
+      }
+      if (res.tasksState) {
+        this.onDailyTasksChanged?.(res.tasksState);
+      }
+      if (res.ok && res.leveledUp && typeof res.newLevel === 'number') {
+        const prevLv = typeof res.previousLevel === 'number' ? res.previousLevel : Math.max(1, res.newLevel - 1);
+        this.onLevelUp?.({ previousLevel: prevLv, newLevel: res.newLevel });
+      }
+      if (res.ok) {
+        void this.saveCurrentState(false);
+      }
+    });
+
+    this.networkSystem.on('progression_sync', (evt) => {
+      const payload = evt.payload as
+        | {
+            progression?: PlayerProgressionSnapshot;
+            dailyTasks?: DailyTasksClientState;
+            leveledUp?: boolean;
+            previousLevel?: number;
+          }
+        | undefined;
+      if (!payload) return;
+      if (payload.progression) {
+        this.playerProfile.level = payload.progression.level;
+        this.playerProfile.exp = payload.progression.exp;
+        this.onProgressionChanged?.(payload.progression);
+        this.worldScene?.refreshLocalPlayerNameplate();
+        this.houseInteriorScene?.refreshLocalPlayerNameplate();
+      }
+      if (payload.dailyTasks) {
+        this.onDailyTasksChanged?.(payload.dailyTasks);
+      }
+      if (payload.leveledUp && payload.progression) {
+        const prevLv =
+          typeof payload.previousLevel === 'number'
+            ? payload.previousLevel
+            : Math.max(1, payload.progression.level - 1);
+        this.onLevelUp?.({ previousLevel: prevLv, newLevel: payload.progression.level });
       }
     });
 
@@ -1683,7 +1806,7 @@ export class GameManager {
       this.houseInteriorScene?.applyEquippedClothing(result.equippedClothing);
       this.networkSystem.broadcastOutfit(result.equippedClothing);
       this.onClothingChanged?.();
-      this.saveCurrentState(false);
+      this.saveCurrentState(true);
     }
     return result;
   }
@@ -1695,7 +1818,7 @@ export class GameManager {
       this.houseInteriorScene?.applyEquippedClothing(result.equippedClothing);
       this.networkSystem.broadcastOutfit(result.equippedClothing);
       this.onClothingChanged?.();
-      this.saveCurrentState(false);
+      this.saveCurrentState(true);
     }
     return result;
   }
@@ -1707,7 +1830,7 @@ export class GameManager {
       this.houseInteriorScene?.applyEquippedClothing(result.equippedClothing);
       this.networkSystem.broadcastOutfit(result.equippedClothing);
       this.onClothingChanged?.();
-      this.saveCurrentState(false);
+      this.saveCurrentState(true);
     }
     return result;
   }

@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { CHARACTER_WORLD_SCALE } from '../constants';
+
 export const JUMP_DURATION_MS = 460;
 export const JUMP_COOLDOWN_MS = 120;
 export const JUMP_PEAK_HEIGHT_PX = 20;
@@ -44,15 +46,16 @@ export function sampleJumpVisualState(
   jumpStartedAt: number,
   durationMs: number = JUMP_DURATION_MS,
   nowMs: number = Date.now(),
-  peakHeightPx: number = JUMP_PEAK_HEIGHT_PX
+  peakHeightPx: number = JUMP_PEAK_HEIGHT_PX,
+  baseScale: number = CHARACTER_WORLD_SCALE
 ): JumpVisualSample {
   if (!Number.isFinite(jumpStartedAt) || jumpStartedAt <= 0 || durationMs <= 0) {
     return {
       isJumping: false,
       progress: 0,
       elevationPx: 0,
-      scaleX: 0.5,
-      scaleY: 0.5,
+      scaleX: baseScale,
+      scaleY: baseScale,
       shadowScaleX: 0.96,
       shadowScaleY: 0.72,
       shadowAlpha: 0.5,
@@ -65,8 +68,8 @@ export function sampleJumpVisualState(
       isJumping: false,
       progress: elapsed >= durationMs ? 1 : 0,
       elevationPx: 0,
-      scaleX: 0.5,
-      scaleY: 0.5,
+      scaleX: baseScale,
+      scaleY: baseScale,
       shadowScaleX: 0.96,
       shadowScaleY: 0.72,
       shadowAlpha: 0.5,
@@ -94,8 +97,8 @@ export function sampleJumpVisualState(
     isJumping: true,
     progress: p,
     elevationPx,
-    scaleX: 0.5 * stretchX,
-    scaleY: 0.5 * stretchY,
+    scaleX: baseScale * stretchX,
+    scaleY: baseScale * stretchY,
     shadowScaleX: 0.96 - arc * 0.28,
     shadowScaleY: 0.72 - arc * 0.22,
     shadowAlpha: 0.48 - arc * 0.22,

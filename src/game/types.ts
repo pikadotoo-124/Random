@@ -442,16 +442,32 @@ export type ClothingApplicableGender = 'male' | 'female' | 'both';
 export type ClothingItemId =
   | 'suit_noble_coat'
   | 'suit_rose_dress'
+  | 'suit_emerald_blazer'
+  | 'suit_sunflower_sundress'
+  | 'suit_autumn_trench'
   | 'hat_straw_sun'
   | 'hat_plum_beret'
+  | 'hat_moss_flatcap'
+  | 'hat_cream_beanie'
+  | 'hat_daisy_headband'
   | 'shoes_leather_boots'
   | 'shoes_sky_sneakers'
+  | 'shoes_espresso_loafers'
+  | 'shoes_ivory_maryjanes'
   | 'tshirt_coral_sunset'
   | 'tshirt_mint_breeze'
+  | 'tshirt_cream_cardigan'
+  | 'tshirt_indigo_workshirt'
+  | 'tshirt_blossom_blouse'
   | 'pants_classic_denim'
   | 'pants_olive_chino'
+  | 'pants_charcoal_slacks'
+  | 'pants_khaki_shorts'
+  | 'pants_pleated_skirt'
   | 'acc_crimson_scarf'
-  | 'acc_satchel_bag';
+  | 'acc_satchel_bag'
+  | 'acc_amber_backpack'
+  | 'acc_floral_ribbon';
 
 export interface ClothingCategoryDef {
   id: ClothingCategory;
@@ -529,6 +545,8 @@ export interface PlayerProfile {
   gender: 'male' | 'female';
   skinTone: string;
   hairColor: string;
+  hairStyle?: string;
+  faceShape?: string;
   clothesColor: string;
   coins: number;
   currentTool: ItemId | null;
@@ -542,6 +560,8 @@ export interface PlayerProfile {
   ownedVehicleIds?: string[];
   ownedOtherAssetIds?: string[];
   voicePrivacy?: VoicePrivacySettings;
+  level?: number;
+  exp?: number;
 }
 
 export type CollectionCategoryId = 'homes' | 'vehicles' | 'other';
@@ -619,6 +639,11 @@ export interface PublicPlayerProfile {
   targetId: string;
   displayName: string;
   gender: 'male' | 'female';
+  faceShape?: string;
+  hairStyle?: string;
+  hairColor?: string;
+  skinTone?: string;
+  level?: number;
   isOnline: boolean;
   isInVoiceCall?: boolean;
   acceptsVoiceCalls?: boolean;

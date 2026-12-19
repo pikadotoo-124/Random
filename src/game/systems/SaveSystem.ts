@@ -12,6 +12,13 @@ import {
 } from '../../firebase/cloudSaveService';
 import { MAP_CONFIG, STARTER_TOOLS, isStarterTool } from '../constants';
 import {
+  getDefaultAppearanceForGender,
+  normalizeFaceShape,
+  normalizeHairColor,
+  normalizeHairStyle,
+  normalizeSkinTone,
+} from '../data/AppearanceCatalog';
+import {
   DEFAULT_VOICE_PRIVACY_SETTINGS,
   FacingDirection,
   InventorySlot,
@@ -412,6 +419,14 @@ export class SaveSystem {
         ...base.player,
         ...(raw.player || {}),
         gender: resolvedGender,
+        skinTone: normalizeSkinTone(raw.player?.skinTone, resolvedGender),
+        faceShape: normalizeFaceShape(raw.player?.faceShape, resolvedGender),
+        hairStyle: normalizeHairStyle(raw.player?.hairStyle, resolvedGender),
+        hairColor: normalizeHairColor(raw.player?.hairColor, resolvedGender),
+        clothesColor:
+          typeof raw.player?.clothesColor === 'string' && raw.player.clothesColor.trim()
+            ? raw.player.clothesColor
+            : base.player.clothesColor,
         coins,
         currentTool: raw.player?.currentTool !== undefined ? raw.player.currentTool : base.player.currentTool,
         facingDirection,
@@ -1011,6 +1026,7 @@ export class SaveSystem {
   }
 
   public static getDefaultState(playerName = 'Settler', gender: 'male' | 'female' = 'male'): SavedGameState {
+    const appearance = getDefaultAppearanceForGender(gender);
     return {
       version: CURRENT_SAVE_VERSION,
       lastSaved: Date.now(),
@@ -1018,9 +1034,11 @@ export class SaveSystem {
       player: {
         name: playerName,
         gender,
-        skinTone: gender === 'female' ? '#f59e0b' : '#d97706',
-        hairColor: gender === 'female' ? '#78350f' : '#292524',
-        clothesColor: gender === 'female' ? '#10b981' : '#3b82f6',
+        skinTone: appearance.skinTone,
+        faceShape: appearance.faceShape,
+        hairStyle: appearance.hairStyle,
+        hairColor: appearance.hairColor,
+        clothesColor: appearance.clothesColor,
         coins: 25,
         currentTool: 'axe_basic',
         facingDirection: 'down',

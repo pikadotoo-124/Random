@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import * as Phaser from 'phaser';
+import type * as Phaser from 'phaser';
 
 export const MYANMAR_WORLD_FONT =
   "'Noto Sans Myanmar', 'Padauk', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif";
@@ -18,21 +18,21 @@ export type WorldTextPreset =
   | 'floating';
 
 export function getWorldTextResolution(): number {
-  if (typeof window === 'undefined') return 2;
-  const dpr = Number(window.devicePixelRatio) || 2;
-  return Math.min(3, Math.max(2, Math.ceil(dpr)));
+  if (typeof window === 'undefined') return 3;
+  const dpr = Number(window.devicePixelRatio) || 1.5;
+  return Math.min(4, Math.max(3, Math.ceil(dpr * 2)));
 }
 
 const PRESET_STYLES: Record<WorldTextPreset, Phaser.Types.GameObjects.Text.TextStyle> = {
   npc: {
     fontFamily: MYANMAR_WORLD_FONT,
-    fontSize: '11px',
+    fontSize: '10px',
     fontStyle: 'bold',
     color: '#fef3c7',
-    backgroundColor: 'rgba(15, 20, 30, 0.90)',
-    padding: { x: 6, y: 3 },
+    backgroundColor: 'rgba(15, 20, 30, 0.84)',
+    padding: { x: 5, y: 2 },
     stroke: '#090d16',
-    strokeThickness: 3,
+    strokeThickness: 2.8,
     shadow: { offsetX: 0, offsetY: 1, color: '#000000', blur: 2, fill: true },
   },
   building: {
@@ -40,8 +40,8 @@ const PRESET_STYLES: Record<WorldTextPreset, Phaser.Types.GameObjects.Text.TextS
     fontSize: '11px',
     fontStyle: 'bold',
     color: '#fef08a',
-    backgroundColor: 'rgba(15, 20, 30, 0.90)',
-    padding: { x: 6, y: 3 },
+    backgroundColor: 'rgba(15, 20, 30, 0.88)',
+    padding: { x: 6, y: 2 },
     stroke: '#090d16',
     strokeThickness: 3,
     shadow: { offsetX: 0, offsetY: 1, color: '#000000', blur: 2, fill: true },
@@ -51,33 +51,33 @@ const PRESET_STYLES: Record<WorldTextPreset, Phaser.Types.GameObjects.Text.TextS
     fontSize: '11px',
     fontStyle: 'bold',
     color: '#e0f2fe',
-    backgroundColor: 'rgba(15, 23, 42, 0.92)',
-    padding: { x: 7, y: 3 },
+    backgroundColor: 'rgba(15, 23, 42, 0.90)',
+    padding: { x: 6, y: 2 },
     stroke: '#090d16',
     strokeThickness: 3,
     shadow: { offsetX: 0, offsetY: 1, color: '#000000', blur: 2, fill: true },
   },
   player: {
     fontFamily: MYANMAR_WORLD_FONT,
-    fontSize: '12px',
+    fontSize: '9px',
     fontStyle: 'bold',
     color: '#ffffff',
-    backgroundColor: 'rgba(15, 23, 42, 0.90)',
-    padding: { x: 7, y: 3 },
+    backgroundColor: undefined,
+    padding: { x: 2, y: 1 },
     stroke: '#090d16',
-    strokeThickness: 3,
-    shadow: { offsetX: 0, offsetY: 1, color: '#000000', blur: 2, fill: true },
+    strokeThickness: 2.4,
+    shadow: { offsetX: 0, offsetY: 1, color: '#000000', blur: 1.5, fill: true },
   },
   remotePlayer: {
     fontFamily: MYANMAR_WORLD_FONT,
-    fontSize: '11px',
+    fontSize: '9px',
     fontStyle: 'bold',
-    color: '#67e8f9',
-    backgroundColor: 'rgba(15, 23, 42, 0.90)',
-    padding: { x: 6, y: 2 },
+    color: '#bae6fd',
+    backgroundColor: undefined,
+    padding: { x: 2, y: 1 },
     stroke: '#090d16',
-    strokeThickness: 3,
-    shadow: { offsetX: 0, offsetY: 1, color: '#000000', blur: 2, fill: true },
+    strokeThickness: 2.4,
+    shadow: { offsetX: 0, offsetY: 1, color: '#000000', blur: 1.5, fill: true },
   },
   farmPlot: {
     fontFamily: MYANMAR_WORLD_FONT,

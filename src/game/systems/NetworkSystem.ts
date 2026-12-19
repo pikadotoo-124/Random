@@ -39,12 +39,29 @@ import {
   normalizeVoicePrivacySettings,
 } from '../types';
 import { DailyRewardClientState } from '../rewards/dailyLoginReward';
+import { DailyTasksClientState } from '../progression/dailyTasks';
+import {
+  MIN_PLAYER_LEVEL,
+  PlayerProgressionSnapshot,
+  buildProgressionSnapshot,
+  clampPlayerLevel,
+} from '../progression/levelProgression';
 import { ClothingSystem } from './ClothingSystem';
+import {
+  normalizeFaceShape,
+  normalizeHairColor,
+  normalizeHairStyle,
+  normalizeSkinTone,
+} from '../data/AppearanceCatalog';
 
 export interface RemotePlayer {
   id: string;
   name: string;
   gender: 'male' | 'female';
+  faceShape?: string;
+  hairStyle?: string;
+  hairColor?: string;
+  skinTone?: string;
   tileX: number;
   tileY: number;
   targetTileX: number;
@@ -62,6 +79,7 @@ export interface RemotePlayer {
   acceptsVoiceCalls?: boolean;
   isInVoiceCall?: boolean;
   interiorHouseId?: string | null;
+  level?: number;
   color: string;
 }
 
@@ -130,6 +148,10 @@ export type NetworkEventType =
   | 'owner_player_activity'
   | 'daily_reward_state'
   | 'daily_reward_claim_result'
+  | 'daily_tasks_state'
+  | 'daily_task_claim_result'
+  | 'progression_sync'
+  | 'player_level_updated'
   | 'house_enter_result'
   | 'house_exit_result'
   | 'house_interior_sync'
@@ -169,6 +191,8 @@ export class NetworkSystem {
   public voicePrivacy: VoicePrivacySettings = normalizeVoicePrivacySettings(undefined);
   public ownerPlayerActivity: OwnerPlayerActivityRecord[] = [];
   public dailyRewardState: DailyRewardClientState | null = null;
+  public localProgression: PlayerProgressionSnapshot = buildProgressionSnapshot(MIN_PLAYER_LEVEL, 0);
+  public dailyTasksState: DailyTasksClientState | null = null;
 
   private listeners = new Map<NetworkEventType, ((event: NetworkEvent) => void)[]>();
   private reconnectAttempts = 0;
@@ -224,6 +248,10 @@ export class NetworkSystem {
     profile: {
       name: string;
       gender: 'male' | 'female';
+      faceShape?: string;
+      hairStyle?: string;
+      hairColor?: string;
+      skinTone?: string;
       positionX: number;
       positionY: number;
       facingDirection?: 'down' | 'left' | 'right' | 'up';
@@ -386,6 +414,10 @@ export class NetworkSystem {
           ? [...state.ownerPlayerActivity]
           : [];
         this.dailyRewardState = state.dailyReward ?? null;
+        if (state.progression) {
+          this.localProgression = { ...state.progression };
+        }
+        this.dailyTasksState = state.dailyTasks ?? null;
 
         // Hydrate remote players
         this.remotePlayers.clear();
@@ -395,6 +427,10 @@ export class NetworkSystem {
               id: p.playerId,
               name: p.playerName,
               gender: p.gender,
+              faceShape: normalizeFaceShape(p.faceShape, p.gender),
+              hairStyle: normalizeHairStyle(p.hairStyle, p.gender),
+              hairColor: normalizeHairColor(p.hairColor, p.gender),
+              skinTone: normalizeSkinTone(p.skinTone, p.gender),
               tileX: p.positionX,
               tileY: p.positionY,
               targetTileX: p.positionX,
@@ -423,6 +459,7 @@ export class NetworkSystem {
               acceptsVoiceCalls: p.acceptsVoiceCalls ?? true,
               isInVoiceCall: Boolean(p.isInVoiceCall),
               interiorHouseId: p.interiorHouseId ?? null,
+              level: typeof p.level === 'number' ? clampPlayerLevel(p.level) : MIN_PLAYER_LEVEL,
               color: p.color,
             });
           }
@@ -449,6 +486,10 @@ export class NetworkSystem {
             id: player.playerId,
             name: player.playerName,
             gender: player.gender,
+            faceShape: normalizeFaceShape(player.faceShape, player.gender),
+            hairStyle: normalizeHairStyle(player.hairStyle, player.gender),
+            hairColor: normalizeHairColor(player.hairColor, player.gender),
+            skinTone: normalizeSkinTone(player.skinTone, player.gender),
             tileX: player.positionX,
             tileY: player.positionY,
             targetTileX: player.positionX,
@@ -475,6 +516,7 @@ export class NetworkSystem {
             acceptsVoiceCalls: player.acceptsVoiceCalls ?? true,
             isInVoiceCall: Boolean(player.isInVoiceCall),
             interiorHouseId: player.interiorHouseId ?? null,
+            level: typeof player.level === 'number' ? clampPlayerLevel(player.level) : MIN_PLAYER_LEVEL,
             color: player.color,
           });
         }
@@ -968,6 +1010,55 @@ export class NetworkSystem {
         break;
       }
 
+      case 's:daily_tasks_state': {
+        this.dailyTasksState = msg.payload ?? null;
+        this.emit('daily_tasks_state', msg.payload);
+        break;
+      }
+
+      case 's:daily_task_claim_result': {
+        if (msg.payload?.tasksState) {
+          this.dailyTasksState = msg.payload.tasksState;
+        }
+        if (msg.payload?.progression) {
+          this.localProgression = { ...msg.payload.progression };
+        }
+        this.emit('daily_task_claim_result', msg.payload);
+        break;
+      }
+
+      case 's:progression_sync': {
+        if (msg.payload?.progression) {
+          this.localProgression = { ...msg.payload.progression };
+        }
+        if (msg.payload?.dailyTasks) {
+          this.dailyTasksState = msg.payload.dailyTasks;
+        }
+        this.emit('progression_sync', msg.payload);
+        break;
+      }
+
+      case 's:player_level_updated': {
+        const pid = msg.payload?.playerId;
+        const lv = typeof msg.payload?.level === 'number' ? clampPlayerLevel(msg.payload.level) : null;
+        if (pid && lv !== null) {
+          if (pid === this.localPlayerId) {
+            this.localProgression = buildProgressionSnapshot(lv, this.localProgression.exp);
+          } else {
+            const peer = this.remotePlayers.get(pid);
+            if (peer) {
+              peer.level = lv;
+            }
+          }
+          this.emit('player_level_updated', {
+            playerId: pid,
+            level: lv,
+            leveledUp: Boolean(msg.payload?.leveledUp),
+          });
+        }
+        break;
+      }
+
       case 's:house_enter_result': {
         if (msg.payload?.ok && Array.isArray(msg.payload?.occupants)) {
           for (const occ of msg.payload.occupants) {
@@ -1242,6 +1333,32 @@ export class NetworkSystem {
     this.send({
       type: 'c:daily_reward_claim',
       payload: { txId: cleanTxId },
+    });
+    return cleanTxId;
+  }
+
+  /**
+   * Request latest server-authoritative daily tasks (3 per player per Myanmar day UTC+06:30).
+   */
+  public requestDailyTasksState(): void {
+    if (!this.socket || this.socket.readyState !== WebSocket.OPEN) return;
+    this.send({
+      type: 'c:daily_tasks_get',
+      payload: {},
+    });
+  }
+
+  /**
+   * Claim a completed daily task reward (strictly server-verified: 200 Gold + scaled EXP).
+   */
+  public claimDailyTask(taskId: string, txId?: string): string {
+    const cleanTxId =
+      typeof txId === 'string' && txId.trim().length > 0
+        ? txId.trim()
+        : `dtask_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    this.send({
+      type: 'c:daily_task_claim',
+      payload: { taskId, txId: cleanTxId },
     });
     return cleanTxId;
   }

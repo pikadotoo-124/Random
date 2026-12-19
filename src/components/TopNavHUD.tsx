@@ -8,6 +8,7 @@ import {
   Backpack,
   ChevronLeft,
   ChevronRight,
+  ClipboardCheck,
   Gift,
   Hammer,
   Map as MapIcon,
@@ -19,6 +20,13 @@ import {
   UtensilsCrossed,
 } from 'lucide-react';
 import { ConnectionStatus } from '../game/multiplayer/types';
+import { DailyTasksClientState } from '../game/progression/dailyTasks';
+import {
+  PlayerProgressionSnapshot,
+  clampPlayerLevel,
+  formatLevelBadgeText,
+  getPrestigeTierSpec,
+} from '../game/progression/levelProgression';
 import { DailyRewardClientState } from '../game/rewards/dailyLoginReward';
 import { AtmosphereSnapshot } from '../game/systems/WorldAtmosphereSystem';
 import { PlayerProfile } from '../game/types';
@@ -40,6 +48,7 @@ interface TopNavHUDProps {
       | 'settings'
       | 'admin'
       | 'daily_reward'
+      | 'daily_tasks'
   ) => void;
   onZoomIn: () => void;
   onZoomOut: () => void;
@@ -50,6 +59,8 @@ interface TopNavHUDProps {
   unreadChatCount?: number;
   onToggleChat?: () => void;
   dailyRewardState?: DailyRewardClientState | null;
+  dailyTasksState?: DailyTasksClientState | null;
+  progression?: PlayerProgressionSnapshot | null;
   atmosphere?: AtmosphereSnapshot | null;
   isVerifiedOwner?: boolean;
   isHudExpanded: boolean;
@@ -85,6 +96,8 @@ export const TopNavHUD: React.FC<TopNavHUDProps> = ({
   unreadChatCount = 0,
   onToggleChat,
   dailyRewardState = null,
+  dailyTasksState = null,
+  progression = null,
   atmosphere = null,
   isVerifiedOwner = false,
   isHudExpanded,
@@ -94,6 +107,10 @@ export const TopNavHUD: React.FC<TopNavHUDProps> = ({
   const stopProp = (e: React.SyntheticEvent) => {
     e.stopPropagation();
   };
+  const displayLevel = clampPlayerLevel(progression?.level ?? playerProfile.level ?? 1);
+  const tierSpec = getPrestigeTierSpec(displayLevel);
+  const levelBadgeText = formatLevelBadgeText(displayLevel);
+  const claimableTasksCount = dailyTasksState?.claimableCount ?? 0;
 
   const statusDotClass =
     connectionStatus === 'connected'
@@ -129,6 +146,10 @@ export const TopNavHUD: React.FC<TopNavHUDProps> = ({
               <CharacterOutfitPreviewCanvas
                 gender={playerProfile.gender}
                 equipped={playerProfile.equippedClothing || {}}
+                faceShape={playerProfile.faceShape}
+                hairStyle={playerProfile.hairStyle}
+                hairColor={playerProfile.hairColor}
+                skinTone={playerProfile.skinTone}
                 className="w-8 h-11 object-cover object-top scale-125 pointer-events-none"
               />
               <span
@@ -136,9 +157,21 @@ export const TopNavHUD: React.FC<TopNavHUDProps> = ({
                 aria-hidden="true"
               />
             </div>
-            <span className="font-bold text-stone-100 text-xs sm:text-sm truncate max-w-[96px] sm:max-w-[150px] whitespace-nowrap">
-              {playerProfile.name}
-            </span>
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span
+                className="px-1.5 py-0.5 rounded-md text-[10px] font-mono font-extrabold border shrink-0 whitespace-nowrap leading-none"
+                style={{
+                  color: tierSpec.textHex,
+                  backgroundColor: tierSpec.bgRgba,
+                  borderColor: tierSpec.borderHex,
+                }}
+              >
+                {levelBadgeText}
+              </span>
+              <span className="font-bold text-stone-100 text-xs sm:text-sm truncate max-w-[82px] sm:max-w-[138px] whitespace-nowrap">
+                {playerProfile.name}
+              </span>
+            </div>
           </button>
 
           {atmosphere && (
@@ -237,6 +270,28 @@ export const TopNavHUD: React.FC<TopNavHUDProps> = ({
                 )}
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={() => onOpenModal('daily_tasks')}
+              aria-label="နေ့စဉ် တာဝန်များ"
+              title="နေ့စဉ် တာဝန်များ (Daily Tasks)"
+              data-testid="daily-tasks-hud-btn"
+              className={`relative w-8 h-8 flex items-center justify-center rounded-lg text-xs font-semibold transition cursor-pointer ${
+                claimableTasksCount > 0
+                  ? 'bg-emerald-500/18 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-500/28'
+                  : 'text-stone-200 hover:text-white hover:bg-[#2a241c]'
+              }`}
+            >
+              <ClipboardCheck size={15} className="shrink-0" />
+              {claimableTasksCount > 0 && (
+                <span
+                  data-testid="daily-tasks-red-dot"
+                  aria-hidden="true"
+                  className="absolute top-1 right-1 w-2 h-2 rounded-full bg-rose-500 ring-1 ring-[#181511]"
+                />
+              )}
+            </button>
 
             {dailyRewardState && !dailyRewardState.isCompleted && dailyRewardState.shouldShowIcon && (
               <button

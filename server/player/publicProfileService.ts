@@ -4,6 +4,12 @@
  */
 
 import { PlayerPresenceState } from '../../src/game/multiplayer/types';
+import {
+  normalizeFaceShape,
+  normalizeHairColor,
+  normalizeHairStyle,
+  normalizeSkinTone,
+} from '../../src/game/data/AppearanceCatalog';
 import { ClothingSystem } from '../../src/game/systems/ClothingSystem';
 import {
   buildVerifiedCollections,
@@ -22,6 +28,16 @@ import {
   DOStorageAdapter,
   getPlayerSaveStorageKey,
 } from '../save/playerSaveFoundation';
+import {
+  getPlayerProgressionStorageKey,
+  PlayerProgressionRecord,
+} from '../progression/dailyTaskAndLevelService';
+import {
+  clampPlayerLevel,
+  MAX_PLAYER_LEVEL,
+  MIN_PLAYER_LEVEL,
+  PRE_GRANTED_LEVEL_100_ACCOUNTS,
+} from '../../src/game/progression/levelProgression';
 
 const VALID_TARGET_UID_REGEX = /^[a-zA-Z0-9_\-:.]{1,128}$/;
 
@@ -121,11 +137,50 @@ export async function buildServerVerifiedPublicProfile(params: {
       ? Boolean(onlinePlayer.acceptsVoiceCalls)
       : effectivePrivacy.allowIncomingCalls;
 
+  let level = PRE_GRANTED_LEVEL_100_ACCOUNTS[targetUid] ? MAX_PLAYER_LEVEL : MIN_PLAYER_LEVEL;
+  if (typeof onlinePlayer?.level === 'number' && Number.isFinite(onlinePlayer.level)) {
+    level = clampPlayerLevel(onlinePlayer.level);
+  }
+  if (params.storage) {
+    try {
+      const progRec = await params.storage.get<PlayerProgressionRecord | undefined>(
+        getPlayerProgressionStorageKey(targetUid)
+      );
+      if (progRec && progRec.uid === targetUid && typeof progRec.level === 'number') {
+        level = clampPlayerLevel(progRec.level);
+      }
+    } catch {
+      // Ignore storage read failure and use online/fallback level
+    }
+  }
+
+  const faceShape = normalizeFaceShape(
+    onlinePlayer?.faceShape ?? doRecord?.player?.faceShape,
+    gender
+  );
+  const hairStyle = normalizeHairStyle(
+    onlinePlayer?.hairStyle ?? doRecord?.player?.hairStyle,
+    gender
+  );
+  const hairColor = normalizeHairColor(
+    onlinePlayer?.hairColor ?? doRecord?.player?.hairColor,
+    gender
+  );
+  const skinTone = normalizeSkinTone(
+    onlinePlayer?.skinTone ?? doRecord?.player?.skinTone,
+    gender
+  );
+
   // Construct strictly stripped public DTO (whitelist only)
   const profile: PublicPlayerProfile = {
     targetId: targetUid,
     displayName,
     gender,
+    faceShape,
+    hairStyle,
+    hairColor,
+    skinTone,
+    level,
     isOnline: Boolean(onlinePlayer),
     isInVoiceCall: Boolean(
       onlinePlayer && params.isTargetInVoiceCall && !effectivePrivacy.hideActiveCallStatus

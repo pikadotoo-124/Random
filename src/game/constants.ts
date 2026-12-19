@@ -79,6 +79,15 @@ export const MOVEMENT_SPEEDS: Record<MovementMode, number> = {
 export const DEFAULT_MOVEMENT_MODE: MovementMode = 'WALK';
 
 /**
+ * Step 84: High-definition 3x character & clothing spritesheet contract
+ * (96x132 per frame rendered at scale 1/3 => exact 32x44 logical world footprint).
+ */
+export const CHARACTER_SPRITE_RES_MULTIPLIER = 3;
+export const CHARACTER_FRAME_WIDTH = 32 * CHARACTER_SPRITE_RES_MULTIPLIER;
+export const CHARACTER_FRAME_HEIGHT = 44 * CHARACTER_SPRITE_RES_MULTIPLIER;
+export const CHARACTER_WORLD_SCALE = 1 / CHARACTER_SPRITE_RES_MULTIPLIER;
+
+/**
  * Guaranteed non-purchasable, non-sellable, non-discardable starter equipment.
  */
 export const STARTER_TOOLS: readonly ItemId[] = ['axe_basic', 'pickaxe_basic', 'scythe_basic'];
@@ -137,11 +146,11 @@ export const CLOTHING_SLOT_INFO: Record<
 };
 
 /**
- * Aunty Gyi Boutique Starter Catalog (6 categories × 2 items = 12 items).
- * Prices tuned cleanly to Random City Gold Economy (25g starter, 120g cottage).
+ * Aunty Gyi Boutique Expanded Catalog (28 items across 6 categories).
+ * Preserves all 12 original starter items, IDs, slots, and gold prices intact.
  */
 export const AUNTY_GYI_CATALOG: readonly ClothingItemDefinition[] = [
-  // 1. Suits (2 items)
+  // 1. Suits (5 items)
   {
     itemId: 'suit_noble_coat',
     displayName: 'City Heritage Coat',
@@ -166,8 +175,44 @@ export const AUNTY_GYI_CATALOG: readonly ClothingItemDefinition[] = [
     spriteRef: 'cloth_suit_rose_dress',
     equipmentSlot: 'suit',
   },
+  {
+    itemId: 'suit_emerald_blazer',
+    displayName: 'Emerald Town Blazer',
+    displayNameMy: 'မြစိမ်းမြို့တော်ဘလေဇာ',
+    description: 'ခေတ်မီသပ်ရပ်သော မြစိမ်းရောင် ကုတ်အင်္ကျီနှင့် ဘောင်းဘီဝတ်စုံ',
+    category: 'suits',
+    applicableGender: 'both',
+    goldPrice: 105,
+    icon: '🧥',
+    spriteRef: 'cloth_suit_emerald_blazer',
+    equipmentSlot: 'suit',
+  },
+  {
+    itemId: 'suit_sunflower_sundress',
+    displayName: 'Sunflower Meadow Dress',
+    displayNameMy: 'နေကြာဥယျာဉ်ဂါဝန်',
+    description: 'နွေဦးနေရောင်နှင့် လိုက်ဖက်သော အဝါရောင်ပန်းပွင့်ဂါဝန်လှလှ',
+    category: 'suits',
+    applicableGender: 'female',
+    goldPrice: 85,
+    icon: '🌻',
+    spriteRef: 'cloth_suit_sunflower_sundress',
+    equipmentSlot: 'suit',
+  },
+  {
+    itemId: 'suit_autumn_trench',
+    displayName: 'Autumn Traveler Trench',
+    displayNameMy: 'ခရီးသွားကုတ်ရှည်ဝတ်စုံ',
+    description: 'သားရေခါးပတ်ပါ နွေးထွေးကျော့ရှင်းသည့် ကာကီရောင် ကုတ်ရှည်',
+    category: 'suits',
+    applicableGender: 'both',
+    goldPrice: 115,
+    icon: '🧥',
+    spriteRef: 'cloth_suit_autumn_trench',
+    equipmentSlot: 'suit',
+  },
 
-  // 2. Hats (2 items)
+  // 2. Hats (5 items)
   {
     itemId: 'hat_straw_sun',
     displayName: 'Straw Sun Hat',
@@ -192,8 +237,44 @@ export const AUNTY_GYI_CATALOG: readonly ClothingItemDefinition[] = [
     spriteRef: 'cloth_hat_plum_beret',
     equipmentSlot: 'hat',
   },
+  {
+    itemId: 'hat_moss_flatcap',
+    displayName: 'Forest Moss Flatcap',
+    displayNameMy: 'သံလွင်စိမ်းဦးထုပ်ပြား',
+    description: 'သိုးမွှေးသား နူးညံ့သည့် ဂန္ထဝင် အစိမ်းရင့် Flatcap ဦးထုပ်',
+    category: 'hats',
+    applicableGender: 'both',
+    goldPrice: 42,
+    icon: '🧢',
+    spriteRef: 'cloth_hat_moss_flatcap',
+    equipmentSlot: 'hat',
+  },
+  {
+    itemId: 'hat_cream_beanie',
+    displayName: 'Cream Knit Beanie',
+    displayNameMy: 'နို့နှစ်ရောင်သိုးမွှေးဦးထုပ်',
+    description: 'ဆောင်းညအေးအေးများအတွက် နွေးထွေးနူးညံ့သော သိုးမွှေးဦးထုပ်',
+    category: 'hats',
+    applicableGender: 'both',
+    goldPrice: 36,
+    icon: '🧶',
+    spriteRef: 'cloth_hat_cream_beanie',
+    equipmentSlot: 'hat',
+  },
+  {
+    itemId: 'hat_daisy_headband',
+    displayName: 'Daisy Garden Ribbon',
+    displayNameMy: 'ဒေစီပန်းဘီးကုတ်',
+    description: 'ဒေစီပန်းဖြူပွင့်လေးများ စီချယ်ထားသော ဆံပင်အလှဆင်ဘီးကုတ်',
+    category: 'hats',
+    applicableGender: 'female',
+    goldPrice: 38,
+    icon: '🌼',
+    spriteRef: 'cloth_hat_daisy_headband',
+    equipmentSlot: 'hat',
+  },
 
-  // 3. Shoes (2 items)
+  // 3. Shoes (4 items)
   {
     itemId: 'shoes_leather_boots',
     displayName: 'Trail Leather Boots',
@@ -218,8 +299,32 @@ export const AUNTY_GYI_CATALOG: readonly ClothingItemDefinition[] = [
     spriteRef: 'cloth_shoes_sky_sneakers',
     equipmentSlot: 'shoes',
   },
+  {
+    itemId: 'shoes_espresso_loafers',
+    displayName: 'Espresso Penny Loafers',
+    displayNameMy: 'ကော်ဖီရောင်ရှူးဖိနပ်',
+    description: 'သပ်ရပ်ခမ်းနားသော အညိုရင့် သားရေ Loafer ဖိနပ်',
+    category: 'shoes',
+    applicableGender: 'both',
+    goldPrice: 44,
+    icon: '👞',
+    spriteRef: 'cloth_shoes_espresso_loafers',
+    equipmentSlot: 'shoes',
+  },
+  {
+    itemId: 'shoes_ivory_maryjanes',
+    displayName: 'Ivory Blossom Flats',
+    displayNameMy: 'ဆင်စွယ်ရောင်ပွဲတက်ဖိနပ်',
+    description: 'ပုလဲသီးကြိုးလေးပါ ချစ်စဖွယ် ဆင်စွယ်ရောင် ဖိနပ်ပါး',
+    category: 'shoes',
+    applicableGender: 'female',
+    goldPrice: 42,
+    icon: '🩰',
+    spriteRef: 'cloth_shoes_ivory_maryjanes',
+    equipmentSlot: 'shoes',
+  },
 
-  // 4. T-Shirts (2 items)
+  // 4. T-Shirts (5 items)
   {
     itemId: 'tshirt_coral_sunset',
     displayName: 'Coral Sunset Tee',
@@ -244,8 +349,44 @@ export const AUNTY_GYI_CATALOG: readonly ClothingItemDefinition[] = [
     spriteRef: 'cloth_tshirt_mint_breeze',
     equipmentSlot: 'tshirt',
   },
+  {
+    itemId: 'tshirt_cream_cardigan',
+    displayName: 'Cream Knit Cardigan',
+    displayNameMy: 'မလိုင်ရောင်ကာဒီဂန်',
+    description: 'အတွင်းအင်္ကျီနှင့် တွဲဝတ်ရန် နူးညံ့သော ဆွယ်တာကာဒီဂန်',
+    category: 'tshirts',
+    applicableGender: 'both',
+    goldPrice: 48,
+    icon: '🧶',
+    spriteRef: 'cloth_tshirt_cream_cardigan',
+    equipmentSlot: 'tshirt',
+  },
+  {
+    itemId: 'tshirt_indigo_workshirt',
+    displayName: 'Indigo Field Shirt',
+    displayNameMy: 'မဲနယ်ရောင်ရှပ်အင်္ကျီ',
+    description: 'လက်ခေါက်တင်ထားသော သပ်ရပ်သည့် ချည်သားအိတ်ကပ်ရှပ်',
+    category: 'tshirts',
+    applicableGender: 'both',
+    goldPrice: 40,
+    icon: '👔',
+    spriteRef: 'cloth_tshirt_indigo_workshirt',
+    equipmentSlot: 'tshirt',
+  },
+  {
+    itemId: 'tshirt_blossom_blouse',
+    displayName: 'Cherry Blossom Blouse',
+    displayNameMy: 'ချယ်ရီပန်းဘလောက်စ်',
+    description: 'လည်စည်းဖဲပြားပါ ပန်းနုရောင် ချယ်ရီဘလောက်စ်အင်္ကျီ',
+    category: 'tshirts',
+    applicableGender: 'female',
+    goldPrice: 45,
+    icon: '👚',
+    spriteRef: 'cloth_tshirt_blossom_blouse',
+    equipmentSlot: 'tshirt',
+  },
 
-  // 5. Pants (2 items)
+  // 5. Pants (5 items)
   {
     itemId: 'pants_classic_denim',
     displayName: 'Classic Denim Jeans',
@@ -270,8 +411,44 @@ export const AUNTY_GYI_CATALOG: readonly ClothingItemDefinition[] = [
     spriteRef: 'cloth_pants_olive_chino',
     equipmentSlot: 'pants',
   },
+  {
+    itemId: 'pants_charcoal_slacks',
+    displayName: 'Charcoal City Slacks',
+    displayNameMy: 'မီးခိုးရင့်ဘောင်းဘီရှည်',
+    description: 'ဘလေဇာနှင့် ရှပ်အင်္ကျီများနှင့် တွဲဖက်ဝတ်ဆင်ရန် စမတ်ကျသောဘောင်းဘီ',
+    category: 'pants',
+    applicableGender: 'both',
+    goldPrice: 44,
+    icon: '👖',
+    spriteRef: 'cloth_pants_charcoal_slacks',
+    equipmentSlot: 'pants',
+  },
+  {
+    itemId: 'pants_khaki_shorts',
+    displayName: 'Summer Khaki Shorts',
+    displayNameMy: 'ကာကီဘောင်းဘီတို',
+    description: 'နွေရာသီခရီးထွက်ရန် ပေါ့ပါးအေးမြသော ဒူးဖုံးဘောင်းဘီတို',
+    category: 'pants',
+    applicableGender: 'both',
+    goldPrice: 34,
+    icon: '🩳',
+    spriteRef: 'cloth_pants_khaki_shorts',
+    equipmentSlot: 'pants',
+  },
+  {
+    itemId: 'pants_pleated_skirt',
+    displayName: 'Navy Pleated Skirt',
+    displayNameMy: 'နက်ပြာရောင်အတွန့်စကတ်',
+    description: 'ခါးစည်းသပ်ရပ်ပြီး အတွန့်လှလှပါဝင်သော နက်ပြာရောင်စကတ်',
+    category: 'pants',
+    applicableGender: 'female',
+    goldPrice: 42,
+    icon: '👗',
+    spriteRef: 'cloth_pants_pleated_skirt',
+    equipmentSlot: 'pants',
+  },
 
-  // 6. Accessories (2 items)
+  // 6. Accessories (4 items)
   {
     itemId: 'acc_crimson_scarf',
     displayName: 'Cozy Crimson Scarf',
@@ -294,6 +471,30 @@ export const AUNTY_GYI_CATALOG: readonly ClothingItemDefinition[] = [
     goldPrice: 42,
     icon: '👜',
     spriteRef: 'cloth_acc_satchel_bag',
+    equipmentSlot: 'accessory',
+  },
+  {
+    itemId: 'acc_amber_backpack',
+    displayName: 'Explorer Canvas Pack',
+    displayNameMy: 'စွန့်စားသူကျောပိုးအိတ်',
+    description: 'သားရေကြိုးပတ်ပါ တောတောင်ခရီးသွား ကျောပိုးအိတ်',
+    category: 'accessories',
+    applicableGender: 'both',
+    goldPrice: 54,
+    icon: '🎒',
+    spriteRef: 'cloth_acc_amber_backpack',
+    equipmentSlot: 'accessory',
+  },
+  {
+    itemId: 'acc_floral_ribbon',
+    displayName: 'Golden Bow Necktie',
+    displayNameMy: 'ရွှေဖဲကြိုးလည်စည်း',
+    description: 'ပွဲတက်ဝတ်စုံနှင့် တီရှပ်များတွင် အလှဆင်နိုင်သည့် ဖဲကြိုးလည်စည်း',
+    category: 'accessories',
+    applicableGender: 'both',
+    goldPrice: 30,
+    icon: '🎀',
+    spriteRef: 'cloth_acc_floral_ribbon',
     equipmentSlot: 'accessory',
   },
 ] as const;
