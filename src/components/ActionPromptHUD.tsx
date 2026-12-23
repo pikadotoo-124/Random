@@ -57,6 +57,7 @@ interface ActionPromptHUDProps {
   isOverlayOpen?: boolean;
   isInsideHouse?: boolean;
   isHudExpanded?: boolean;
+  isContextualHudVisible?: boolean;
   hasActiveWaterPrompt?: boolean;
   playerScreenAnchor?: PlayerScreenAnchor | null;
   enteredZoneBanner?: { name: string; color: string } | null;
@@ -78,6 +79,7 @@ export const ActionPromptHUD: React.FC<ActionPromptHUDProps> = ({
   isOverlayOpen = false,
   isInsideHouse = false,
   isHudExpanded = true,
+  isContextualHudVisible = true,
   hasActiveWaterPrompt = false,
   playerScreenAnchor = null,
   enteredZoneBanner = null,
@@ -164,7 +166,8 @@ export const ActionPromptHUD: React.FC<ActionPromptHUDProps> = ({
   };
 
   const shouldShowContextPill = Boolean(
-    prompt &&
+    isContextualHudVisible &&
+      prompt &&
       !isBuildMode &&
       !isOverlayOpen &&
       !fishingState?.active &&
@@ -186,7 +189,7 @@ export const ActionPromptHUD: React.FC<ActionPromptHUDProps> = ({
     : null;
 
   const showEnteredZoneBanner = Boolean(
-    enteredZoneBanner && !isInsideHouse && !isBuildMode && !isOverlayOpen
+    isContextualHudVisible && enteredZoneBanner && !isInsideHouse && !isBuildMode && !isOverlayOpen
   );
   const bannerTopClass = isInsideHouse
     ? isHudExpanded
@@ -203,7 +206,7 @@ export const ActionPromptHUD: React.FC<ActionPromptHUDProps> = ({
   return (
     <>
       {/* 1. One-time gentle onboarding toast at game start */}
-      {showOnboarding && !isBuildMode && !isOverlayOpen && (
+      {isContextualHudVisible && showOnboarding && !isBuildMode && !isOverlayOpen && (
         <div
           className={`fixed ${bannerTopClass} left-1/2 -translate-x-1/2 z-20 pointer-events-auto max-w-sm w-[92%]`}
           onTouchStart={(e) => e.stopPropagation()}
@@ -246,7 +249,7 @@ export const ActionPromptHUD: React.FC<ActionPromptHUDProps> = ({
       )}
 
       {/* 1C. Non-intrusive Interactive Gameplay & Direction Guidance */}
-      {merchantGuide?.active && !isBuildMode && !isOverlayOpen && (
+      {isContextualHudVisible && merchantGuide?.active && !isBuildMode && !isOverlayOpen && (
         <div
           className={`fixed ${guideTopClass} left-1/2 -translate-x-1/2 z-20 pointer-events-auto max-w-sm w-[92%]`}
           onTouchStart={(e) => e.stopPropagation()}

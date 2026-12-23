@@ -426,9 +426,11 @@ export function canSellAnimalOnce(
 }
 
 /**
- * 3 Distinct Livestock Merchants placed on verified open dry grass along the Grand Ranch Main Road.
- * - Zero overlap with RANCH_PLOTS, main roads, trails, water, cliffs, or existing Town/Farm NPCs.
- * - Facing south ('down') toward the Grand Ranch Main Road (y = -12..-10).
+ * 3 Distinct Livestock Merchants consolidated into the Step 92 Central Livestock Market
+ * on verified open dry grass directly north of the Grand Ranch Main Road (y = -10).
+ * - Horseshoe courtyard arrangement (NOT a straight line on the road).
+ * - Zero overlap with RANCH_PLOTS, main roads, trails, water, cliffs, or Town/Farm NPCs.
+ * - Existing IDs, npcKeys, names, prices, and economy configs are 100% preserved.
  */
 export const LIVESTOCK_MERCHANTS: LivestockMerchantDef[] = [
   {
@@ -439,8 +441,8 @@ export const LIVESTOCK_MERCHANTS: LivestockMerchantDef[] = [
     title: 'Swine & Livestock Dealer',
     categoryLabel: 'Pigs & Swine',
     animalType: 'pig',
-    tileX: 45,
-    tileY: -13,
+    tileX: 43,
+    tileY: -12,
     facing: 'down',
     accentColor: '#c26b5c',
     greeting:
@@ -455,7 +457,7 @@ export const LIVESTOCK_MERCHANTS: LivestockMerchantDef[] = [
     title: 'Dairy Cattle Specialist',
     categoryLabel: 'Cows & Dairy',
     animalType: 'cow',
-    tileX: 69,
+    tileX: 49,
     tileY: -13,
     facing: 'down',
     accentColor: '#4e7999',
@@ -471,8 +473,8 @@ export const LIVESTOCK_MERCHANTS: LivestockMerchantDef[] = [
     title: 'Poultry & Hatchery Keeper',
     categoryLabel: 'Chickens & Poultry',
     animalType: 'chicken',
-    tileX: 80,
-    tileY: -13,
+    tileX: 55,
+    tileY: -12,
     facing: 'down',
     accentColor: '#d98a2b',
     greeting:

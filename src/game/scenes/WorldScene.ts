@@ -56,10 +56,23 @@ import {
 } from '../data/RanchPlots';
 import { LIVESTOCK_MERCHANTS } from '../data/LivestockEconomy';
 import {
+  CENTRAL_LIVESTOCK_MARKET_BOUNDS,
+  CENTRAL_MARKET_COURTYARD_TILES,
+  CENTRAL_MARKET_DECOR_PROPS,
+  CENTRAL_MARKET_STALLS,
+  MARKET_DISPLAY_ANIMALS,
+  evaluateMarketDisplayAnimalPose,
+  isTileInMarketDisplayPen,
+  type MarketDisplayAnimalDef,
+} from '../data/CentralLivestockMarket';
+import {
   RANCH_BUILDING_CATALOG,
   isTileBlockedByRanchBuilding,
 } from '../data/RanchBuildings';
-import { resolveAnimalFrameIndex } from '../textures/RanchArtRenderer';
+import {
+  RANCH_BUILDING_SPRITE_METRICS,
+  resolveAnimalFrameIndex,
+} from '../textures/RanchArtRenderer';
 import type {
   LivestockKind,
   LivestockMerchantDef,
@@ -323,6 +336,7 @@ export class WorldScene extends Phaser.Scene {
   private ranchPlotSignSprites: Map<string, Phaser.GameObjects.Sprite> = new Map();
   private ranchPlotSignShadows: Map<string, Phaser.GameObjects.Image> = new Map();
   private ranchPlotSignLabels: Map<string, Phaser.GameObjects.Text> = new Map();
+  public contextualHudVisible = true;
   // Step 88: Ranch Buildings & Living Animal Motion Visuals
   private ranchBuildingVisuals: Map<
     string,
@@ -349,6 +363,17 @@ export class WorldScene extends Phaser.Scene {
       targetY: number;
       facing: 'left' | 'right';
       activity: RanchAnimalActivity;
+      sprite: Phaser.GameObjects.Sprite;
+      shadow: Phaser.GameObjects.Image;
+      lastFrameIdx: number;
+      lastAnimAt: number;
+    }
+  > = new Map();
+  // Step 92: Strictly client-local decorative Market Display Animals (never owned, never synced)
+  private marketDisplayAnimalVisuals: Map<
+    string,
+    {
+      def: MarketDisplayAnimalDef;
       sprite: Phaser.GameObjects.Sprite;
       shadow: Phaser.GameObjects.Image;
       lastFrameIdx: number;
@@ -1321,6 +1346,7 @@ export class WorldScene extends Phaser.Scene {
     this.ranchPlotSignLabels.clear();
     this.ranchBuildingVisuals.clear();
     this.ranchAnimalVisuals.clear();
+    this.marketDisplayAnimalVisuals.clear();
     this.playgroundAnimatedParts.clear();
     this.buildingSignLabels.clear();
     this.buildingLampOverlays.clear();
@@ -2223,6 +2249,30 @@ export class WorldScene extends Phaser.Scene {
     this.renderRanchPlotOwnershipOverlays();
   }
 
+  public setContextualHudVisible(visible: boolean): void {
+    const next = Boolean(visible);
+    if (this.contextualHudVisible === next) return;
+    this.contextualHudVisible = next;
+    this.renderRanchPlotOwnershipOverlays();
+    this.renderFarmPlotOwnershipOverlays();
+    this.renderLandParcelOwnershipOverlays();
+    this.updateRanchBuildingCulling();
+    for (const badge of this.farmPlotLabels.values()) {
+      badge.setVisible(next);
+    }
+    for (const signLabel of this.buildingSignLabels.values()) {
+      signLabel.setVisible(next);
+    }
+    if (!next) {
+      for (const w of this.serverWildlifeVisuals.values()) {
+        w.cueText?.setVisible(false);
+        w.hpBg?.setVisible(false);
+        w.hpFill?.setVisible(false);
+      }
+    }
+    this.forceCullNextFrame = true;
+  }
+
   public renderRanchPlotOwnershipOverlays(): void {
     if (!this.ranchPlotOverlayGfx || !this.add) return;
 
@@ -2234,6 +2284,24 @@ export class WorldScene extends Phaser.Scene {
       const owner = ranchMap[plot.id];
       const isOwned = Boolean(owner && owner.status === 'owned');
       const isMine = Boolean(isOwned && effectiveUid && owner?.ownerId === effectiveUid);
+
+      if (!this.contextualHudVisible) {
+        const signSprite = this.ranchPlotSignSprites.get(plot.id);
+        if (signSprite) {
+          const nextTex = isOwned ? 'obj_land_parcel_sign_owned' : 'obj_land_parcel_sign_sale';
+          if (signSprite.texture?.key !== nextTex && this.textures.exists(nextTex)) {
+            signSprite.setTexture(nextTex);
+          }
+          signSprite.clearTint();
+          signSprite.setVisible(true);
+        }
+        const signShadow = this.ranchPlotSignShadows.get(plot.id);
+        if (signShadow) signShadow.setVisible(true);
+        const signLabel = this.ranchPlotSignLabels.get(plot.id);
+        if (signLabel) signLabel.setVisible(false);
+        this.mapSystem.setProtectedProp(plot.signTile.x, plot.signTile.y, true);
+        continue;
+      }
 
       // Cozy countryside tones — subtle warm meadow gold (available), gentle emerald (mine), calm sky (other owner)
       const borderCol = isMine ? 0x22c55e : isOwned ? 0x38bdf8 : 0xd9a05b;
@@ -2315,6 +2383,10 @@ export class WorldScene extends Phaser.Scene {
     if (!this.landParcelOverlayGfx || !this.add) return;
 
     this.landParcelOverlayGfx.clear();
+    if (!this.contextualHudVisible) {
+      this.forceCullNextFrame = true;
+      return;
+    }
     const effectiveUid = this.networkSystem?.localPlayerId || '';
     const parcelsMap = this.buildingSystem?.landParcels || {};
     const isBuilding = Boolean(this.buildModeType);
@@ -2422,6 +2494,10 @@ export class WorldScene extends Phaser.Scene {
     if (!this.farmPlotOverlayGfx || !this.add) return;
 
     this.farmPlotOverlayGfx.clear();
+    if (!this.contextualHudVisible) {
+      this.forceCullNextFrame = true;
+      return;
+    }
     const effectiveUid = this.networkSystem?.localPlayerId || this.playerProfile?.name;
     const ownersMap = this.buildingSystem?.farmPlotOwners || {};
     const waterMap = this.networkSystem?.farmPlotWaterState || {};
@@ -3384,7 +3460,10 @@ export class WorldScene extends Phaser.Scene {
     }
     this.renderLandParcelOwnershipOverlays();
 
-    // Step 87: Northern Ranch Zone Livestock Merchants (open dry grass along Grand Ranch Main Road)
+    // Step 92: Central Livestock Market Pavilion, Stalls, Layered Display Pens & Props
+    this.buildCentralLivestockMarket();
+
+    // Step 87/92: Consolidated Livestock Merchants under their dedicated Central Market stalls
     for (const merchant of LIVESTOCK_MERCHANTS) {
       spawnTownNpc(
         merchant.tileX,
@@ -3443,7 +3522,7 @@ export class WorldScene extends Phaser.Scene {
         .setDepth((sx + sy) * 100 + 48)
         .setAlign('center');
       this.ranchPlotSignLabels.set(plot.id, label);
-      this.registerStaticCulled(label, sp.x, sp.y - 22, 'world');
+      this.registerStaticCulled(label, sp.x, sp.y - 22, 'world', () => this.contextualHudVisible);
     }
     this.renderRanchPlotOwnershipOverlays();
     this.syncRanchBuildings();
@@ -4273,7 +4352,8 @@ export class WorldScene extends Phaser.Scene {
             }
           )
             .setOrigin(0.5, 1)
-            .setDepth(Math.max(renderDepth + 15, 25033));
+            .setDepth(Math.max(renderDepth + 15, 25033))
+            .setVisible(this.contextualHudVisible);
           this.buildingSignLabels.set(b.id, label);
         }
       };
@@ -4464,7 +4544,7 @@ export class WorldScene extends Phaser.Scene {
 
     for (const badge of this.farmPlotLabels.values()) {
       activeCount++;
-      const inView = WorldScene.isPointInPaddedView(badge.x, badge.y, vx, vy, vr, vb, tallPad);
+      const inView = this.contextualHudVisible && WorldScene.isPointInPaddedView(badge.x, badge.y, vx, vy, vr, vb, tallPad);
       if (badge.visible !== inView) badge.setVisible(inView);
       if (inView) visibleCount++;
     }
@@ -4498,7 +4578,8 @@ export class WorldScene extends Phaser.Scene {
       if (inView) visibleCount++;
 
       const signLabel = this.buildingSignLabels.get(id);
-      if (signLabel && signLabel.visible !== inView) signLabel.setVisible(inView);
+      const showSignLabel = inView && this.contextualHudVisible;
+      if (signLabel && signLabel.visible !== showSignLabel) signLabel.setVisible(showSignLabel);
       const lampOverlay = this.buildingLampOverlays.get(id);
       if (lampOverlay && lampOverlay.visible !== inView) lampOverlay.setVisible(inView);
       const mailBadge = this.buildingMailBadges.get(id);
@@ -8520,6 +8601,10 @@ export class WorldScene extends Phaser.Scene {
         }
       }
     }
+    // Step 92: Keep players naturally outside fenced Central Livestock Market display pens
+    if (isTileInMarketDisplayPen(tx, ty)) {
+      return false;
+    }
     return true;
   }
 
@@ -9333,6 +9418,7 @@ export class WorldScene extends Phaser.Scene {
     this.updateServerWildlifeVisuals(time, dt);
     this.updateRanchBuildingCulling();
     this.updateRanchAnimalVisuals(time, dt);
+    this.updateMarketDisplayAnimals(time);
     this.updateNightMushroomVisuals(time);
     this.updateCropVisualAnimations(time);
 
@@ -11108,6 +11194,7 @@ export class WorldScene extends Phaser.Scene {
       const centerTx = record.tileX + record.width * 0.5;
       const centerTy = record.tileY + record.height * 0.5;
       const wp = MapSystem.tileToWorld(centerTx, centerTy);
+      const metrics = RANCH_BUILDING_SPRITE_METRICS[record.type] || RANCH_BUILDING_SPRITE_METRICS.chicken_coop;
       const worldX = wp.x;
       const worldY = wp.y + 18;
       const depthBase = (centerTx + centerTy) * 100;
@@ -11124,36 +11211,40 @@ export class WorldScene extends Phaser.Scene {
         existing.worldX = worldX;
         existing.worldY = worldY;
         existing.sprite.setPosition(worldX, worldY);
+        existing.sprite.setOrigin(metrics.originX, metrics.originY);
+        existing.sprite.setScale(metrics.scale);
         existing.sprite.setDepth(depthBase + 38);
-        existing.shadow.setPosition(worldX + 2, worldY - 4);
-        existing.shadow.setDepth(depthBase + 18);
-        existing.label.setPosition(Math.round(worldX), Math.round(worldY - (record.type === 'cow_barn' ? 116 : 86)));
+        // Subtle ambient contact tint only (directional sunlight shadow is baked cleanly into Step 92 artwork)
+        existing.shadow.setPosition(worldX + 6, worldY + 4);
+        existing.shadow.setDepth(depthBase + 12);
+        existing.shadow.setAlpha(this.qualityProfile.shadowMode === 'minimal' ? 0 : 0.12);
+        existing.label.setPosition(Math.round(worldX), Math.round(worldY - metrics.labelOffsetY));
         existing.label.setDepth(depthBase + 48);
         existing.label.setText(labelText);
         existing.label.setColor(isMine ? '#bbf7d0' : '#fef3c7');
         continue;
       }
 
-      const shadowScaleX = record.type === 'cow_barn' ? 2.85 : record.type === 'pig_pen' ? 2.3 : 1.95;
-      const shadowScaleY = record.type === 'cow_barn' ? 1.5 : record.type === 'pig_pen' ? 1.25 : 1.05;
+      const shadowScaleX = record.type === 'cow_barn' ? 2.4 : record.type === 'pig_pen' ? 2.0 : 1.7;
+      const shadowScaleY = record.type === 'cow_barn' ? 1.1 : record.type === 'pig_pen' ? 0.92 : 0.8;
       const shadow = this.add
-        .image(worldX + 2, worldY - 4, 'shadow_soft')
+        .image(worldX + 6, worldY + 4, 'shadow_soft')
         .setOrigin(0.5, 0.5)
         .setScale(shadowScaleX, shadowScaleY)
-        .setAlpha(this.qualityProfile.shadowMode === 'minimal' ? 0.16 : 0.34)
-        .setDepth(depthBase + 18);
+        .setAlpha(this.qualityProfile.shadowMode === 'minimal' ? 0 : 0.12)
+        .setDepth(depthBase + 12);
 
       const texKey = this.textures.exists(spec.textureKey) ? spec.textureKey : 'obj_land_parcel_sign_owned';
       const sprite = this.add
         .sprite(worldX, worldY, texKey)
-        .setOrigin(0.5, 0.85)
-        .setScale(record.type === 'cow_barn' ? 0.82 : record.type === 'pig_pen' ? 0.78 : 0.76)
+        .setOrigin(metrics.originX, metrics.originY)
+        .setScale(metrics.scale)
         .setDepth(depthBase + 38);
 
       const label = createCrispWorldText(
         this,
         Math.round(worldX),
-        Math.round(worldY - (record.type === 'cow_barn' ? 116 : 86)),
+        Math.round(worldY - metrics.labelOffsetY),
         labelText,
         'farmPlot',
         {
@@ -11186,6 +11277,275 @@ export class WorldScene extends Phaser.Scene {
     this.updateRanchBuildingCulling();
   }
 
+  /**
+   * Step 92: Builds the Central Livestock Market environment (protected open meadow,
+   * soft feathered courtyard stepping paths, 3 timber stalls/pavilion, layered fenced
+   * display pens, warm lantern glows, and strictly isolated client-local display animals).
+   */
+  private buildCentralLivestockMarket(): void {
+    if (!this.add || !this.textures) return;
+
+    // 1. Protect the entire Central Livestock Market footprint from random trees/rocks/flora
+    for (let ty = CENTRAL_LIVESTOCK_MARKET_BOUNDS.minY; ty <= CENTRAL_LIVESTOCK_MARKET_BOUNDS.maxY; ty++) {
+      for (let tx = CENTRAL_LIVESTOCK_MARKET_BOUNDS.minX; tx <= CENTRAL_LIVESTOCK_MARKET_BOUNDS.maxX; tx++) {
+        this.mapSystem.setProtectedProp(tx, ty, true);
+      }
+    }
+
+    // 2. Soft feathered packed-earth courtyard walkway connecting Grand Ranch Main Road to stalls
+    const courtGfx = this.add.graphics();
+    courtGfx.setDepth(215);
+    for (const ct of CENTRAL_MARKET_COURTYARD_TILES) {
+      const p = MapSystem.tileToWorld(ct.tx, ct.ty);
+      courtGfx.fillStyle(0xb99d73, 0.34);
+      courtGfx.fillEllipse(p.x, p.y + 16, 46, 22);
+      courtGfx.fillStyle(0xd2bc96, 0.26);
+      courtGfx.fillEllipse(p.x - 4, p.y + 14, 24, 11);
+    }
+
+    // 3. Dedicated Stall Structures & Layered Fenced Display Pens (back rails -> animals -> front rails)
+    const drawFenceSeg = (
+      gfx: Phaser.GameObjects.Graphics,
+      tx1: number,
+      ty1: number,
+      tx2: number,
+      ty2: number,
+      posts = 2
+    ) => {
+      const p1 = MapSystem.tileToWorld(tx1, ty1);
+      const p2 = MapSystem.tileToWorld(tx2, ty2);
+      const x1 = p1.x;
+      const y1 = p1.y + 16;
+      const x2 = p2.x;
+      const y2 = p2.y + 16;
+      // Split-rail cedar bars
+      for (const h of [8, 16]) {
+        gfx.lineStyle(4.2, 0x452713, 0.6);
+        gfx.beginPath();
+        gfx.moveTo(x1, y1 - h + 0.8);
+        gfx.lineTo(x2, y2 - h + 0.8);
+        gfx.stroke();
+        gfx.lineStyle(3.2, 0x8a5d36, 0.96);
+        gfx.beginPath();
+        gfx.moveTo(x1, y1 - h);
+        gfx.lineTo(x2, y2 - h);
+        gfx.stroke();
+        gfx.lineStyle(1.1, 0xc79563, 0.72);
+        gfx.beginPath();
+        gfx.moveTo(x1, y1 - h - 1);
+        gfx.lineTo(x2, y2 - h - 1);
+        gfx.stroke();
+      }
+      // Corner & intermediate posts
+      for (let i = 0; i <= posts; i++) {
+        const f = i / Math.max(1, posts);
+        const px = x1 + (x2 - x1) * f;
+        const py = y1 + (y2 - y1) * f;
+        gfx.fillStyle(0x2d180a, 0.32);
+        gfx.fillEllipse(px + 1.5, py + 1.5, 7, 3.2);
+        gfx.fillStyle(0x5c3c22, 1);
+        gfx.fillRect(px - 2.6, py - 21, 5.2, 22);
+        gfx.fillStyle(0x9a6b41, 1);
+        gfx.fillRect(px - 2.6, py - 21, 2.0, 22);
+        gfx.fillStyle(0xc99c6e, 1);
+        gfx.fillRect(px - 2.8, py - 22, 5.6, 2.2);
+      }
+    };
+
+    for (const stall of CENTRAL_MARKET_STALLS) {
+      const b = stall.penBounds;
+      const penCx = (b.minX + b.maxX) * 0.5;
+      const penCy = (b.minY + b.maxY) * 0.5;
+
+      // Ground soft feathered decal inside each species display pen
+      const groundGfx = this.add.graphics();
+      groundGfx.setDepth(218);
+      const nw = MapSystem.tileToWorld(b.minX, b.minY);
+      const ne = MapSystem.tileToWorld(b.maxX, b.minY);
+      const se = MapSystem.tileToWorld(b.maxX, b.maxY);
+      const sw = MapSystem.tileToWorld(b.minX, b.maxY);
+      const center = MapSystem.tileToWorld(penCx, penCy);
+
+      const baseCol =
+        stall.penStyle === 'pig_pen'
+          ? 0x7d6142
+          : stall.penStyle === 'cow_paddock'
+          ? 0x788e52
+          : 0xb69c6d;
+      groundGfx.fillStyle(baseCol, 0.56);
+      groundGfx.beginPath();
+      groundGfx.moveTo(nw.x, nw.y + 16);
+      groundGfx.lineTo(ne.x, ne.y + 16);
+      groundGfx.lineTo(se.x, se.y + 16);
+      groundGfx.lineTo(sw.x, sw.y + 16);
+      groundGfx.closePath();
+      groundGfx.fill();
+
+      if (stall.penStyle === 'pig_pen') {
+        groundGfx.fillStyle(0x523722, 0.65);
+        groundGfx.fillEllipse(center.x + 14, center.y + 14, 42, 18);
+        groundGfx.fillStyle(0xd3b05d, 0.58);
+        groundGfx.fillEllipse(center.x - 18, center.y + 12, 34, 15);
+      } else if (stall.penStyle === 'chicken_run') {
+        groundGfx.fillStyle(0xd8ba70, 0.52);
+        groundGfx.fillEllipse(center.x, center.y + 15, 42, 18);
+      } else {
+        groundGfx.fillStyle(0x94ad5e, 0.42);
+        groundGfx.fillEllipse(center.x - 8, center.y + 16, 48, 22);
+      }
+
+      // Back fence rails (strictly behind every interior display animal)
+      const backGfx = this.add.graphics();
+      backGfx.setDepth((b.minX + b.minY) * 100 + 10);
+      drawFenceSeg(backGfx, b.minX, b.minY, b.maxX, b.minY, 3);
+      drawFenceSeg(backGfx, b.minX, b.minY, b.minX, b.maxY, 2);
+
+      // Front fence rails (strictly in front of every interior display animal)
+      const frontGfx = this.add.graphics();
+      frontGfx.setDepth((b.maxX + b.maxY) * 100 + 60);
+      drawFenceSeg(frontGfx, b.minX, b.maxY, b.maxX, b.maxY, 3);
+      drawFenceSeg(frontGfx, b.maxX, b.minY, b.maxX, b.maxY, 2);
+
+      // Timber market stall / pavilion sprite
+      const sp = MapSystem.tileToWorld(stall.structureTileX, stall.structureTileY);
+      const stallDepth = (stall.structureTileX + stall.structureTileY) * 100 + 26;
+      if (this.textures.exists(stall.textureKey)) {
+        const stallSprite = this.add
+          .sprite(sp.x, sp.y + 16, stall.textureKey)
+          .setOrigin(0.5, stall.originY)
+          .setScale(stall.textureScale)
+          .setDepth(stallDepth);
+        this.registerStaticCulled(stallSprite, sp.x, sp.y + 16, 'world');
+
+        // Subtle warm dusk/night glow under hanging stall lantern
+        const lanternGlow = this.add
+          .image(sp.x + stall.lanternOffset.x, sp.y + 16 + stall.lanternOffset.y, 'fx_glow_warm')
+          .setOrigin(0.5)
+          .setDepth(24514)
+          .setBlendMode(Phaser.BlendModes.ADD)
+          .setScale(0.95)
+          .setAlpha(0);
+        this.townLights.push({
+          sprite: lanternGlow,
+          baseAlpha: 0.62,
+          baseScale: 0.95,
+          flicker: true,
+          alwaysWarmMin: 0,
+          phase: stall.npcTileX * 0.6 + stall.npcTileY * 0.9,
+        });
+      }
+    }
+
+    // 4. Scenic rural countryside market props
+    for (const prop of CENTRAL_MARKET_DECOR_PROPS) {
+      if (!this.textures.exists(prop.tex)) continue;
+      const pp = MapSystem.tileToWorld(prop.tx, prop.ty);
+      const propSprite = this.add
+        .sprite(pp.x, pp.y + 16, prop.tex)
+        .setOrigin(0.5, prop.originY)
+        .setScale(prop.scale)
+        .setDepth((prop.tx + prop.ty) * 100 + 34);
+      this.registerStaticCulled(propSprite, pp.x, pp.y + 16, 'world');
+    }
+
+    // 5. Spawn strictly isolated deterministic Market Display Animals (zero WS/Save/Ownership)
+    for (const def of MARKET_DISPLAY_ANIMALS) {
+      const texKey = `ranch_animal_${def.animalType}`;
+      if (!this.textures.exists(texKey)) continue;
+      const pose = evaluateMarketDisplayAnimalPose(def, Date.now() / 1000);
+      const wp = MapSystem.tileToWorld(pose.tileX, pose.tileY);
+      const shadowBase = def.animalType === 'cow' ? 0.88 : def.animalType === 'pig' ? 0.68 : 0.44;
+      const shadow = this.add
+        .image(wp.x, wp.y + 10, 'shadow_soft')
+        .setOrigin(0.5, 0.5)
+        .setScale(shadowBase * def.visualScaleMul, shadowBase * def.visualScaleMul * 0.55)
+        .setAlpha(0.28)
+        .setDepth((pose.tileX + pose.tileY) * 100 + 22);
+      const sprite = this.add
+        .sprite(wp.x, wp.y + 10, texKey, 0)
+        .setOrigin(0.5, 0.88)
+        .setFlipX(pose.facing === 'left')
+        .setDepth((pose.tileX + pose.tileY) * 100 + 46);
+
+      this.marketDisplayAnimalVisuals.set(def.id, {
+        def,
+        sprite,
+        shadow,
+        lastFrameIdx: 0,
+        lastAnimAt: 0,
+      });
+    }
+  }
+
+  /**
+   * Step 92: Deterministic, viewport-culled animation update for decorative Market Display Animals.
+   * Identical across multiplayer clients with ZERO network messages or server state.
+   */
+  private updateMarketDisplayAnimals(time: number): void {
+    if (this.marketDisplayAnimalVisuals.size === 0) return;
+    const camView = this.cameras?.main?.worldView;
+    const pad = this.qualityProfile.cullingPadPx + 90;
+    const minX = camView ? camView.x - pad : -99999;
+    const maxX = camView ? camView.right + pad : 99999;
+    const minY = camView ? camView.y - pad : -99999;
+    const maxY = camView ? camView.bottom + pad : 99999;
+    const allowShadow = this.qualityProfile.shadowMode !== 'minimal';
+    const animThrottleMs =
+      this.qualityProfile.level === 'low' ? 180 : this.qualityProfile.level === 'medium' ? 90 : 45;
+    const epochSec = Date.now() / 1000;
+    const animClockSec = time / 1000;
+
+    for (const entry of this.marketDisplayAnimalVisuals.values()) {
+      const def = entry.def;
+      const pose = evaluateMarketDisplayAnimalPose(def, epochSec);
+      const wp = MapSystem.tileToWorld(pose.tileX, pose.tileY);
+      const inView = wp.x >= minX && wp.x <= maxX && wp.y >= minY && wp.y <= maxY;
+      if (!inView) {
+        if (entry.sprite.visible) entry.sprite.setVisible(false);
+        if (entry.shadow.visible) entry.shadow.setVisible(false);
+        continue;
+      }
+
+      const baseScale = def.animalType === 'cow' ? 0.72 : def.animalType === 'pig' ? 0.62 : 0.54;
+      const finalScale = baseScale * def.visualScaleMul;
+      const bob =
+        pose.activity === 'walk'
+          ? Math.abs(Math.sin(animClockSec * (def.animalType === 'chicken' ? 9.5 : 5.8) + def.phaseOffsetSec)) *
+            (def.animalType === 'chicken' ? 1.8 : 1.1)
+          : pose.activity === 'flap'
+          ? Math.abs(Math.sin(animClockSec * 14 + def.phaseOffsetSec)) * 3.0
+          : 0;
+
+      entry.sprite.setVisible(true);
+      entry.sprite.setPosition(wp.x, wp.y + 10 - bob);
+      entry.sprite.setScale(finalScale);
+      entry.sprite.setFlipX(pose.facing === 'left');
+      entry.sprite.setDepth((pose.tileX + pose.tileY) * 100 + 46);
+
+      if (allowShadow) {
+        entry.shadow.setVisible(true);
+        entry.shadow.setPosition(wp.x, wp.y + 10);
+        entry.shadow.setDepth((pose.tileX + pose.tileY) * 100 + 22);
+      } else if (entry.shadow.visible) {
+        entry.shadow.setVisible(false);
+      }
+
+      if (time - entry.lastAnimAt >= animThrottleMs) {
+        entry.lastAnimAt = time;
+        const nextFrame = resolveAnimalFrameIndex(
+          def.animalType,
+          pose.activity,
+          animClockSec,
+          Math.floor(def.phaseOffsetSec * 10)
+        );
+        if (nextFrame !== entry.lastFrameIdx) {
+          entry.lastFrameIdx = nextFrame;
+          entry.sprite.setFrame(nextFrame);
+        }
+      }
+    }
+  }
+
   private updateRanchBuildingCulling(): void {
     if (this.ranchBuildingVisuals.size === 0) return;
     const camView = this.cameras?.main?.worldView;
@@ -11203,7 +11563,8 @@ export class WorldScene extends Phaser.Scene {
         entry.worldY >= minY &&
         entry.worldY <= maxY;
       if (entry.sprite.visible !== visible) entry.sprite.setVisible(visible);
-      if (entry.label.visible !== visible) entry.label.setVisible(visible);
+      const showLabel = visible && this.contextualHudVisible;
+      if (entry.label.visible !== showLabel) entry.label.setVisible(showLabel);
       const showShadow = visible && allowShadow;
       if (entry.shadow.visible !== showShadow) entry.shadow.setVisible(showShadow);
     }
@@ -11491,7 +11852,9 @@ export class WorldScene extends Phaser.Scene {
       entry.shadow.setDepth(depthSum * 100 + 20);
       entry.shadow.setAlpha(w.inWater ? 0.16 : 0.40);
 
-      const showHp = w.hp < w.maxHp || this.nearbyServerWildlife?.id === w.id;
+      const showHp =
+        this.contextualHudVisible &&
+        (w.hp < w.maxHp || this.nearbyServerWildlife?.id === w.id);
       if (showHp) {
         const barW = 36;
         const barH = 4.5;
@@ -11511,7 +11874,7 @@ export class WorldScene extends Phaser.Scene {
         if (entry.hpFill.visible) entry.hpFill.setVisible(false);
       }
 
-      if (w.mode === 'aggro') {
+      if (this.contextualHudVisible && w.mode === 'aggro') {
         if (!entry.cueText) {
           entry.cueText = createCrispWorldText(this, wp.x, wp.y - 38, '!', 'floating', {
             color: '#f87171',

@@ -490,7 +490,7 @@ export const RanchManagementModal: React.FC<RanchManagementModalProps> = ({
     <div className={UI_THEME.backdrop} onClick={onClose}>
       <div
         onClick={(e) => e.stopPropagation()}
-        className={`${UI_THEME.panel} max-w-xl border-[#8c6842]/80 bg-gradient-to-b from-[#2a1f15] via-[#20170f] to-[#17110b] max-h-[92vh] flex flex-col`}
+        className={`${UI_THEME.panel} max-w-xl border-[#8c6842]/80 bg-gradient-to-b from-[#2a1f15] via-[#20170f] to-[#17110b] max-h-[90dvh] flex flex-col`}
       >
         {/* Header */}
         <div className="px-4 sm:px-5 py-3 border-b border-[#6e5032]/65 bg-gradient-to-b from-[#3b2a1a]/90 to-[#291d12]/90 flex items-center justify-between gap-2 shrink-0">
@@ -535,7 +535,7 @@ export const RanchManagementModal: React.FC<RanchManagementModalProps> = ({
         </div>
 
         {/* Navigation Tabs */}
-        <div className="px-3 sm:px-4 pt-2.5 pb-2 border-b border-[#6e5032]/50 bg-[#231910]/90 flex items-center gap-1.5 overflow-x-auto shrink-0">
+        <div className="px-3 sm:px-4 pt-2 pb-2 border-b border-[#6e5032]/50 bg-[#231910]/90 flex items-center gap-1.5 overflow-x-auto shrink-0 overscroll-x-contain">
           {tabs.map((tab) => {
             const active = activeTab === tab.id;
             return (
@@ -547,7 +547,7 @@ export const RanchManagementModal: React.FC<RanchManagementModalProps> = ({
                   setActiveTab(tab.id);
                   setFeedback(null);
                 }}
-                className={`px-2.5 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold border whitespace-nowrap flex items-center gap-1.5 transition cursor-pointer shrink-0 ${
+                className={`min-h-[36px] px-2.5 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold border whitespace-nowrap flex items-center gap-1.5 transition cursor-pointer shrink-0 ${
                   active
                     ? 'bg-amber-600/30 border-amber-400/70 text-[#fef3c7] shadow-sm'
                     : 'bg-[#1a120b]/80 hover:bg-[#2c1f14] border-[#5e4429]/60 text-[#cbb495]'
@@ -571,7 +571,7 @@ export const RanchManagementModal: React.FC<RanchManagementModalProps> = ({
         </div>
 
         {/* Scrollable Body */}
-        <div className="p-3.5 sm:p-5 space-y-3.5 overflow-y-auto flex-1">
+        <div className="p-3.5 sm:p-5 space-y-3 overflow-y-auto flex-1 overscroll-contain">
           {!isMine && (
             <div className="rounded-xl border border-sky-500/40 bg-sky-950/35 px-3 py-2 text-[11px] text-sky-200 leading-relaxed flex items-start gap-2">
               <Lock size={14} className="shrink-0 mt-0.5 text-sky-300" />
@@ -855,7 +855,7 @@ export const RanchManagementModal: React.FC<RanchManagementModalProps> = ({
                     ဤမြေကွက်တွင် တိရစ္ဆာန် မရှိသေးပါ။
                   </div>
                 ) : (
-                  <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                  <div className="space-y-2">
                     {plotAnimals.map((animal) => {
                       const cfg = LIVESTOCK_ECONOMY_CONFIG[animal.animalType];
                       const isBusy = busyKey === `assign_${animal.animalId}`;
@@ -991,7 +991,7 @@ export const RanchManagementModal: React.FC<RanchManagementModalProps> = ({
                   ဤမြေကွက်တွင် စောင့်ရှောက်ရန် တိရစ္ဆာန် မရှိသေးပါ။
                 </div>
               ) : (
-                <div className="space-y-2.5 max-h-[42vh] overflow-y-auto pr-1">
+                <div className="space-y-2.5">
                   {plotAnimals.map((animal) => {
                     const cfg = LIVESTOCK_ECONOMY_CONFIG[animal.animalType];
                     const feedId = getFeedItemForAnimal(animal.animalType);
@@ -1366,7 +1366,7 @@ export const RanchManagementModal: React.FC<RanchManagementModalProps> = ({
                     မျိုးပွားမှု မရှိသေးပါ။ (အရွယ်ရောက်ပြီး အစာကျွေးထားသော အထီး ၁ ကောင် + အမ ၁ ကောင် လိုအပ်ပါသည်)
                   </div>
                 ) : (
-                  <div className="space-y-2 max-h-44 overflow-y-auto pr-1">
+                  <div className="space-y-2">
                     {plotJobs.slice(0, 12).map((job) => {
                       const badge = JOB_STATUS_MY[job.status] || JOB_STATUS_MY.gestating;
                       const daysLeft = Math.max(0, job.dueGameDay - gameDay);
@@ -1627,7 +1627,7 @@ export const RanchManagementModal: React.FC<RanchManagementModalProps> = ({
                     ရောင်းချရန် တိရစ္ဆာန် မရှိသေးပါ။
                   </div>
                 ) : (
-                  <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                  <div className="space-y-2">
                     {plotAnimals.map((animal) => {
                       const cfg = LIVESTOCK_ECONOMY_CONFIG[animal.animalType];
                       const salePrice = getLiveAnimalSalePrice(animal.animalType);
@@ -1835,7 +1835,7 @@ export const RanchManagementModal: React.FC<RanchManagementModalProps> = ({
                 {!ranchEconomyLedger || ranchEconomyLedger.transactions.length === 0 ? (
                   <div className="text-center text-xs text-[#b8a286] py-3">မှတ်တမ်း မရှိသေးပါ။</div>
                 ) : (
-                  <div className="space-y-1.5 max-h-44 overflow-y-auto pr-1">
+                  <div className="space-y-1.5">
                     {ranchEconomyLedger.transactions
                       .slice()
                       .reverse()
@@ -1875,13 +1875,43 @@ export const RanchManagementModal: React.FC<RanchManagementModalProps> = ({
             </div>
           )}
 
-          <button
-            type="button"
-            onClick={onClose}
-            className="w-full min-h-[40px] py-2 px-4 rounded-xl text-xs font-semibold bg-[#2e2217] hover:bg-[#3d2d1e] border border-[#6e5032]/70 text-[#fef3c7] transition cursor-pointer"
-          >
-            ပိတ်မည်
-          </button>
+        </div>
+
+        {/* Sticky Footer — Primary Actions & Close Always Accessible */}
+        <div className="shrink-0 px-4 sm:px-5 py-3 border-t border-[#6e5032]/65 bg-[#241910]/95 flex items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2 text-[11px] text-[#d6be9c] min-w-0">
+            <span className="inline-flex sm:hidden items-center gap-1 font-mono font-bold text-amber-300 shrink-0">
+              🪙 {playerCoins.toLocaleString()}
+            </span>
+            <span className="hidden sm:inline truncate">
+              {totalPendingInPlot > 0
+                ? `သိမ်းရန် ထွက်ကုန် ${totalPendingInPlot} ခု`
+                : unfedPlotAnimals.length > 0
+                ? `အစာကျွေးရန် ${unfedPlotAnimals.length} ကောင်`
+                : `Day ${gameDay} · ${plot.shortLabel}`}
+            </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {isMine && totalPendingInPlot > 0 && activeTab !== 'products' && (
+              <button
+                type="button"
+                onClick={() => {
+                  SoundSynth.playRustle();
+                  setActiveTab('products');
+                }}
+                className="min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-700 hover:bg-emerald-600 border border-emerald-500/60 text-white transition cursor-pointer whitespace-nowrap"
+              >
+                ထွက်ကုန် ({totalPendingInPlot})
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="min-h-[40px] px-5 py-2 rounded-xl text-xs font-bold bg-[#332418] hover:bg-[#432f20] border border-[#8c6842]/70 text-[#fef3c7] transition cursor-pointer whitespace-nowrap"
+            >
+              ပိတ်မည်
+            </button>
+          </div>
         </div>
       </div>
     </div>

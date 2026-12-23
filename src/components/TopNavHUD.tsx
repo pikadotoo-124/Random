@@ -9,6 +9,8 @@ import {
   ChevronLeft,
   ChevronRight,
   ClipboardCheck,
+  Eye,
+  EyeOff,
   Gift,
   Hammer,
   Map as MapIcon,
@@ -65,6 +67,8 @@ interface TopNavHUDProps {
   isVerifiedOwner?: boolean;
   isHudExpanded: boolean;
   onToggleHudExpanded: () => void;
+  isContextualHudVisible?: boolean;
+  onToggleContextualHud?: () => void;
   isModalOpen?: boolean;
 }
 
@@ -102,6 +106,8 @@ export const TopNavHUD: React.FC<TopNavHUDProps> = ({
   isVerifiedOwner = false,
   isHudExpanded,
   onToggleHudExpanded,
+  isContextualHudVisible = true,
+  onToggleContextualHud,
   isModalOpen = false,
 }) => {
   const stopProp = (e: React.SyntheticEvent) => {
@@ -168,7 +174,7 @@ export const TopNavHUD: React.FC<TopNavHUDProps> = ({
               >
                 {levelBadgeText}
               </span>
-              <span className="font-bold text-stone-100 text-xs sm:text-sm truncate max-w-[82px] sm:max-w-[138px] whitespace-nowrap">
+              <span className="font-bold text-stone-100 text-xs sm:text-sm truncate max-w-[56px] sm:max-w-[138px] whitespace-nowrap">
                 {playerProfile.name}
               </span>
             </div>
@@ -177,7 +183,8 @@ export const TopNavHUD: React.FC<TopNavHUDProps> = ({
           {atmosphere && (
             <div
               aria-label="ဆာဗာအချိန်နှင့် ရာသီဥတု"
-              className={`flex items-center gap-1.5 ${UI_THEME.hudPill} px-2.5 py-1.5 min-h-[40px] shrink-0 whitespace-nowrap`}
+              title={`${formatCompactServerTime(atmosphere.hour, atmosphere.minute)}`}
+              className={`hidden sm:flex items-center gap-1.5 ${UI_THEME.hudPill} px-2.5 py-1.5 min-h-[40px] shrink-0 whitespace-nowrap`}
             >
               <span className="font-mono text-xs font-bold text-stone-100 tabular-nums">
                 {formatCompactServerTime(atmosphere.hour, atmosphere.minute)}
@@ -326,6 +333,32 @@ export const TopNavHUD: React.FC<TopNavHUDProps> = ({
                 className="w-8 h-8 flex items-center justify-center rounded-lg bg-amber-500/15 text-amber-300 border border-amber-500/35 hover:bg-amber-500/25 transition cursor-pointer"
               >
                 <Shield size={14} className="shrink-0" />
+              </button>
+            )}
+
+            {onToggleContextualHud && (
+              <button
+                type="button"
+                onClick={onToggleContextualHud}
+                aria-pressed={isContextualHudVisible}
+                aria-label={isContextualHudVisible ? 'Contextual HUD ပိတ်မည်' : 'Contextual HUD ဖွင့်မည်'}
+                title={
+                  isContextualHudVisible
+                    ? 'HUD ဖျောက်မည် (Screenshot Mode)'
+                    : 'HUD ပြန်ဖော်မည်'
+                }
+                data-testid="contextual-hud-toggle-btn"
+                className={`w-9 h-9 sm:w-8 sm:h-8 flex items-center justify-center rounded-lg text-xs font-semibold transition active:scale-95 cursor-pointer ${
+                  isContextualHudVisible
+                    ? 'text-[#d6be9c] hover:text-white hover:bg-[#2a241c]'
+                    : 'bg-amber-500/25 text-amber-200 border border-amber-400/60 hover:bg-amber-500/35'
+                }`}
+              >
+                {isContextualHudVisible ? (
+                  <Eye size={15} className="shrink-0" />
+                ) : (
+                  <EyeOff size={15} className="shrink-0" />
+                )}
               </button>
             )}
 

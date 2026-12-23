@@ -231,7 +231,7 @@ export const LivestockShopModal: React.FC<LivestockShopModalProps> = ({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className={`${UI_THEME.panel} max-w-lg border-[#8c6842]/80 bg-gradient-to-b from-[#2a1f15] via-[#20170f] to-[#17110b]`}
+        className={`${UI_THEME.panel} max-w-lg max-h-[90dvh] flex flex-col border-[#8c6842]/80 bg-gradient-to-b from-[#2a1f15] via-[#20170f] to-[#17110b]`}
       >
         {/* Cozy Wood/Parchment Header */}
         <div className="px-4 sm:px-5 py-3.5 border-b border-[#6e5032]/65 bg-gradient-to-b from-[#3b2a1a]/90 to-[#291d12]/90 flex items-center justify-between gap-2.5 shrink-0">
@@ -273,12 +273,12 @@ export const LivestockShopModal: React.FC<LivestockShopModalProps> = ({
           </div>
         </div>
 
-        {/* Body */}
-        <div className="flex-1 overflow-y-auto px-4 sm:px-5 py-3.5 space-y-3">
-          {/* Merchant Greeting */}
-          <div className="rounded-xl border border-[#6e5032]/50 bg-[#322417]/70 px-3 py-2 text-xs leading-relaxed text-[#f5e7cf]">
+        {/* Scrollable Body */}
+        <div className="flex-1 overflow-y-auto px-3.5 sm:px-5 py-3 space-y-2.5 overscroll-contain">
+          {/* Compact Merchant Greeting */}
+          <p className="text-[11px] leading-snug text-[#d6be9c] px-0.5 line-clamp-2">
             {merchant.greeting}
-          </div>
+          </p>
 
           {step === 'shop' ? (
             <>
@@ -336,63 +336,54 @@ export const LivestockShopModal: React.FC<LivestockShopModalProps> = ({
                   </div>
                 </div>
 
-                {/* Transparent Gross vs Net Economics Breakdown */}
-                <div className="rounded-lg border border-emerald-500/30 bg-emerald-950/35 p-2.5 space-y-1.5 text-[11px]">
-                  <div className="flex items-center gap-1.5 font-bold text-emerald-200">
-                    <TrendingUp size={13} className="text-emerald-400" />
-                    <span>စီးပွားရေး ခန့်မှန်းချက် (Gross vs Net — Feed Cost ခွဲခြားဖော်ပြချက်)</span>
-                  </div>
-                  {cfg.dailyProduction.enabled ? (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-emerald-100/90">
-                      <div>
-                        • <strong>1 ကောင် Gross / Day:</strong>{' '}
-                        {econSingle.grossDailyRevenueMin}–{econSingle.grossDailyRevenueMax} Gold (avg{' '}
-                        {econSingle.grossDailyRevenueAvg})
+                {/* Collapsible Detailed Economics & Breeding Guide (keeps modal crisp on mobile) */}
+                <details className="rounded-lg border border-[#6e5032]/55 bg-[#1a130d]/70 px-2.5 py-2 text-[11px] group">
+                  <summary className="cursor-pointer font-bold text-[#fde68a] flex items-center gap-1.5 select-none list-none">
+                    <TrendingUp size={13} className="text-emerald-400 shrink-0" />
+                    <span>စီးပွားရေး ခန့်မှန်းချက်နှင့် အသေးစိတ် (နှိပ်၍ ဖွင့်ကြည့်ရန်)</span>
+                  </summary>
+                  <div className="pt-2 mt-2 border-t border-[#5e4429]/50 space-y-2">
+                    {cfg.dailyProduction.enabled ? (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1 text-emerald-100/90">
+                        <div>
+                          · <strong>Gross/Day:</strong> {econSingle.grossDailyRevenueMin}–
+                          {econSingle.grossDailyRevenueMax}G (avg {econSingle.grossDailyRevenueAvg})
+                        </div>
+                        <div>
+                          · <strong>Net/Day:</strong> {econSingle.netDailyRevenueMin}–
+                          {econSingle.netDailyRevenueMax}G (avg {econSingle.netDailyRevenueAvg})
+                        </div>
+                        <div>
+                          · <strong>{sampleBatchCount} ကောင် ရင်းနှီးမှု:</strong> 🪙{' '}
+                          {econBatch.totalInvestment.toLocaleString()}
+                        </div>
+                        <div>
+                          · <strong>Break-even:</strong> ~{econSingle.breakEvenProductionDaysGross}d Gross / ~
+                          {econSingle.breakEvenProductionDaysNet}d Net
+                        </div>
                       </div>
-                      <div>
-                        • <strong>1 ကောင် Net / Day:</strong>{' '}
-                        {econSingle.netDailyRevenueMin}–{econSingle.netDailyRevenueMax} Gold (avg{' '}
-                        {econSingle.netDailyRevenueAvg})
+                    ) : (
+                      <div className="space-y-1 text-emerald-100/90">
+                        <div>
+                          · <strong>Live Sale:</strong> {cfg.purchasePrice.toLocaleString()} →{' '}
+                          {cfg.adultSalePrice.toLocaleString()} (+
+                          {econSingle.adultSaleGrossProfit.toLocaleString()} Gross / +
+                          {econSingle.adultSaleNetProfitAfterGrowthFeed.toLocaleString()} Net)
+                        </div>
+                        <div className="text-[10.5px] text-amber-200/90">
+                          · တိရစ္ဆာန်တစ်ကောင်ကို တစ်ကြိမ်သာ အရှင်ရောင်းချနိုင်ပါသည်။
+                        </div>
                       </div>
-                      <div>
-                        • <strong>{sampleBatchCount} ကောင် ရင်းနှီးမှု:</strong>{' '}
-                        🪙 {econBatch.totalInvestment.toLocaleString()} ({econBatch.grossDailyRevenueMin}–
-                        {econBatch.grossDailyRevenueMax} Gross / Day)
-                      </div>
-                      <div>
-                        • <strong>အရင်းကျေချိန် (Break-even):</strong> ~
-                        {econSingle.breakEvenProductionDaysGross}d Gross / ~
-                        {econSingle.breakEvenProductionDaysNet}d Net
-                      </div>
+                    )}
+                    <div className="flex items-start gap-1.5 text-[10.5px] text-sky-200/90 pt-1">
+                      <Info size={13} className="text-sky-300 shrink-0 mt-0.5" />
+                      <span>
+                        {cfg.requiredStructureLabel}၊ အစာကျွေး၊ ကြီးထွားမှု၊ သားဖောက် ({cfg.breeding.offspringLabel}, cooldown{' '}
+                        {cfg.breeding.cooldownDays}d) နှင့် ထွက်ကုန်သိမ်းယူမှုတို့ကို Ranch Management မှ စီမံနိုင်သည်။ အစာမကျွေးမိပါက အလိုအလျောက် မသေဆုံးပါ။
+                      </span>
                     </div>
-                  ) : (
-                    <div className="space-y-1 text-emerald-100/90">
-                      <div>
-                        • <strong>ရောင်းချမှုအကျိုး (Live Animal Resale):</strong> ဝယ်ဈေး{' '}
-                        {cfg.purchasePrice.toLocaleString()} → အရွယ်ရောက်{' '}
-                        {cfg.adultSalePrice.toLocaleString()} (+
-                        {econSingle.adultSaleGrossProfit.toLocaleString()} Gross / +
-                        {econSingle.adultSaleNetProfitAfterGrowthFeed.toLocaleString()} Net after avg{' '}
-                        {cfg.growthDurationDays.avg}d feed)
-                      </div>
-                      <div className="text-[10.5px] text-amber-200/90">
-                        • Live Animal Sale နှင့် Future Meat Product Sale ကို ခွဲခြားထားပြီး တိရစ္ဆာန်တစ်ကောင်ကို
-                        တစ်ကြိမ်သာ ရောင်းချနိုင်ပါမည် (Step 90)။
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                {/* Future Step 88–89 Notice (No fake live controls) */}
-                <div className="flex items-start gap-2 rounded-lg border border-sky-500/30 bg-sky-950/35 px-2.5 py-2 text-[11px] text-sky-100/90">
-                  <Info size={14} className="text-sky-300 shrink-0 mt-0.5" />
-                  <div>
-                    <strong>Step 88–89 ကြိုတင်အချက်အလက်:</strong> {cfg.requiredStructureLabel} ဆောက်လုပ်မှု၊
-                    အစာကျွေးမှု၊ ကြီးထွားမှု၊ သားဖောက်မှု ({cfg.breeding.offspringLabel}, cooldown{' '}
-                    {cfg.breeding.cooldownDays}d) နှင့် ထုတ်ကုန်စုဆောင်းမှုတို့သည် လာမည့် Step 88–90 တွင်
-                    ပါဝင်လာပါမည်။ အစာမကျွေးမိပါက ထုတ်လုပ်မှုသာ ရပ်နားမည်ဖြစ်ပြီး အလိုအလျောက် မသေဆုံးပါ။
                   </div>
-                </div>
+                </details>
               </div>
 
               {/* Ranch Plot Assignment & Gender Selection */}
@@ -564,13 +555,13 @@ export const LivestockShopModal: React.FC<LivestockShopModalProps> = ({
           )}
         </div>
 
-        {/* Footer Actions */}
-        <div className="flex items-center justify-end gap-2 px-4 sm:px-5 py-3 border-t border-[#6e5032]/65 bg-[#291d12]/90 shrink-0">
+        {/* Sticky Footer Actions */}
+        <div className="flex items-center justify-end gap-2 px-4 sm:px-5 py-3 border-t border-[#6e5032]/65 bg-[#241910]/95 shrink-0">
           <button
             type="button"
             disabled={isPurchasing}
             onClick={step === 'confirm' ? () => setStep('shop') : onClose}
-            className="px-3.5 py-2 rounded-lg border border-[#8c6842]/70 bg-[#3a2a1b] text-xs font-bold text-[#f5e7cf] hover:bg-[#493420] disabled:opacity-50"
+            className="min-h-[42px] px-4 py-2 rounded-xl border border-[#8c6842]/70 bg-[#3a2a1b] text-xs font-bold text-[#f5e7cf] hover:bg-[#493420] disabled:opacity-50 whitespace-nowrap cursor-pointer"
           >
             {step === 'confirm' ? 'နောက်သို့' : 'ပိတ်ရန်'}
           </button>
@@ -580,10 +571,10 @@ export const LivestockShopModal: React.FC<LivestockShopModalProps> = ({
               type="button"
               disabled={!canStartPurchase}
               onClick={handleEnterConfirm}
-              className="px-4 py-2 rounded-lg border text-xs font-bold flex items-center gap-1.5 transition-all disabled:opacity-45 disabled:cursor-not-allowed bg-emerald-700 hover:bg-emerald-600 border-emerald-500/70 text-[#fefce8]"
+              className="min-h-[42px] flex-1 sm:flex-none justify-center px-4 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-all disabled:opacity-45 disabled:cursor-not-allowed bg-emerald-700 hover:bg-emerald-600 border-emerald-500/70 text-[#fefce8] whitespace-nowrap cursor-pointer"
             >
-              <Coins size={14} />
-              <span>
+              <Coins size={14} className="shrink-0" />
+              <span className="truncate">
                 {!hasCompatiblePlot
                   ? `${recommendedPlot?.shortLabel || 'Ranch Plot'} လိုအပ်သည်`
                   : !hasEnoughGold
@@ -592,7 +583,7 @@ export const LivestockShopModal: React.FC<LivestockShopModalProps> = ({
                   ? 'မြေကွက် ပြည့်နေပြီ'
                   : playerSpeciesFull
                   ? 'အများဆုံး ပြည့်နေပြီ'
-                  : `${cfg.name} ဝယ်ယူရန် (🪙 ${cfg.purchasePrice.toLocaleString()})`}
+                  : `ဝယ်ယူရန် (🪙 ${cfg.purchasePrice.toLocaleString()})`}
               </span>
             </button>
           ) : (
@@ -600,7 +591,7 @@ export const LivestockShopModal: React.FC<LivestockShopModalProps> = ({
               type="button"
               disabled={isPurchasing}
               onClick={handleConfirmPurchase}
-              className="px-4 py-2 rounded-lg border text-xs font-bold flex items-center gap-1.5 transition-all disabled:opacity-55 bg-emerald-700 hover:bg-emerald-600 border-emerald-500/70 text-[#fefce8]"
+              className="min-h-[42px] flex-1 sm:flex-none justify-center px-4 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-all disabled:opacity-55 bg-emerald-700 hover:bg-emerald-600 border-emerald-500/70 text-[#fefce8] whitespace-nowrap cursor-pointer"
             >
               {isPurchasing ? (
                 <>

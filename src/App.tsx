@@ -41,6 +41,10 @@ import {
   computeContextualWaterPromptAnchor,
   type PlayerScreenAnchor,
 } from './game/farming/waterPromptPosition';
+import {
+  loadContextualHudVisibility,
+  saveContextualHudVisibility,
+} from './game/systems/HudVisibilityPreference';
 import { AuthProvider, useAuth } from './firebase/AuthContext';
 import { CloudSaveService } from './firebase/cloudSaveService';
 import { auth } from './firebase/config';
@@ -201,6 +205,9 @@ function GamePlay() {
 
   // Active Modals & Expandable Main HUD State
   const [isHudExpanded, setIsHudExpanded] = useState<boolean>(true);
+  const [isContextualHudVisible, setIsContextualHudVisible] = useState<boolean>(() =>
+    loadContextualHudVisibility()
+  );
   const [activeModal, setActiveModal] = useState<
     | 'profile'
     | 'inventory'
@@ -464,6 +471,10 @@ function GamePlay() {
   useEffect(() => {
     openPublicProfileRef.current = openPublicProfileForPeer;
   }, [openPublicProfileForPeer]);
+
+  useEffect(() => {
+    gameManagerRef.current?.setContextualHudVisible(isContextualHudVisible);
+  }, [isContextualHudVisible, isWorldReady]);
 
   useEffect(() => {
     let settleTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1664,6 +1675,7 @@ function GamePlay() {
         `${nearbyWaterPrompt.plotId}:${nearbyWaterPrompt.availableWater > 0 ? 'w' : 'e'}`
   );
   const shouldShowWaterPrompt =
+    isContextualHudVisible &&
     isWaterPromptEligible &&
     (!interactionPrompt ||
       interactionPrompt.type === 'farm_plot' ||
@@ -1737,6 +1749,15 @@ function GamePlay() {
         isVerifiedOwner={isVerifiedOwner}
         isHudExpanded={isHudExpanded}
         onToggleHudExpanded={() => setIsHudExpanded((prev) => !prev)}
+        isContextualHudVisible={isContextualHudVisible}
+        onToggleContextualHud={() => {
+          setIsContextualHudVisible((prev) => {
+            const next = !prev;
+            saveContextualHudVisibility(next);
+            gameManagerRef.current?.setContextualHudVisible(next);
+            return next;
+          });
+        }}
         isModalOpen={isAnyOverlayOpen}
       />
 
@@ -2019,6 +2040,7 @@ function GamePlay() {
           isTouchMode={isTouchMode}
           isOverlayOpen={isAnyOverlayOpen || isChatOpen}
           isHudExpanded={isHudExpanded}
+          isContextualHudVisible={isContextualHudVisible}
           playerScreenAnchor={playerScreenAnchor || lastStablePlayerAnchorRef.current}
           targetTileScreenAnchor={buildTargetScreenAnchor}
           onExitHouse={() => gameManagerRef.current?.exitHouse()}
@@ -2053,6 +2075,7 @@ function GamePlay() {
         isOverlayOpen={isAnyOverlayOpen || isChatOpen}
         isInsideHouse={Boolean(activeHouseInterior)}
         isHudExpanded={isHudExpanded}
+        isContextualHudVisible={isContextualHudVisible}
         hasActiveWaterPrompt={shouldShowWaterPrompt}
         playerScreenAnchor={playerScreenAnchor}
         enteredZoneBanner={enteredZoneBanner}

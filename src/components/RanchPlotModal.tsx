@@ -137,7 +137,7 @@ export const RanchPlotModal: React.FC<RanchPlotModalProps> = ({
     <div className={UI_THEME.backdrop} onClick={onClose}>
       <div
         onClick={(e) => e.stopPropagation()}
-        className={`${UI_THEME.panel} max-w-md border-[#8c6842]/80 bg-gradient-to-b from-[#2a1f15] via-[#20170f] to-[#17110b]`}
+        className={`${UI_THEME.panel} max-w-md max-h-[90dvh] flex flex-col border-[#8c6842]/80 bg-gradient-to-b from-[#2a1f15] via-[#20170f] to-[#17110b]`}
       >
         {/* Cozy Wood/Parchment Header */}
         <div className="px-4 sm:px-5 py-3.5 border-b border-[#6e5032]/65 bg-gradient-to-b from-[#3b2a1a]/90 to-[#291d12]/90 flex items-center justify-between gap-2.5 shrink-0">
@@ -179,21 +179,18 @@ export const RanchPlotModal: React.FC<RanchPlotModalProps> = ({
           </div>
         </div>
 
-        {/* Body */}
-        <div className="p-4 sm:p-5 space-y-3.5 overflow-y-auto">
+        {/* Scrollable Body */}
+        <div className="p-3.5 sm:p-5 space-y-3 overflow-y-auto flex-1 overscroll-contain">
           {step === 'confirm' && !isOwned ? (
             <>
-              <div className="rounded-xl border border-[#b08350]/55 bg-[#f4e4c1]/10 p-3.5 space-y-2.5">
+              <div className="rounded-xl border border-[#b08350]/55 bg-[#f4e4c1]/10 p-3.5 space-y-2">
                 <p className="text-xs font-bold text-[#fde68a]">
                   📜 {plot.name}
                 </p>
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="text-[#d6be9c]">မြေကွက်အမျိုးအစား</span>
-                  <span className="font-semibold text-[#fef3c7]">{typeLabel}</span>
-                </div>
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="text-[#d6be9c]">အကျယ်အဝန်း</span>
-                  <span className="font-mono font-semibold text-[#fef3c7]">{dimensionsLabel}</span>
+                <div className="text-[11px] text-[#d6be9c] flex items-center gap-1.5 flex-wrap">
+                  <span>{typeLabel}</span>
+                  <span>·</span>
+                  <span className="font-mono text-[#fef3c7]">{dimensionsLabel}</span>
                 </div>
                 <div className="pt-2 border-t border-[#6e5032]/50 space-y-1.5 text-xs">
                   <div className="flex items-center justify-between gap-2">
@@ -217,9 +214,9 @@ export const RanchPlotModal: React.FC<RanchPlotModalProps> = ({
                 </div>
               </div>
 
-              <div className="text-[11px] text-[#e6d2b5]/95 bg-[#150f0a]/85 border border-[#5e4429]/60 rounded-xl p-3 leading-relaxed">
-                အတည်ပြုပြီးပါက ဆာဗာမှ Gold ကို လုံခြုံစွာ နှုတ်ယူ၍ သင့်အမည်ဖြင့် ပိုင်ဆိုင်မှု မှတ်ပုံတင်ပေးပါမည်။ ဤအဆင့်တွင် ပြန်ရောင်းချခြင်း သို့မဟုတ် ပြန်အမ်းခြင်း (Refund) မပါဝင်ပါ။
-              </div>
+              <p className="text-[11px] text-[#d6be9c] leading-relaxed px-1">
+                အတည်ပြုပါက ဆာဗာမှ Gold နှုတ်ယူ၍ ပိုင်ဆိုင်မှု မှတ်ပုံတင်ပေးပါမည် (Refund မရှိပါ)။
+              </p>
 
               {feedback && (
                 <div
@@ -232,73 +229,26 @@ export const RanchPlotModal: React.FC<RanchPlotModalProps> = ({
                   {feedback.message}
                 </div>
               )}
-
-              <div className="flex flex-col sm:flex-row gap-2">
-                <button
-                  type="button"
-                  onClick={() => void handleConfirmPurchase()}
-                  disabled={isPurchasing || !isOnline || !hasEnoughGold}
-                  className={`flex-1 min-h-[44px] py-2.5 px-4 rounded-xl text-xs font-bold flex items-center justify-center gap-2 ${
-                    !isPurchasing && isOnline && hasEnoughGold
-                      ? UI_THEME.primaryAmberBtn
-                      : UI_THEME.disabledBtn
-                  }`}
-                >
-                  {isPurchasing ? (
-                    <>
-                      <Loader2 size={15} className="animate-spin" />
-                      <span>ဝယ်ယူနေသည်...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Coins size={15} />
-                      <span>အတည်ပြုပြီး ဝယ်ယူမည်</span>
-                    </>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  disabled={isPurchasing}
-                  onClick={() => {
-                    setFeedback(null);
-                    setStep('details');
-                  }}
-                  className="min-h-[44px] px-4 py-2.5 rounded-xl text-xs font-semibold bg-[#2e2217] hover:bg-[#3d2d1e] disabled:opacity-50 border border-[#6e5032]/70 text-[#f3e3c6] transition cursor-pointer flex items-center justify-center gap-1.5"
-                >
-                  <ArrowLeft size={14} />
-                  <span>နောက်သို့</span>
-                </button>
-              </div>
             </>
           ) : (
             <>
               {/* Compact Parchment Details Card */}
-              <div className="rounded-xl border border-[#8c6842]/50 bg-[#140e09]/85 p-3.5 space-y-2.5">
+              <div className="rounded-xl border border-[#8c6842]/50 bg-[#140e09]/85 p-3.5 space-y-2">
                 <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="text-[#d6be9c]">မြေကွက်အမည်</span>
-                  <span className="font-bold text-[#fef3c7] text-right truncate max-w-[60%]">
-                    {plot.shortLabel}
+                  <span className="text-[#d6be9c]">မြေကွက်</span>
+                  <span className="font-bold text-[#fef3c7] text-right truncate max-w-[65%]">
+                    {plot.shortLabel} · {typeLabel}
                   </span>
-                </div>
-
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="text-[#d6be9c]">အမျိုးအစား</span>
-                  <span className="font-semibold text-stone-200">{typeLabel}</span>
                 </div>
 
                 <div className="flex items-center justify-between gap-2 text-xs">
                   <span className="text-[#d6be9c] flex items-center gap-1.5">
                     <MapPin size={13} className="text-lime-400 shrink-0" />
-                    <span>တည်နေရာ</span>
+                    <span>တည်နေရာ · အကျယ်</span>
                   </span>
-                  <span className="font-mono font-semibold text-stone-200">
-                    X: {plot.bounds.minX}–{plot.bounds.maxX}, Y: {plot.bounds.minY}–{plot.bounds.maxY}
+                  <span className="font-mono text-[11px] font-semibold text-stone-200 text-right">
+                    {plot.bounds.minX}–{plot.bounds.maxX}, {plot.bounds.minY}–{plot.bounds.maxY} · {dimensionsLabel}
                   </span>
-                </div>
-
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="text-[#d6be9c]">မြေကွက်အကျယ်</span>
-                  <span className="font-mono font-semibold text-stone-200">{dimensionsLabel}</span>
                 </div>
 
                 <div className="flex items-center justify-between gap-2 text-xs">
@@ -314,17 +264,17 @@ export const RanchPlotModal: React.FC<RanchPlotModalProps> = ({
                 <div className="pt-2 border-t border-[#4d3823]/70 flex items-center justify-between gap-2 text-xs flex-wrap">
                   <span className="text-[#d6be9c]">အခြေအနေ</span>
                   {isMine ? (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-500/45 text-emerald-300 font-bold">
+                    <span className="inline-flex items-center gap-1 text-emerald-300 font-bold">
                       <CheckCircle2 size={12} />
                       <span>သင်ပိုင်ဆိုင်သည် ({owner?.ownerName})</span>
                     </span>
                   ) : isOwned ? (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-500/20 border border-sky-500/45 text-sky-300 font-bold">
+                    <span className="inline-flex items-center gap-1 text-sky-300 font-bold">
                       <Lock size={12} />
-                      <span>ပိုင်ဆိုင်ပြီး • {owner?.ownerName}</span>
+                      <span>{owner?.ownerName}</span>
                     </span>
                   ) : (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/20 border border-amber-500/45 text-amber-300 font-bold">
+                    <span className="text-amber-300 font-bold">
                       ဝယ်ယူနိုင်သည်
                     </span>
                   )}
@@ -341,20 +291,25 @@ export const RanchPlotModal: React.FC<RanchPlotModalProps> = ({
                 )}
               </div>
 
-              {/* Description / Ownership Notice */}
-              <div className="text-xs text-[#e6d2b5]/95 bg-[#150f0a]/85 border border-[#5e4429]/55 rounded-xl p-3 leading-relaxed">
-                {isMine ? (
-                  <p>
-                    ဤမွေးမြူရေးမြေကွက်ကို သင့်အမည်ဖြင့် မှတ်ပုံတင်ပိုင်ဆိုင်ထားပြီး ဖြစ်ပါသည်။ အနာဂတ် Update များတွင် ဤမြေကွက်ပေါ်၌ မွေးမြူရေးဆိုင်ရာ အဆောက်အဦးများနှင့် တိရစ္ဆာန်များကို ဆက်လက်ချိတ်ဆက်နိုင်ပါမည်။
-                  </p>
-                ) : isOwned ? (
-                  <p>
-                    ဤမြေကွက်ကို <strong className="text-sky-200">{owner?.ownerName}</strong> က ပိုင်ဆိုင်ထားပြီး ဖြစ်သောကြောင့် ထပ်မံဝယ်ယူ၍ မရပါ။
-                  </p>
-                ) : (
-                  <p>{plot.description}</p>
-                )}
-              </div>
+              {/* Concise Status / Description */}
+              <p className="text-xs text-[#d6be9c] leading-relaxed px-1">
+                {isMine
+                  ? 'သင့်အမည်ဖြင့် မှတ်ပုံတင်ထားပြီး ခြံနှင့် တိရစ္ဆာန်များကို ဆက်လက်စီမံနိုင်ပါသည်။'
+                  : isOwned
+                  ? `ဤမြေကွက်ကို ${owner?.ownerName} က ပိုင်ဆိုင်ထားပြီးဖြစ်ပါသည်။`
+                  : plot.description}
+              </p>
+
+              {!isOwned && !isOnline && (
+                <div className="text-[11px] text-amber-300 bg-amber-950/40 border border-amber-500/35 rounded-lg px-3 py-2 text-center">
+                  ⚠️ အွန်လိုင်းဆာဗာနှင့် ချိတ်ဆက်ပြီးမှသာ ဝယ်ယူနိုင်ပါသည်
+                </div>
+              )}
+              {!isOwned && isOnline && !hasEnoughGold && (
+                <div className="text-[11px] text-rose-300 bg-rose-950/40 border border-rose-500/35 rounded-lg px-3 py-2 text-center">
+                  ရွှေဒင်္ဂါး မလုံလောက်ပါ — နောက်ထပ် 🪙 {missingGold.toLocaleString()} လိုအပ်ပါသည်
+                </div>
+              )}
 
               {feedback && (
                 <div
@@ -367,62 +322,89 @@ export const RanchPlotModal: React.FC<RanchPlotModalProps> = ({
                   {feedback.message}
                 </div>
               )}
-
-              {/* Actions */}
-              {isOwned ? (
-                <div className="space-y-2">
-                  {isMine && onManageRanch && getBuildingTypeForPlotType(plot.plotType) !== null && (
-                    <button
-                      type="button"
-                      onClick={() => onManageRanch(plot)}
-                      className={`w-full min-h-[44px] py-2.5 px-4 rounded-xl text-xs font-bold ${UI_THEME.primaryAmberBtn}`}
-                    >
-                      ခြံနှင့် တိရစ္ဆာန်များ စီမံရန်
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={onClose}
-                    className="w-full min-h-[44px] py-2.5 px-4 rounded-xl text-xs font-semibold bg-[#2e2217] hover:bg-[#3d2d1e] border border-[#6e5032]/70 text-[#fef3c7] transition cursor-pointer"
-                  >
-                    ပိတ်မည်
-                  </button>
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  {!isOnline && (
-                    <div className="text-[11px] text-amber-300 text-center">
-                      ⚠️ အွန်လိုင်းဆာဗာနှင့် ချိတ်ဆက်ပြီးမှသာ ဝယ်ယူနိုင်ပါသည်
-                    </div>
-                  )}
-                  {isOnline && !hasEnoughGold && (
-                    <div className="text-[11px] text-rose-300 text-center">
-                      ရွှေဒင်္ဂါး မလုံလောက်ပါ — နောက်ထပ် 🪙 {missingGold.toLocaleString()} ရွှေ လိုအပ်ပါသည်
-                    </div>
-                  )}
-                  <div className="flex flex-col sm:flex-row gap-2">
-                    <button
-                      type="button"
-                      onClick={handleEnterConfirm}
-                      disabled={!isOnline || !hasEnoughGold}
-                      className={`flex-1 min-h-[44px] py-2.5 px-4 rounded-xl text-xs font-bold flex items-center justify-center gap-2 ${
-                        isOnline && hasEnoughGold ? UI_THEME.primaryAmberBtn : UI_THEME.disabledBtn
-                      }`}
-                    >
-                      <Coins size={15} />
-                      <span>Gold ဖြင့် ဝယ်ယူမည် (🪙 {plot.purchasePrice.toLocaleString()})</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={onClose}
-                      className="min-h-[44px] px-4 py-2.5 rounded-xl text-xs font-semibold bg-[#2e2217] hover:bg-[#3d2d1e] border border-[#6e5032]/70 text-[#f3e3c6] transition cursor-pointer"
-                    >
-                      ပယ်ဖျက်မည်
-                    </button>
-                  </div>
-                </div>
-              )}
             </>
+          )}
+        </div>
+
+        {/* Sticky Footer — Action Buttons Always Accessible */}
+        <div className="shrink-0 px-4 sm:px-5 py-3 border-t border-[#6e5032]/65 bg-[#241910]/95">
+          {step === 'confirm' && !isOwned ? (
+            <div className="flex flex-col sm:flex-row gap-2">
+              <button
+                type="button"
+                onClick={() => void handleConfirmPurchase()}
+                disabled={isPurchasing || !isOnline || !hasEnoughGold}
+                className={`flex-1 min-h-[44px] py-2.5 px-4 rounded-xl text-xs font-bold flex items-center justify-center gap-2 whitespace-nowrap ${
+                  !isPurchasing && isOnline && hasEnoughGold
+                    ? UI_THEME.primaryAmberBtn
+                    : UI_THEME.disabledBtn
+                }`}
+              >
+                {isPurchasing ? (
+                  <>
+                    <Loader2 size={15} className="animate-spin" />
+                    <span>ဝယ်ယူနေသည်...</span>
+                  </>
+                ) : (
+                  <>
+                    <Coins size={15} />
+                    <span>အတည်ပြုပြီး ဝယ်ယူမည်</span>
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                disabled={isPurchasing}
+                onClick={() => {
+                  setFeedback(null);
+                  setStep('details');
+                }}
+                className="min-h-[44px] px-4 py-2.5 rounded-xl text-xs font-semibold bg-[#2e2217] hover:bg-[#3d2d1e] disabled:opacity-50 border border-[#6e5032]/70 text-[#f3e3c6] transition cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap"
+              >
+                <ArrowLeft size={14} />
+                <span>နောက်သို့</span>
+              </button>
+            </div>
+          ) : isOwned ? (
+            <div className="flex flex-col sm:flex-row gap-2">
+              {isMine && onManageRanch && getBuildingTypeForPlotType(plot.plotType) !== null && (
+                <button
+                  type="button"
+                  onClick={() => onManageRanch(plot)}
+                  className={`flex-1 min-h-[44px] py-2.5 px-4 rounded-xl text-xs font-bold whitespace-nowrap ${UI_THEME.primaryAmberBtn}`}
+                >
+                  ခြံနှင့် တိရစ္ဆာန်များ စီမံရန်
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onClose}
+                className="min-h-[44px] sm:w-auto w-full py-2.5 px-5 rounded-xl text-xs font-semibold bg-[#2e2217] hover:bg-[#3d2d1e] border border-[#6e5032]/70 text-[#fef3c7] transition cursor-pointer whitespace-nowrap"
+              >
+                ပိတ်မည်
+              </button>
+            </div>
+          ) : (
+            <div className="flex flex-col sm:flex-row gap-2">
+              <button
+                type="button"
+                onClick={handleEnterConfirm}
+                disabled={!isOnline || !hasEnoughGold}
+                className={`flex-1 min-h-[44px] py-2.5 px-4 rounded-xl text-xs font-bold flex items-center justify-center gap-2 whitespace-nowrap ${
+                  isOnline && hasEnoughGold ? UI_THEME.primaryAmberBtn : UI_THEME.disabledBtn
+                }`}
+              >
+                <Coins size={15} />
+                <span>ဝယ်ယူမည် (🪙 {plot.purchasePrice.toLocaleString()})</span>
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                className="min-h-[44px] px-4 py-2.5 rounded-xl text-xs font-semibold bg-[#2e2217] hover:bg-[#3d2d1e] border border-[#6e5032]/70 text-[#f3e3c6] transition cursor-pointer whitespace-nowrap"
+              >
+                ပိတ်မည်
+              </button>
+            </div>
           )}
         </div>
       </div>

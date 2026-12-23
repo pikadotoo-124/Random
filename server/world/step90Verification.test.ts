@@ -678,7 +678,7 @@ async function main() {
           name: 'Alpha',
         },
       }),
-      economySeedResolver: async (uid: string) => ({
+      economySeedResolver: async ({ uid }) => ({
         ok: true,
         gold: uid === uidA ? 1000 : 500,
         inventorySlots: [],

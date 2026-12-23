@@ -189,6 +189,11 @@ export class HouseInteriorScene extends Phaser.Scene {
   private lastBuildAnchorKey = '';
   private lastPinTapAt = 0;
   private netUnsubs: Array<() => void> = [];
+  public contextualHudVisible = true;
+
+  public setContextualHudVisible(visible: boolean): void {
+    this.contextualHudVisible = Boolean(visible);
+  }
 
   constructor() {
     super({ key: 'HouseInteriorScene' });

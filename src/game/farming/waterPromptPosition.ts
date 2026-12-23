@@ -27,23 +27,24 @@ export function computeContextualWaterPromptAnchor(
   options?: { isMobile?: boolean; cardWidth?: number; cardHeight?: number }
 ): ContextualPromptLayout {
   const vw = Math.max(320, anchor?.viewportWidth ?? 1280);
-  const vh = Math.max(420, anchor?.viewportHeight ?? 720);
-  const isMobile = options?.isMobile ?? vw < 640;
+  const vh = Math.max(300, anchor?.viewportHeight ?? 720);
+  const isCompactLandscape = Boolean(options?.isMobile && vw > vh && vh <= 500);
+  const isMobile = options?.isMobile ?? (vw < 640 || isCompactLandscape);
   const maxWidth = isMobile ? Math.min(188, vw - 24) : 206;
   const cardW = options?.cardWidth ?? maxWidth;
-  const cardH = options?.cardHeight ?? (isMobile ? 76 : 74);
+  const cardH = options?.cardHeight ?? (isCompactLandscape ? 68 : isMobile ? 76 : 74);
 
   // Fallback safe corner-side position before scene camera emits first projection
   const rawX = anchor && Number.isFinite(anchor.x) ? anchor.x : vw * 0.5;
   const rawY = anchor && Number.isFinite(anchor.y) ? anchor.y : vh * 0.5;
 
-  const sideOffsetX = isMobile ? 40 : 54;
-  const verticalOffsetY = isMobile ? -44 : -46;
+  const sideOffsetX = isMobile ? 42 : 54;
+  const verticalOffsetY = isCompactLandscape ? -38 : isMobile ? -44 : -46;
 
   const marginLeft = isMobile ? 12 : 16;
   const marginRight = isMobile ? 12 : 16;
-  const minTop = isMobile ? 112 : 82;
-  const maxBottomReserve = isMobile ? 172 : 86;
+  const minTop = isCompactLandscape ? 60 : isMobile ? 112 : 82;
+  const maxBottomReserve = isCompactLandscape ? 126 : isMobile ? 172 : 86;
 
   const rightCandidate = rawX + sideOffsetX;
   const leftCandidate = rawX - sideOffsetX - cardW;

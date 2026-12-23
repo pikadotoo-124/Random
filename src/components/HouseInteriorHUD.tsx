@@ -54,6 +54,7 @@ interface HouseInteriorHUDProps {
   isTouchMode: boolean;
   isOverlayOpen: boolean;
   isHudExpanded?: boolean;
+  isContextualHudVisible?: boolean;
   playerScreenAnchor?: PlayerScreenAnchor | null;
   targetTileScreenAnchor?: PlayerScreenAnchor | null;
   onExitHouse: () => void;
@@ -110,6 +111,7 @@ export const HouseInteriorHUD: React.FC<HouseInteriorHUDProps> = ({
   isTouchMode,
   isOverlayOpen,
   isHudExpanded = true,
+  isContextualHudVisible = true,
   playerScreenAnchor = null,
   targetTileScreenAnchor = null,
   onExitHouse,
@@ -143,10 +145,10 @@ export const HouseInteriorHUD: React.FC<HouseInteriorHUDProps> = ({
   }, []);
 
   useEffect(() => {
-    if (buildStatus?.active || selectedFurniture || isOverlayOpen) {
+    if (buildStatus?.active || selectedFurniture || isOverlayOpen || !isContextualHudVisible) {
       setIsDrawerOpen(false);
     }
-  }, [buildStatus?.active, selectedFurniture, isOverlayOpen]);
+  }, [buildStatus?.active, selectedFurniture, isOverlayOpen, isContextualHudVisible]);
 
   const showBuildCard = Boolean(buildStatus?.active && buildStatus.furnitureType && !isOverlayOpen);
   const showSelectedCard = Boolean(selectedFurniture && !showBuildCard && !isOverlayOpen);
@@ -259,10 +261,12 @@ export const HouseInteriorHUD: React.FC<HouseInteriorHUDProps> = ({
 
   const isNextPrivacyOwner = interior.visitorPrivacy !== 'owner_only';
 
+  const showRoomBar = Boolean(!isOverlayOpen && (isContextualHudVisible || isBuildOrManageActive));
+
   return (
     <>
       {/* 1. Compact Single-Row Sub-Header Room Bar (docked clear of TopNavHUD menu & center room) */}
-      {!isOverlayOpen && (
+      {showRoomBar && (
         <div
           className="fixed z-20 pointer-events-auto"
           style={{
@@ -301,7 +305,7 @@ export const HouseInteriorHUD: React.FC<HouseInteriorHUDProps> = ({
               type="button"
               onClick={onExitHouse}
               title="အိမ်အပြင်သို့ ထွက်မည် [E]"
-              className="min-h-[30px] sm:min-h-[32px] px-2 py-1 rounded-lg bg-emerald-600/30 hover:bg-emerald-600/45 border border-emerald-400/55 text-emerald-100 text-[10px] sm:text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer active:scale-95 transition"
+              className="min-h-[34px] sm:min-h-[32px] px-2.5 py-1 rounded-lg bg-emerald-600/30 hover:bg-emerald-600/45 border border-emerald-400/55 text-emerald-100 text-[10px] sm:text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer active:scale-95 transition"
             >
               <DoorOpen size={12} />
               <span>ထွက်</span>
@@ -321,7 +325,7 @@ export const HouseInteriorHUD: React.FC<HouseInteriorHUDProps> = ({
                       : 'လက်ရှိ: အားလုံးဝင်နိုင် (နှိပ်၍ ပိုင်ရှင်သာ ပြောင်းမည်)'
                   }
                   aria-label="အိမ်တွင်းဝင်ခွင့် ပြောင်းလဲရန်"
-                  className={`min-h-[30px] sm:min-h-[32px] px-2 py-1 rounded-lg text-[10px] sm:text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 border cursor-pointer active:scale-95 transition ${
+                  className={`min-h-[34px] sm:min-h-[32px] px-2 py-1 rounded-lg text-[10px] sm:text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 border cursor-pointer active:scale-95 transition ${
                     interior.visitorPrivacy === 'owner_only'
                       ? 'bg-[#22150a]/90 border-[#b08350]/55 text-amber-200 hover:bg-[#3a2614]'
                       : 'bg-sky-600/25 border-sky-400/55 text-sky-100 hover:bg-sky-600/40'
@@ -341,7 +345,7 @@ export const HouseInteriorHUD: React.FC<HouseInteriorHUDProps> = ({
                   type="button"
                   onClick={() => setIsDrawerOpen((prev) => !prev)}
                   title="အိမ်တွင်း ပရိဘောဂအိတ် ဖွင့်/ပိတ်"
-                  className={`min-h-[30px] sm:min-h-[32px] px-2 py-1 rounded-lg text-[10px] sm:text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 border cursor-pointer active:scale-95 transition ${
+                  className={`min-h-[34px] sm:min-h-[32px] px-2 py-1 rounded-lg text-[10px] sm:text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 border cursor-pointer active:scale-95 transition ${
                     isDrawerOpen
                       ? 'bg-gradient-to-b from-[#d99b38] to-[#b2741b] border-[#fde68a]/65 text-[#1d1105]'
                       : 'bg-[#291a0d]/90 border-[#c49a6c]/55 text-[#fde68a] hover:bg-[#3e2815]'
@@ -357,28 +361,36 @@ export const HouseInteriorHUD: React.FC<HouseInteriorHUDProps> = ({
             )}
           </div>
 
-          {/* 2. Compact Side-Docked Furniture Bag Drawer (closes automatically on Build/Select/Modal) */}
+          {/* 2. Scrollable Furniture Bag Drawer with Sticky Header & Sticky Footer */}
           {isOwner && isDrawerOpen && !showBuildCard && !showSelectedCard && (
-            <div className="mt-1.5 w-[min(90vw,344px)] rounded-xl border border-[#c49a6c]/65 bg-gradient-to-b from-[#3d2817]/97 via-[#2f1e11]/97 to-[#21140a]/97 shadow-[0_12px_30px_rgba(10,6,2,0.75)] p-2.5 text-[#fef3c7] backdrop-blur-md space-y-1.5">
-              <div className="flex items-center justify-between gap-2 pb-1 border-b border-[#8e6a45]/45">
-                <span className="text-[11px] font-bold text-[#fde68a]">
-                  🪑 အိတ်ထဲရှိ ပရိဘောဂများ
+            <div
+              className="mt-1.5 w-[min(92vw,340px)] flex flex-col rounded-xl border border-[#c49a6c]/65 bg-gradient-to-b from-[#3d2817]/97 via-[#2f1e11]/97 to-[#21140a]/97 shadow-[0_12px_30px_rgba(10,6,2,0.75)] text-[#fef3c7] backdrop-blur-md overflow-hidden"
+              style={{
+                maxHeight: `${Math.max(
+                  190,
+                  viewportMetrics.height -
+                    roomBarLayout.top -
+                    (isCompactLandscape ? 58 : isMobileLayout ? 140 : 88)
+                )}px`,
+              }}
+            >
+              {/* Sticky Header */}
+              <div className="shrink-0 flex items-center justify-between gap-2 px-2.5 py-2 border-b border-[#8e6a45]/45 bg-[#362313]/95">
+                <span className="text-[11px] font-bold text-[#fde68a] truncate">
+                  🪑 ပရိဘောဂများ ({totalBagFurnitureCount})
                 </span>
                 <button
                   type="button"
                   onClick={() => setIsDrawerOpen(false)}
                   aria-label="ပရိဘောဂစာရင်းပိတ်မည်"
-                  className="w-6 h-6 rounded-lg bg-[#22150a]/85 hover:bg-[#4e341e] border border-[#8e6a45]/45 text-[#e6d2b5] hover:text-white flex items-center justify-center shrink-0 cursor-pointer"
+                  className="w-7 h-7 rounded-lg bg-[#22150a]/85 hover:bg-[#4e341e] border border-[#8e6a45]/45 text-[#e6d2b5] hover:text-white flex items-center justify-center shrink-0 cursor-pointer"
                 >
-                  <X size={12} />
+                  <X size={13} />
                 </button>
               </div>
 
-              <div
-                className={`grid grid-cols-2 gap-1.5 overflow-y-auto pr-0.5 ${
-                  isCompactLandscape ? 'max-h-[136px]' : 'max-h-[184px]'
-                }`}
-              >
+              {/* Scrollable Grid Body */}
+              <div className="flex-1 overflow-y-auto p-2 grid grid-cols-2 gap-1.5 overscroll-contain">
                 {INTERIOR_FURNITURE_TYPES.map((ftype) => {
                   const spec = INTERIOR_FURNITURE_CATALOG[ftype];
                   const qty = bagCounts.get(ftype) || 0;
@@ -391,10 +403,10 @@ export const HouseInteriorHUD: React.FC<HouseInteriorHUDProps> = ({
                         setIsDrawerOpen(false);
                         onStartPlaceFurniture(ftype);
                       }}
-                      className={`min-h-[38px] px-2 py-1.5 rounded-lg border text-left flex items-center justify-between gap-1.5 transition ${
+                      className={`min-h-[40px] px-2 py-1.5 rounded-lg border text-left flex items-center justify-between gap-1.5 transition ${
                         qty > 0
                           ? 'bg-[#28190d]/95 hover:bg-[#422a16] border-[#c49a6c]/60 text-[#fef3c7] cursor-pointer active:scale-[0.98]'
-                          : 'bg-[#1a1109]/70 border-[#5e452d]/30 text-[#9c876c] opacity-60 cursor-not-allowed'
+                          : 'bg-[#1a1109]/70 border-[#5e452d]/30 text-[#9c876c] opacity-55 cursor-not-allowed'
                       }`}
                     >
                       <div className="flex items-center gap-1.5 min-w-0">
@@ -406,18 +418,26 @@ export const HouseInteriorHUD: React.FC<HouseInteriorHUDProps> = ({
                           qty > 0 ? 'text-emerald-300' : 'text-[#877259]'
                         }`}
                       >
-                        x{qty}
+                        ×{qty}
                       </span>
                     </button>
                   );
                 })}
               </div>
 
-              <p className="text-[10px] text-[#d6be9b] leading-snug text-center">
-                {totalBagFurnitureCount > 0
-                  ? 'ပရိဘောဂကို နှိပ်၍ နေရာချပါ'
-                  : 'ဆိုင် သို့မဟုတ် လက်မှုစားပွဲတွင် ဝယ်/ဖန်တီးနိုင်သည်'}
-              </p>
+              {/* Sticky Footer */}
+              <div className="shrink-0 flex items-center justify-between gap-2 px-2.5 py-2 border-t border-[#8e6a45]/45 bg-[#24160b]/95">
+                <span className="text-[10px] text-[#d6be9b] leading-snug truncate">
+                  {totalBagFurnitureCount > 0 ? 'နှိပ်၍ နေရာချပါ' : 'ဆိုင်/လက်မှုခုံတွင် ရယူနိုင်'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setIsDrawerOpen(false)}
+                  className="px-3 py-1 min-h-[30px] rounded-lg border border-[#8e6a45]/60 bg-[#3a2614] hover:bg-[#4d331b] text-[11px] font-bold text-[#fef3c7] whitespace-nowrap shrink-0 cursor-pointer active:scale-95 transition"
+                >
+                  ပိတ်မည်
+                </button>
+              </div>
             </div>
           )}
         </div>
@@ -441,9 +461,9 @@ export const HouseInteriorHUD: React.FC<HouseInteriorHUDProps> = ({
           {(() => {
             const spec = INTERIOR_FURNITURE_CATALOG[buildStatus.furnitureType!];
             return (
-              <div className="rounded-xl border border-[#c49a6c]/65 bg-gradient-to-b from-[#3d2817]/95 via-[#312012]/95 to-[#24160b]/95 shadow-[0_10px_28px_rgba(12,7,3,0.72),inset_0_1px_0_rgba(254,243,199,0.2)] p-2.5 text-[#fef3c7] backdrop-blur-sm space-y-1.5 overflow-hidden">
-                {/* Compact Header */}
-                <div className="flex items-center justify-between gap-1.5 border-b border-[#b08350]/35 pb-1.5">
+              <div className="flex flex-col max-h-[calc(100dvh-132px)] rounded-xl border border-[#c49a6c]/65 bg-gradient-to-b from-[#3d2817]/95 via-[#312012]/95 to-[#24160b]/95 shadow-[0_10px_28px_rgba(12,7,3,0.72),inset_0_1px_0_rgba(254,243,199,0.2)] p-2.5 text-[#fef3c7] backdrop-blur-sm gap-1.5 overflow-hidden">
+                {/* Compact Sticky Header */}
+                <div className="shrink-0 flex items-center justify-between gap-1.5 border-b border-[#b08350]/35 pb-1.5">
                   <div className="flex items-center gap-1.5 min-w-0">
                     <span className="text-base leading-none shrink-0">{spec?.icon || '🪑'}</span>
                     <div className="min-w-0">
@@ -479,38 +499,40 @@ export const HouseInteriorHUD: React.FC<HouseInteriorHUDProps> = ({
                   )}
                 </div>
 
-                {/* Compact Validation Status */}
-                <div
-                  className={`flex items-start gap-1.5 px-2 py-1 rounded-lg text-[10px] font-semibold border ${
-                    buildStatus.valid
-                      ? 'bg-emerald-950/70 border-emerald-500/45 text-emerald-200'
-                      : 'bg-rose-950/75 border-rose-500/50 text-rose-200'
-                  }`}
-                >
-                  {buildStatus.valid ? (
-                    <>
-                      <Check size={12} className="text-emerald-300 shrink-0 mt-0.5" />
-                      <span className="leading-snug truncate">နေရာချနိုင်သည်</span>
-                    </>
-                  ) : (
-                    <>
-                      <AlertCircle size={12} className="text-rose-300 shrink-0 mt-0.5" />
-                      <span className="leading-snug line-clamp-2 break-words">
-                        {buildStatus.reason || 'ဤနေရာတွင် မရပါ'}
-                      </span>
-                    </>
-                  )}
+                {/* Scrollable Status Body */}
+                <div className="overflow-y-auto min-h-0">
+                  <div
+                    className={`flex items-start gap-1.5 px-2 py-1 rounded-lg text-[10px] font-semibold border ${
+                      buildStatus.valid
+                        ? 'bg-emerald-950/70 border-emerald-500/45 text-emerald-200'
+                        : 'bg-rose-950/75 border-rose-500/50 text-rose-200'
+                    }`}
+                  >
+                    {buildStatus.valid ? (
+                      <>
+                        <Check size={12} className="text-emerald-300 shrink-0 mt-0.5" />
+                        <span className="leading-snug truncate">နေရာချနိုင်သည်</span>
+                      </>
+                    ) : (
+                      <>
+                        <AlertCircle size={12} className="text-rose-300 shrink-0 mt-0.5" />
+                        <span className="leading-snug line-clamp-2 break-words">
+                          {buildStatus.reason || 'ဤနေရာတွင် မရပါ'}
+                        </span>
+                      </>
+                    )}
+                  </div>
                 </div>
 
-                {/* Compact Action Row */}
-                <div className="flex flex-wrap items-center justify-end gap-1.5 pt-0.5">
+                {/* Sticky Action Row */}
+                <div className="shrink-0 flex flex-wrap items-center justify-end gap-1.5 pt-0.5">
                   {spec?.supportsRotation && (
                     <button
                       type="button"
                       onClick={onRotateBuild}
                       title="လှည့်မည် [R]"
                       aria-label="လှည့်မည်"
-                      className="px-2 py-1.5 min-h-[36px] rounded-lg text-[11px] font-bold bg-[#22150a]/90 hover:bg-[#4e341e] text-[#fde68a] border border-[#b08350]/55 transition flex items-center gap-1 cursor-pointer active:scale-95 shrink-0"
+                      className="px-2 py-1.5 min-h-[38px] sm:min-h-[36px] rounded-lg text-[11px] font-bold bg-[#22150a]/90 hover:bg-[#4e341e] text-[#fde68a] border border-[#b08350]/55 transition flex items-center gap-1 cursor-pointer active:scale-95 shrink-0"
                     >
                       <RotateCw size={12} />
                       {!isTouchMode && <span className="font-mono text-[10px]">R</span>}
@@ -522,7 +544,7 @@ export const HouseInteriorHUD: React.FC<HouseInteriorHUDProps> = ({
                       type="button"
                       onClick={onUnpinBuild}
                       title="နေရာပြန်ရွေးရန် လွှတ်မည်"
-                      className="px-2 py-1.5 min-h-[36px] rounded-lg text-[10px] font-bold bg-[#22150a]/90 hover:bg-[#3a2513] border border-[#8e6a45]/55 text-[#e6d2b5] transition flex items-center gap-1 cursor-pointer active:scale-95 shrink-0"
+                      className="px-2 py-1.5 min-h-[38px] sm:min-h-[36px] rounded-lg text-[10px] font-bold bg-[#22150a]/90 hover:bg-[#3a2513] border border-[#8e6a45]/55 text-[#e6d2b5] transition flex items-center gap-1 cursor-pointer active:scale-95 shrink-0"
                     >
                       <Unlock size={11} />
                       <span>လွှတ်</span>
@@ -533,7 +555,7 @@ export const HouseInteriorHUD: React.FC<HouseInteriorHUDProps> = ({
                     type="button"
                     onClick={onCancelBuild}
                     aria-label="ပယ်ဖျက်"
-                    className="px-2.5 py-1.5 min-h-[36px] rounded-lg text-[11px] font-semibold bg-[#22150a]/90 border border-[#b08350]/50 hover:bg-[#4e341e] text-[#f5e6cf] transition flex items-center gap-1 cursor-pointer active:scale-95 shrink-0"
+                    className="px-2.5 py-1.5 min-h-[38px] sm:min-h-[36px] rounded-lg text-[11px] font-semibold bg-[#22150a]/90 border border-[#b08350]/50 hover:bg-[#4e341e] text-[#f5e6cf] transition flex items-center gap-1 cursor-pointer active:scale-95 shrink-0"
                   >
                     <X size={12} />
                     <span>ပိတ်</span>
@@ -543,7 +565,7 @@ export const HouseInteriorHUD: React.FC<HouseInteriorHUDProps> = ({
                     type="button"
                     disabled={!buildStatus.valid}
                     onClick={onConfirmBuild}
-                    className={`px-3 py-1.5 min-h-[36px] rounded-lg text-[11px] font-bold flex items-center gap-1 shrink-0 ${
+                    className={`px-3 py-1.5 min-h-[38px] sm:min-h-[36px] rounded-lg text-[11px] font-bold flex items-center gap-1 shrink-0 ${
                       buildStatus.valid ? UI_THEME.primaryGreenBtn : UI_THEME.disabledBtn
                     }`}
                   >
@@ -575,8 +597,8 @@ export const HouseInteriorHUD: React.FC<HouseInteriorHUDProps> = ({
           {(() => {
             const spec = INTERIOR_FURNITURE_CATALOG[selectedFurniture.furniture.type];
             return (
-              <div className="rounded-xl border border-[#c49a6c]/65 bg-gradient-to-b from-[#3d2817]/95 via-[#312012]/95 to-[#24160b]/95 shadow-[0_10px_28px_rgba(12,7,3,0.72),inset_0_1px_0_rgba(254,243,199,0.2)] p-2.5 text-[#fef3c7] backdrop-blur-sm space-y-1.5 overflow-hidden">
-                <div className="flex items-center justify-between gap-1.5 border-b border-[#b08350]/35 pb-1.5">
+              <div className="flex flex-col max-h-[calc(100dvh-132px)] rounded-xl border border-[#c49a6c]/65 bg-gradient-to-b from-[#3d2817]/95 via-[#312012]/95 to-[#24160b]/95 shadow-[0_10px_28px_rgba(12,7,3,0.72),inset_0_1px_0_rgba(254,243,199,0.2)] p-2.5 text-[#fef3c7] backdrop-blur-sm gap-1.5 overflow-hidden">
+                <div className="shrink-0 flex items-center justify-between gap-1.5 border-b border-[#b08350]/35 pb-1.5">
                   <div className="flex items-center gap-1.5 min-w-0">
                     <span className="text-base leading-none shrink-0">{selectedFurniture.icon}</span>
                     <div className="min-w-0 leading-tight">
@@ -594,17 +616,17 @@ export const HouseInteriorHUD: React.FC<HouseInteriorHUDProps> = ({
                     type="button"
                     onClick={onCloseSelected}
                     aria-label="ပိတ်မည်"
-                    className="w-6 h-6 rounded-lg bg-[#22150a]/85 hover:bg-[#4e341e] border border-[#8e6a45]/45 text-[#e6d2b5] hover:text-white flex items-center justify-center shrink-0 cursor-pointer"
+                    className="w-7 h-7 sm:w-6 sm:h-6 rounded-lg bg-[#22150a]/85 hover:bg-[#4e341e] border border-[#8e6a45]/45 text-[#e6d2b5] hover:text-white flex items-center justify-center shrink-0 cursor-pointer"
                   >
                     <X size={12} />
                   </button>
                 </div>
 
-                <div className="flex items-center gap-1.5 pt-0.5">
+                <div className="shrink-0 flex items-center gap-1.5 pt-0.5">
                   <button
                     type="button"
                     onClick={onMoveSelected}
-                    className="flex-1 min-h-[36px] px-2 py-1.5 rounded-lg bg-gradient-to-b from-[#d99b38] to-[#b2741b] hover:from-[#e4aa49] hover:to-[#c28121] text-[#1d1105] border border-[#fde68a]/55 font-bold text-[11px] flex items-center justify-center gap-1 cursor-pointer active:scale-[0.97]"
+                    className="flex-1 min-h-[38px] sm:min-h-[36px] px-2 py-1.5 rounded-lg bg-gradient-to-b from-[#d99b38] to-[#b2741b] hover:from-[#e4aa49] hover:to-[#c28121] text-[#1d1105] border border-[#fde68a]/55 font-bold text-[11px] flex items-center justify-center gap-1 cursor-pointer active:scale-[0.97]"
                   >
                     <Move size={12} />
                     <span>ရွှေ့</span>
@@ -614,7 +636,7 @@ export const HouseInteriorHUD: React.FC<HouseInteriorHUDProps> = ({
                     <button
                       type="button"
                       onClick={onRotateSelected}
-                      className="flex-1 min-h-[36px] px-2 py-1.5 rounded-lg bg-[#2a1b0e] hover:bg-[#422a16] border border-[#c49a6c]/55 text-[#fde68a] font-bold text-[11px] flex items-center justify-center gap-1 cursor-pointer active:scale-[0.97]"
+                      className="flex-1 min-h-[38px] sm:min-h-[36px] px-2 py-1.5 rounded-lg bg-[#2a1b0e] hover:bg-[#422a16] border border-[#c49a6c]/55 text-[#fde68a] font-bold text-[11px] flex items-center justify-center gap-1 cursor-pointer active:scale-[0.97]"
                     >
                       <RotateCw size={12} />
                       <span>လှည့်</span>
@@ -624,7 +646,7 @@ export const HouseInteriorHUD: React.FC<HouseInteriorHUDProps> = ({
                   <button
                     type="button"
                     onClick={onRemoveSelected}
-                    className="flex-1 min-h-[36px] px-2 py-1.5 rounded-lg bg-rose-950/60 hover:bg-rose-900/75 text-rose-200 border border-rose-500/50 font-bold text-[11px] flex items-center justify-center gap-1 cursor-pointer active:scale-[0.97]"
+                    className="flex-1 min-h-[38px] sm:min-h-[36px] px-2 py-1.5 rounded-lg bg-rose-950/60 hover:bg-rose-900/75 text-rose-200 border border-rose-500/50 font-bold text-[11px] flex items-center justify-center gap-1 cursor-pointer active:scale-[0.97]"
                   >
                     <Trash2 size={12} />
                     <span>သိမ်း</span>

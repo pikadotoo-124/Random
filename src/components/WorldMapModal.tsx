@@ -217,7 +217,12 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
     }
     ctx.setLineDash([]);
 
-    // Step 87: Northern Ranch Zone Livestock Merchant Pins
+    // Step 87/92: Consolidated Central Livestock Market Frame & Merchant Pins
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.85)';
+    ctx.fillStyle = 'rgba(251, 191, 36, 0.12)';
+    ctx.lineWidth = 1.2;
+    ctx.fillRect(cxOf(42), cyOf(-15), 16 * scale, 5 * scale);
+    ctx.strokeRect(cxOf(42), cyOf(-15), 16 * scale, 5 * scale);
     for (const merchant of LIVESTOCK_MERCHANTS) {
       const mx = cxOf(merchant.tileX);
       const my = cyOf(merchant.tileY);

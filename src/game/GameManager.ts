@@ -1458,6 +1458,18 @@ export class GameManager {
     return this.atmosphereSystem.isWeatherEffectsEnabled();
   }
 
+  private contextualHudVisible = true;
+
+  public setContextualHudVisible(visible: boolean): void {
+    this.contextualHudVisible = Boolean(visible);
+    this.worldScene?.setContextualHudVisible(this.contextualHudVisible);
+    this.houseInteriorScene?.setContextualHudVisible(this.contextualHudVisible);
+  }
+
+  public isContextualHudVisible(): boolean {
+    return this.contextualHudVisible;
+  }
+
   private applyQualityProfileToEngine(profile: QualityProfile): void {
     if (this.game?.loop) {
       this.game.loop.targetFps = profile.targetFps;
