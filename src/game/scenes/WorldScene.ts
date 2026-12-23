@@ -50,6 +50,24 @@ import {
   HOMESTEAD_PARCELS,
   isLegacyProtectedRecord,
 } from '../data/HomesteadParcels';
+import {
+  RANCH_PLOTS,
+  getRanchPlotOrganicBoundaryPoints,
+} from '../data/RanchPlots';
+import { LIVESTOCK_MERCHANTS } from '../data/LivestockEconomy';
+import {
+  RANCH_BUILDING_CATALOG,
+  isTileBlockedByRanchBuilding,
+} from '../data/RanchBuildings';
+import { resolveAnimalFrameIndex } from '../textures/RanchArtRenderer';
+import type {
+  LivestockKind,
+  LivestockMerchantDef,
+  RanchAnimalActivity,
+  RanchAnimalMotionState,
+  RanchBuildingRecord,
+  LivestockGrowthStage,
+} from '../types';
 import { BuildingSystem } from '../systems/BuildingSystem';
 import { ClothingSystem } from '../systems/ClothingSystem';
 import { CraftingSystem } from '../systems/CraftingSystem';
@@ -172,6 +190,7 @@ import {
   ItemId,
   LampBuildingType,
   LandParcelDefinition,
+  RanchPlotDefinition,
   MerchantGuideInfo,
   MovementMode,
   NightMushroomNodeSnapshot,
@@ -300,6 +319,42 @@ export class WorldScene extends Phaser.Scene {
   private landParcelOverlayGfx: Phaser.GameObjects.Graphics | null = null;
   private landParcelSignSprites: Map<string, Phaser.GameObjects.Sprite> = new Map();
   private landParcelSignShadows: Map<string, Phaser.GameObjects.Image> = new Map();
+  private ranchPlotOverlayGfx: Phaser.GameObjects.Graphics | null = null;
+  private ranchPlotSignSprites: Map<string, Phaser.GameObjects.Sprite> = new Map();
+  private ranchPlotSignShadows: Map<string, Phaser.GameObjects.Image> = new Map();
+  private ranchPlotSignLabels: Map<string, Phaser.GameObjects.Text> = new Map();
+  // Step 88: Ranch Buildings & Living Animal Motion Visuals
+  private ranchBuildingVisuals: Map<
+    string,
+    {
+      record: RanchBuildingRecord;
+      sprite: Phaser.GameObjects.Sprite;
+      shadow: Phaser.GameObjects.Image;
+      label: Phaser.GameObjects.Text;
+      worldX: number;
+      worldY: number;
+    }
+  > = new Map();
+  private ranchAnimalVisuals: Map<
+    string,
+    {
+      animalId: string;
+      ranchPlotId: string;
+      animalType: LivestockKind;
+      growthStage: LivestockGrowthStage;
+      phaseSeed: number;
+      curX: number;
+      curY: number;
+      targetX: number;
+      targetY: number;
+      facing: 'left' | 'right';
+      activity: RanchAnimalActivity;
+      sprite: Phaser.GameObjects.Sprite;
+      shadow: Phaser.GameObjects.Image;
+      lastFrameIdx: number;
+      lastAnimAt: number;
+    }
+  > = new Map();
   private playgroundAnimatedParts: Map<
     string,
     {
@@ -1088,6 +1143,9 @@ export class WorldScene extends Phaser.Scene {
   public onToggleGate?: (buildingId: string) => void;
   public onSelectFarmPlot?: (plot: FarmPlotDefinition) => void;
   public onSelectLandParcel?: (parcel: LandParcelDefinition) => void;
+  public onSelectRanchPlot?: (plot: RanchPlotDefinition) => void;
+  public onSelectRanchBuilding?: (building: RanchBuildingRecord) => void;
+  public onSelectLivestockMerchant?: (merchant: LivestockMerchantDef) => void;
   public onSelectRemotePlayer?: (player: RemotePlayer) => void;
   public isSceneReady = false;
   public onSceneReady?: () => void;
@@ -1134,6 +1192,9 @@ export class WorldScene extends Phaser.Scene {
   public nearbySignpost: ZoneSignpostDef | null = null;
   public nearbyFarmPlot: FarmPlotDefinition | null = null;
   public nearbyLandParcel: LandParcelDefinition | null = null;
+  public nearbyRanchPlot: RanchPlotDefinition | null = null;
+  public nearbyRanchBuilding: RanchBuildingRecord | null = null;
+  public nearbyLivestockMerchant: LivestockMerchantDef | null = null;
 
   constructor() {
     super({ key: 'WorldScene' });
@@ -1244,6 +1305,9 @@ export class WorldScene extends Phaser.Scene {
     this.isNearClothingShop = false;
     this.nearbyFarmPlot = null;
     this.nearbyLandParcel = null;
+    this.nearbyRanchPlot = null;
+    this.nearbyRanchBuilding = null;
+    this.nearbyLivestockMerchant = null;
     this.nearbyEnterableHouse = null;
     this.nearbyEnterableHouseDist = Number.POSITIVE_INFINITY;
     this.nearbyPlacedBuildingDist = Number.POSITIVE_INFINITY;
@@ -1252,12 +1316,18 @@ export class WorldScene extends Phaser.Scene {
     this.farmPlotSignSprites.clear();
     this.landParcelSignSprites.clear();
     this.landParcelSignShadows.clear();
+    this.ranchPlotSignSprites.clear();
+    this.ranchPlotSignShadows.clear();
+    this.ranchPlotSignLabels.clear();
+    this.ranchBuildingVisuals.clear();
+    this.ranchAnimalVisuals.clear();
     this.playgroundAnimatedParts.clear();
     this.buildingSignLabels.clear();
     this.buildingLampOverlays.clear();
     this.buildingMailBadges.clear();
     this.farmPlotOverlayGfx = null;
     this.landParcelOverlayGfx = null;
+    this.ranchPlotOverlayGfx = null;
     this.wateringOverlayGfx = null;
     this.selectiveWateringActive = false;
     this.selectedWaterTiles.clear();
@@ -2146,6 +2216,99 @@ export class WorldScene extends Phaser.Scene {
     this.landParcelOverlayGfx = this.add.graphics();
     this.landParcelOverlayGfx.setDepth(244);
     this.renderLandParcelOwnershipOverlays();
+
+    // 3C. Step 86: Northern Ranch Zone Organic Plot Borders
+    this.ranchPlotOverlayGfx = this.add.graphics();
+    this.ranchPlotOverlayGfx.setDepth(243);
+    this.renderRanchPlotOwnershipOverlays();
+  }
+
+  public renderRanchPlotOwnershipOverlays(): void {
+    if (!this.ranchPlotOverlayGfx || !this.add) return;
+
+    this.ranchPlotOverlayGfx.clear();
+    const effectiveUid = this.networkSystem?.localPlayerId || '';
+    const ranchMap = this.networkSystem?.ranchPlots || {};
+
+    for (const plot of RANCH_PLOTS) {
+      const owner = ranchMap[plot.id];
+      const isOwned = Boolean(owner && owner.status === 'owned');
+      const isMine = Boolean(isOwned && effectiveUid && owner?.ownerId === effectiveUid);
+
+      // Cozy countryside tones — subtle warm meadow gold (available), gentle emerald (mine), calm sky (other owner)
+      const borderCol = isMine ? 0x22c55e : isOwned ? 0x38bdf8 : 0xd9a05b;
+      const borderAlpha = isMine ? 0.62 : isOwned ? 0.54 : 0.44;
+      const fillAlpha = isMine ? 0.045 : isOwned ? 0.032 : 0.015;
+
+      const pts = getRanchPlotOrganicBoundaryPoints(plot, 36).map((p) => {
+        const w = MapSystem.tileToWorld(p.tx, p.ty);
+        return { x: w.x, y: w.y + 16 };
+      });
+
+      if (pts.length >= 3) {
+        this.ranchPlotOverlayGfx.fillStyle(borderCol, fillAlpha);
+        this.ranchPlotOverlayGfx.beginPath();
+        this.ranchPlotOverlayGfx.moveTo(pts[0].x, pts[0].y);
+        for (let i = 1; i < pts.length; i++) {
+          this.ranchPlotOverlayGfx.lineTo(pts[i].x, pts[i].y);
+        }
+        this.ranchPlotOverlayGfx.closePath();
+        this.ranchPlotOverlayGfx.fillPath();
+
+        // Natural dashed-style segmented meadow edge (no thick red borders or blocky grid)
+        this.ranchPlotOverlayGfx.lineStyle(isMine ? 1.8 : 1.35, borderCol, borderAlpha);
+        for (let i = 0; i < pts.length; i++) {
+          if (i % 2 === 1) continue;
+          const a = pts[i];
+          const b = pts[(i + 1) % pts.length];
+          this.ranchPlotOverlayGfx.beginPath();
+          this.ranchPlotOverlayGfx.moveTo(a.x, a.y);
+          this.ranchPlotOverlayGfx.lineTo(b.x, b.y);
+          this.ranchPlotOverlayGfx.strokePath();
+        }
+
+        // Subtle wooden meadow corner pegs at cardinal/quarter points
+        for (let i = 0; i < pts.length; i += 9) {
+          const peg = pts[i];
+          this.ranchPlotOverlayGfx.fillStyle(0x451a03, 0.85);
+          this.ranchPlotOverlayGfx.fillRect(peg.x - 1.5, peg.y - 5, 3, 5.5);
+          this.ranchPlotOverlayGfx.fillStyle(borderCol, 0.92);
+          this.ranchPlotOverlayGfx.fillRect(peg.x - 1.2, peg.y - 6.2, 2.4, 2);
+        }
+      }
+
+      // Swap wooden signboard texture between purchasable & owner deed sign
+      const signSprite = this.ranchPlotSignSprites.get(plot.id);
+      if (signSprite) {
+        const nextTex = isOwned ? 'obj_land_parcel_sign_owned' : 'obj_land_parcel_sign_sale';
+        if (signSprite.texture?.key !== nextTex && this.textures.exists(nextTex)) {
+          signSprite.setTexture(nextTex);
+        }
+        signSprite.clearTint();
+        signSprite.setVisible(true);
+      }
+
+      const signShadow = this.ranchPlotSignShadows.get(plot.id);
+      if (signShadow) {
+        signShadow.setVisible(true);
+      }
+
+      const signLabel = this.ranchPlotSignLabels.get(plot.id);
+      if (signLabel) {
+        if (isOwned && owner) {
+          signLabel.setText(`${plot.shortLabel}\nပိုင်ရှင်: ${owner.ownerName}`);
+          signLabel.setColor(isMine ? '#bbf7d0' : '#bae6fd');
+          signLabel.setBackgroundColor(isMine ? 'rgba(15, 42, 26, 0.90)' : 'rgba(16, 36, 56, 0.90)');
+        } else {
+          signLabel.setText(`ရောင်းရန် • ${plot.shortLabel}\n🪙 ${plot.purchasePrice.toLocaleString()}`);
+          signLabel.setColor('#fef3c7');
+          signLabel.setBackgroundColor('rgba(69, 26, 3, 0.90)');
+        }
+        signLabel.setVisible(true);
+      }
+      this.mapSystem.setProtectedProp(plot.signTile.x, plot.signTile.y, true);
+      this.forceCullNextFrame = true;
+    }
   }
 
   public renderLandParcelOwnershipOverlays(): void {
@@ -3221,6 +3384,71 @@ export class WorldScene extends Phaser.Scene {
     }
     this.renderLandParcelOwnershipOverlays();
 
+    // Step 87: Northern Ranch Zone Livestock Merchants (open dry grass along Grand Ranch Main Road)
+    for (const merchant of LIVESTOCK_MERCHANTS) {
+      spawnTownNpc(
+        merchant.tileX,
+        merchant.tileY,
+        merchant.npcKey,
+        merchant.shortName,
+        merchant.accentColor,
+        merchant.facing,
+        merchant.npcKey.replace('npc_', '') as any,
+        0,
+        0
+      );
+    }
+
+    // Step 86: Northern Ranch Zone Plot Signboards (non-blocking interactive wooden deed signs)
+    for (const plot of RANCH_PLOTS) {
+      const sx = plot.signTile.x;
+      const sy = plot.signTile.y;
+      this.mapSystem.setProtectedProp(sx, sy, true);
+      const sp = MapSystem.tileToWorld(sx, sy);
+      const existingOwner = this.networkSystem?.ranchPlots?.[plot.id];
+      const isOwnedAtInit = Boolean(existingOwner && existingOwner.status === 'owned');
+
+      const signShadow = this.add
+        .image(sp.x + 1, sp.y + 16.5, 'shadow_round')
+        .setOrigin(0.5, 0.5)
+        .setDepth((sx + sy) * 100 + 18)
+        .setAlpha(0.3)
+        .setScale(0.72, 0.46);
+      this.ranchPlotSignShadows.set(plot.id, signShadow);
+      this.registerStaticCulled(signShadow, sp.x + 1, sp.y + 16.5, 'shadow');
+
+      const signTex = isOwnedAtInit ? 'obj_land_parcel_sign_owned' : 'obj_land_parcel_sign_sale';
+      const signSprite = this.add.sprite(sp.x, sp.y + 16, signTex);
+      signSprite.setOrigin(0.5, 0.88);
+      signSprite.setDepth((sx + sy) * 100 + 44);
+      this.ranchPlotSignSprites.set(plot.id, signSprite);
+      this.registerStaticCulled(signSprite, sp.x, sp.y + 16, 'world');
+
+      const initialText =
+        isOwnedAtInit && existingOwner
+          ? `${plot.shortLabel}\nပိုင်ရှင်: ${existingOwner.ownerName}`
+          : `ရောင်းရန် • ${plot.shortLabel}\n🪙 ${plot.purchasePrice.toLocaleString()}`;
+      const label = createCrispWorldText(
+        this,
+        Math.round(sp.x),
+        Math.round(sp.y - 22),
+        initialText,
+        'farmPlot',
+        {
+          color: isOwnedAtInit ? '#bbf7d0' : '#fef3c7',
+          backgroundColor: isOwnedAtInit ? 'rgba(15, 42, 26, 0.90)' : 'rgba(69, 26, 3, 0.90)',
+        }
+      )
+        .setOrigin(0.5, 1)
+        .setDepth((sx + sy) * 100 + 48)
+        .setAlign('center');
+      this.ranchPlotSignLabels.set(plot.id, label);
+      this.registerStaticCulled(label, sp.x, sp.y - 22, 'world');
+    }
+    this.renderRanchPlotOwnershipOverlays();
+    this.syncRanchBuildings();
+    this.syncRanchAnimalMotionStates();
+
     // === 8. STEP 7 & STEP 14: CURATED ZONE LANDMARK PROPS, FISHING PIERS & BRIDGE/PIER LOUNGES ===
     for (const spec of [...STEP7_LANDMARK_PROPS, ...STEP14_SCENIC_PROPS]) {
       const p = MapSystem.tileToWorld(spec.tx, spec.ty);
@@ -3540,7 +3768,10 @@ export class WorldScene extends Phaser.Scene {
           // 8-variant organic tree distribution across Alpine Pines, Emerald Glade Blossoms/Birches, and Woodland Oaks
           const treeHash = hash2D(node.tileX, node.tileY, 613);
           const pick = treeHash % 100;
-          const isNorthernAlpine = node.tileY <= 16 || (node.tileX >= 55 && node.tileY <= 22);
+          const isNorthernAlpine =
+            node.tileY <= -33 ||
+            (node.tileX <= -28 && node.tileY <= 4) ||
+            (node.tileX >= 111 && node.tileY <= 6);
           const isGladeZone = node.tileX >= 70 && node.tileX <= 104 && node.tileY >= 12 && node.tileY <= 34;
 
           if (isNorthernAlpine) {
@@ -5380,6 +5611,42 @@ export class WorldScene extends Phaser.Scene {
       }
     });
 
+    this.networkSystem.on('ranch_plots_updated', () => {
+      this.renderRanchPlotOwnershipOverlays();
+    });
+
+    this.networkSystem.on('ranch_plot_purchase_result', (evt) => {
+      if (evt.payload?.ok) {
+        this.renderRanchPlotOwnershipOverlays();
+      }
+    });
+
+    this.networkSystem.on('ranch_buildings_updated', () => {
+      this.syncRanchBuildings();
+    });
+
+    this.networkSystem.on('ranch_building_result', (evt) => {
+      if (evt.payload?.ok) {
+        this.syncRanchBuildings();
+      }
+    });
+
+    this.networkSystem.on('ranch_animals_updated', () => {
+      this.syncRanchBuildings();
+      this.syncRanchAnimalMotionStates();
+    });
+
+    this.networkSystem.on('ranch_animal_assign_result', (evt) => {
+      if (evt.payload?.ok) {
+        this.syncRanchBuildings();
+        this.syncRanchAnimalMotionStates();
+      }
+    });
+
+    this.networkSystem.on('ranch_animals_motion', () => {
+      this.syncRanchAnimalMotionStates();
+    });
+
     const applyRoomState = (state: any) => {
       if (!state) return;
       if (state.worldClock) {
@@ -5394,6 +5661,15 @@ export class WorldScene extends Phaser.Scene {
       if (state.landParcels) {
         this.buildingSystem.setLandParcels(state.landParcels);
         this.renderLandParcelOwnershipOverlays();
+      }
+      if (state.ranchPlots) {
+        this.renderRanchPlotOwnershipOverlays();
+      }
+      if (state.ranchBuildings) {
+        this.syncRanchBuildings();
+      }
+      if (state.ranchAnimalStates || state.ranchAnimals) {
+        this.syncRanchAnimalMotionStates();
       }
       if (Array.isArray(state.wildlife)) {
         this.syncServerWildlifeStates(state.wildlife as WildlifeStateSnapshot[]);
@@ -6041,6 +6317,65 @@ export class WorldScene extends Phaser.Scene {
             return;
           }
           this.walkTowardsTile(tx, ty);
+          return;
+        }
+
+        // Step 86: Check if player clicked on a Northern Ranch Plot wooden signboard (available or owned)
+        const clickedRanchPlot = RANCH_PLOTS.find(
+          (p) => Math.hypot(p.signTile.x - tx, p.signTile.y - ty) <= 1.05
+        );
+        if (clickedRanchPlot) {
+          const signDist = Math.hypot(
+            this.playerTileX - clickedRanchPlot.signTile.x,
+            this.playerTileY - clickedRanchPlot.signTile.y
+          );
+          if (signDist <= 4.0 && this.onSelectRanchPlot) {
+            SoundSynth.playRustle();
+            this.onSelectRanchPlot(clickedRanchPlot);
+            return;
+          }
+          this.walkTowardsTile(clickedRanchPlot.signTile.x, clickedRanchPlot.signTile.y);
+          return;
+        }
+
+        // Step 87: Check if player clicked on one of the 3 Livestock Merchants in Northern Ranch Zone
+        const clickedMerchant = LIVESTOCK_MERCHANTS.find(
+          (m) => Math.hypot(m.tileX - tx, m.tileY - ty) <= 1.25
+        );
+        if (clickedMerchant) {
+          const mDist = Math.hypot(
+            this.playerTileX - clickedMerchant.tileX,
+            this.playerTileY - clickedMerchant.tileY
+          );
+          if (mDist <= 3.8 && this.onSelectLivestockMerchant) {
+            SoundSynth.playRustle();
+            this.onSelectLivestockMerchant(clickedMerchant);
+            return;
+          }
+          this.walkTowardsTile(clickedMerchant.tileX, clickedMerchant.tileY + 1);
+          return;
+        }
+
+        // Step 88: Check if player clicked on a Ranch Building (Chicken Coop / Cow Barn / Pig Pen)
+        const clickedRanchBuilding = Array.from(this.ranchBuildingVisuals.values()).find(({ record }) => {
+          const cx = record.tileX + record.width * 0.5;
+          const cy = record.tileY + record.height * 0.5;
+          return (
+            tx >= record.tileX - 0.6 &&
+            tx <= record.tileX + record.width - 0.4 &&
+            ty >= record.tileY - 0.8 &&
+            ty <= record.tileY + record.height - 0.2
+          ) || Math.hypot(cx - tx, cy - ty) <= Math.max(record.width, record.height) * 0.55;
+        });
+        if (clickedRanchBuilding) {
+          const b = clickedRanchBuilding.record;
+          const bDist = Math.hypot(this.playerTileX - b.doorTileX, this.playerTileY - b.doorTileY);
+          if (bDist <= 4.4 && this.onSelectRanchBuilding) {
+            SoundSynth.playRustle();
+            this.onSelectRanchBuilding(b);
+            return;
+          }
+          this.walkTowardsTile(b.doorTileX, b.doorTileY + 1);
           return;
         }
 
@@ -8069,6 +8404,13 @@ export class WorldScene extends Phaser.Scene {
       return;
     }
 
+    // 5B. Step 87: Northern Ranch Zone Livestock Merchants (must precede generic village NPC check)
+    if (this.nearbyLivestockMerchant && this.onSelectLivestockMerchant) {
+      SoundSynth.playRustle();
+      this.onSelectLivestockMerchant(this.nearbyLivestockMerchant);
+      return;
+    }
+
     // 6. Friendly Village NPC conversation check (Baker, Florist, Elder, Farmer)
     if (this.nearbyVillageNpc) {
       SoundSynth.playRustle();
@@ -8094,6 +8436,20 @@ export class WorldScene extends Phaser.Scene {
     if (this.nearbyLandParcel && this.onSelectLandParcel) {
       SoundSynth.playRustle();
       this.onSelectLandParcel(this.nearbyLandParcel);
+      return;
+    }
+
+    // 8C. Step 86: Northern Ranch Zone plot ownership / purchase modal
+    if (this.nearbyRanchPlot && this.onSelectRanchPlot) {
+      SoundSynth.playRustle();
+      this.onSelectRanchPlot(this.nearbyRanchPlot);
+      return;
+    }
+
+    // 8D. Step 88: Ranch Building (Chicken Coop / Cow Barn / Pig Pen) management / info modal
+    if (this.nearbyRanchBuilding && this.onSelectRanchBuilding) {
+      SoundSynth.playRustle();
+      this.onSelectRanchBuilding(this.nearbyRanchBuilding);
       return;
     }
 
@@ -8153,6 +8509,16 @@ export class WorldScene extends Phaser.Scene {
     }
     if (!this.localSeatedBenchId && this.isPositionBlockedBySeatedPlayer(tx, ty)) {
       return false;
+    }
+    // Step 88: Solid Ranch Building walls block movement while open doorway tiles remain walkable
+    if (this.ranchBuildingVisuals.size > 0) {
+      const rtx = Math.round(tx);
+      const rty = Math.round(ty);
+      for (const { record } of this.ranchBuildingVisuals.values()) {
+        if (isTileBlockedByRanchBuilding(record, rtx, rty)) {
+          return false;
+        }
+      }
     }
     return true;
   }
@@ -8965,6 +9331,8 @@ export class WorldScene extends Phaser.Scene {
     this.updateStep6EnvironmentAndWildlife(time, dt, delta);
     this.updateTransientParticles(dt);
     this.updateServerWildlifeVisuals(time, dt);
+    this.updateRanchBuildingCulling();
+    this.updateRanchAnimalVisuals(time, dt);
     this.updateNightMushroomVisuals(time);
     this.updateCropVisualAnimations(time);
 
@@ -10181,6 +10549,33 @@ export class WorldScene extends Phaser.Scene {
         this.nearbyLandParcel = parcel;
       }
     }
+    this.nearbyRanchPlot = null;
+    let bestRanchDist = 2.6;
+    for (const plot of RANCH_PLOTS) {
+      const d = Math.hypot(ptx - plot.signTile.x, pty - plot.signTile.y);
+      if (d <= bestRanchDist) {
+        bestRanchDist = d;
+        this.nearbyRanchPlot = plot;
+      }
+    }
+    this.nearbyRanchBuilding = null;
+    let bestRanchBuildingDist = 3.2;
+    for (const { record } of this.ranchBuildingVisuals.values()) {
+      const d = Math.hypot(ptx - record.doorTileX, pty - record.doorTileY);
+      if (d <= bestRanchBuildingDist) {
+        bestRanchBuildingDist = d;
+        this.nearbyRanchBuilding = record;
+      }
+    }
+    this.nearbyLivestockMerchant = null;
+    let bestMerchantDist = 2.65;
+    for (const merchant of LIVESTOCK_MERCHANTS) {
+      const d = Math.hypot(ptx - merchant.tileX, pty - merchant.tileY);
+      if (d <= bestMerchantDist) {
+        bestMerchantDist = d;
+        this.nearbyLivestockMerchant = merchant;
+      }
+    }
     this.updateNearbyWaterPrompt();
     this.updateNearbyFarmPlotHudInfo();
 
@@ -10576,6 +10971,14 @@ export class WorldScene extends Phaser.Scene {
         actionKey: 'E',
         targetId: 'campfire_cook',
       });
+    } else if (this.nearbyLivestockMerchant) {
+      this.emitInteractionPrompt({
+        type: 'livestock_merchant',
+        title: `${this.nearbyLivestockMerchant.shortName} • ${this.nearbyLivestockMerchant.name}`,
+        subtitle: `${this.nearbyLivestockMerchant.categoryLabel} ဆိုင်ဖွင့်ရန်`,
+        actionKey: 'E',
+        targetId: `livestock_merchant_${this.nearbyLivestockMerchant.id}`,
+      });
     } else if (this.nearbyVillageNpc) {
       this.emitInteractionPrompt({
         type: 'npc',
@@ -10634,6 +11037,47 @@ export class WorldScene extends Phaser.Scene {
         actionKey: 'E',
         targetId: `land_parcel_${this.nearbyLandParcel.id}_${owner ? owner.ownerId : 'free'}`,
       });
+    } else if (this.nearbyRanchPlot) {
+      const owner = this.networkSystem?.ranchPlots?.[this.nearbyRanchPlot.id];
+      const isOwned = Boolean(owner && owner.status === 'owned');
+      const effectiveUid = this.networkSystem?.localPlayerId || '';
+      const isMine = Boolean(isOwned && effectiveUid && owner?.ownerId === effectiveUid);
+      this.emitInteractionPrompt({
+        type: 'ranch_plot',
+        title: isOwned && owner
+          ? `${this.nearbyRanchPlot.shortLabel} (${owner.ownerName})`
+          : `${this.nearbyRanchPlot.shortLabel} • 🪙 ${this.nearbyRanchPlot.purchasePrice.toLocaleString()}`,
+        subtitle: isMine
+          ? 'သင့်မွေးမြူရေးမြေကွက် ကြည့်ရှုရန်'
+          : isOwned
+          ? 'ပိုင်ဆိုင်မှု အချက်အလက် ကြည့်ရန်'
+          : 'မွေးမြူရေးမြေကွက် ဝယ်ယူရန်',
+        actionKey: 'E',
+        targetId: `ranch_plot_${this.nearbyRanchPlot.id}_${isOwned && owner ? owner.ownerId : 'free'}`,
+      });
+    } else if (this.nearbyRanchBuilding) {
+      const b = this.nearbyRanchBuilding;
+      const spec = RANCH_BUILDING_CATALOG[b.type];
+      const effectiveUid = this.networkSystem?.localPlayerId || '';
+      const isMine = Boolean(effectiveUid && b.ownerId === effectiveUid);
+      const count = Object.values(this.networkSystem?.ranchAnimals || {}).filter(
+        (a) => a.assignedBuildingId === b.buildingId && !a.sold && a.status === 'owned'
+      ).length;
+      const storageRec = this.networkSystem?.ranchProductStorage?.[b.buildingId];
+      const pending = storageRec ? Math.max(0, Math.floor(storageRec.pendingCount || 0)) : 0;
+      const prodEmoji = b.type === 'chicken_coop' ? '🥚' : b.type === 'cow_barn' ? '🥛' : '';
+      const prodLabel = b.type === 'chicken_coop' ? 'ကြက်ဥ' : b.type === 'cow_barn' ? 'နွားနို့' : '';
+      this.emitInteractionPrompt({
+        type: 'ranch_building',
+        title: `${spec.labelMy} (${count}/${spec.capacity})${pending > 0 ? ` • ${prodEmoji} ${pending}` : ''}`,
+        subtitle: isMine
+          ? pending > 0
+            ? `${prodLabel} ${pending} ခု သိမ်းယူရန် ရှိသည်`
+            : 'ခြံနှင့် တိရစ္ဆာန်များ စီမံရန်'
+          : `ပိုင်ရှင်: ${b.ownerName}`,
+        actionKey: 'E',
+        targetId: `ranch_building_${b.buildingId}_${count}_${pending}`,
+      });
     } else if (this.nearbyNonSolidDecor) {
       const b = this.nearbyNonSolidDecor;
       const bSpec = getModularBuildingSpec(b.type);
@@ -10646,6 +11090,272 @@ export class WorldScene extends Phaser.Scene {
       });
     } else {
       this.emitInteractionPrompt(null);
+    }
+  }
+
+  public syncRanchBuildings(): void {
+    if (!this.add || !this.textures) return;
+    const map = this.networkSystem?.ranchBuildings || {};
+    const animals = this.networkSystem?.ranchAnimals || {};
+    const seen = new Set<string>();
+
+    for (const record of Object.values(map)) {
+      if (!record || !record.buildingId) continue;
+      seen.add(record.buildingId);
+      const spec = RANCH_BUILDING_CATALOG[record.type];
+      if (!spec) continue;
+
+      const centerTx = record.tileX + record.width * 0.5;
+      const centerTy = record.tileY + record.height * 0.5;
+      const wp = MapSystem.tileToWorld(centerTx, centerTy);
+      const worldX = wp.x;
+      const worldY = wp.y + 18;
+      const depthBase = (centerTx + centerTy) * 100;
+      const assignedCount = Object.values(animals).filter(
+        (a) => a.assignedBuildingId === record.buildingId
+      ).length;
+      const labelText = `${spec.labelMy} (${assignedCount}/${spec.capacity})`;
+      const effectiveUid = this.networkSystem?.localPlayerId || '';
+      const isMine = Boolean(effectiveUid && record.ownerId === effectiveUid);
+
+      const existing = this.ranchBuildingVisuals.get(record.buildingId);
+      if (existing) {
+        existing.record = { ...record };
+        existing.worldX = worldX;
+        existing.worldY = worldY;
+        existing.sprite.setPosition(worldX, worldY);
+        existing.sprite.setDepth(depthBase + 38);
+        existing.shadow.setPosition(worldX + 2, worldY - 4);
+        existing.shadow.setDepth(depthBase + 18);
+        existing.label.setPosition(Math.round(worldX), Math.round(worldY - (record.type === 'cow_barn' ? 116 : 86)));
+        existing.label.setDepth(depthBase + 48);
+        existing.label.setText(labelText);
+        existing.label.setColor(isMine ? '#bbf7d0' : '#fef3c7');
+        continue;
+      }
+
+      const shadowScaleX = record.type === 'cow_barn' ? 2.85 : record.type === 'pig_pen' ? 2.3 : 1.95;
+      const shadowScaleY = record.type === 'cow_barn' ? 1.5 : record.type === 'pig_pen' ? 1.25 : 1.05;
+      const shadow = this.add
+        .image(worldX + 2, worldY - 4, 'shadow_soft')
+        .setOrigin(0.5, 0.5)
+        .setScale(shadowScaleX, shadowScaleY)
+        .setAlpha(this.qualityProfile.shadowMode === 'minimal' ? 0.16 : 0.34)
+        .setDepth(depthBase + 18);
+
+      const texKey = this.textures.exists(spec.textureKey) ? spec.textureKey : 'obj_land_parcel_sign_owned';
+      const sprite = this.add
+        .sprite(worldX, worldY, texKey)
+        .setOrigin(0.5, 0.85)
+        .setScale(record.type === 'cow_barn' ? 0.82 : record.type === 'pig_pen' ? 0.78 : 0.76)
+        .setDepth(depthBase + 38);
+
+      const label = createCrispWorldText(
+        this,
+        Math.round(worldX),
+        Math.round(worldY - (record.type === 'cow_barn' ? 116 : 86)),
+        labelText,
+        'farmPlot',
+        {
+          color: isMine ? '#bbf7d0' : '#fef3c7',
+          backgroundColor: isMine ? 'rgba(15, 42, 26, 0.88)' : 'rgba(42, 28, 16, 0.88)',
+        }
+      )
+        .setOrigin(0.5, 1)
+        .setDepth(depthBase + 48)
+        .setAlign('center');
+
+      this.ranchBuildingVisuals.set(record.buildingId, {
+        record: { ...record },
+        sprite,
+        shadow,
+        label,
+        worldX,
+        worldY,
+      });
+    }
+
+    for (const [id, entry] of this.ranchBuildingVisuals.entries()) {
+      if (!seen.has(id)) {
+        entry.sprite.destroy();
+        entry.shadow.destroy();
+        entry.label.destroy();
+        this.ranchBuildingVisuals.delete(id);
+      }
+    }
+    this.updateRanchBuildingCulling();
+  }
+
+  private updateRanchBuildingCulling(): void {
+    if (this.ranchBuildingVisuals.size === 0) return;
+    const camView = this.cameras?.main?.worldView;
+    const pad = this.qualityProfile.cullingPadPx + 140;
+    const allowShadow = this.qualityProfile.shadowMode !== 'minimal';
+    const minX = camView ? camView.x - pad : -99999;
+    const maxX = camView ? camView.right + pad : 99999;
+    const minY = camView ? camView.y - pad : -99999;
+    const maxY = camView ? camView.bottom + pad : 99999;
+
+    for (const entry of this.ranchBuildingVisuals.values()) {
+      const visible =
+        entry.worldX >= minX &&
+        entry.worldX <= maxX &&
+        entry.worldY >= minY &&
+        entry.worldY <= maxY;
+      if (entry.sprite.visible !== visible) entry.sprite.setVisible(visible);
+      if (entry.label.visible !== visible) entry.label.setVisible(visible);
+      const showShadow = visible && allowShadow;
+      if (entry.shadow.visible !== showShadow) entry.shadow.setVisible(showShadow);
+    }
+  }
+
+  public syncRanchAnimalMotionStates(): void {
+    if (!this.add || !this.textures) return;
+    const motionMap = this.networkSystem?.ranchAnimalStates || {};
+    const animals = this.networkSystem?.ranchAnimals || {};
+    const seen = new Set<string>();
+
+    for (const raw of Object.values(motionMap) as RanchAnimalMotionState[]) {
+      if (!raw || !raw.animalId) continue;
+      const meta = animals[raw.animalId];
+      // Step 90: Immediately remove sold animals from the rendered world
+      if (meta && (meta.sold || meta.status === 'sold')) continue;
+      // Show animals that are either in the live record map or provided directly in motion state
+      const animalType: LivestockKind = meta?.animalType || raw.animalType;
+      const growthStage: LivestockGrowthStage = meta?.growthStage || 'baby';
+      const texKey = `ranch_animal_${animalType}`;
+      if (!this.textures.exists(texKey)) continue;
+
+      seen.add(raw.animalId);
+      const existing = this.ranchAnimalVisuals.get(raw.animalId);
+      if (existing) {
+        existing.targetX = raw.tileX;
+        existing.targetY = raw.tileY;
+        existing.facing = raw.facing;
+        existing.activity = raw.activity;
+        existing.phaseSeed = raw.phaseSeed;
+        existing.growthStage = growthStage;
+        continue;
+      }
+
+      const wp = MapSystem.tileToWorld(raw.tileX, raw.tileY);
+      const shadowScale = animalType === 'cow' ? 0.92 : animalType === 'pig' ? 0.72 : 0.46;
+      const shadow = this.add
+        .image(wp.x, wp.y + 10, 'shadow_soft')
+        .setOrigin(0.5, 0.5)
+        .setScale(shadowScale, shadowScale * 0.55)
+        .setAlpha(0.32)
+        .setDepth((raw.tileX + raw.tileY) * 100 + 22);
+
+      const sprite = this.add
+        .sprite(wp.x, wp.y + 10, texKey, 0)
+        .setOrigin(0.5, 0.88)
+        .setFlipX(raw.facing === 'left')
+        .setDepth((raw.tileX + raw.tileY) * 100 + 46);
+
+      this.ranchAnimalVisuals.set(raw.animalId, {
+        animalId: raw.animalId,
+        ranchPlotId: raw.ranchPlotId,
+        animalType,
+        growthStage,
+        phaseSeed: raw.phaseSeed,
+        curX: raw.tileX,
+        curY: raw.tileY,
+        targetX: raw.tileX,
+        targetY: raw.tileY,
+        facing: raw.facing,
+        activity: raw.activity,
+        sprite,
+        shadow,
+        lastFrameIdx: 0,
+        lastAnimAt: 0,
+      });
+    }
+
+    for (const [id, entry] of this.ranchAnimalVisuals.entries()) {
+      if (!seen.has(id)) {
+        entry.sprite.destroy();
+        entry.shadow.destroy();
+        this.ranchAnimalVisuals.delete(id);
+      }
+    }
+  }
+
+  private updateRanchAnimalVisuals(time: number, dt: number): void {
+    if (this.ranchAnimalVisuals.size === 0) return;
+    const lerpAlpha = 1 - Math.exp(-3.2 * dt);
+    const camView = this.cameras?.main?.worldView;
+    const pad = this.qualityProfile.cullingPadPx + 90;
+    const minX = camView ? camView.x - pad : -99999;
+    const maxX = camView ? camView.right + pad : 99999;
+    const minY = camView ? camView.y - pad : -99999;
+    const maxY = camView ? camView.bottom + pad : 99999;
+    const allowShadow = this.qualityProfile.shadowMode !== 'minimal';
+    const animThrottleMs =
+      this.qualityProfile.level === 'low' ? 160 : this.qualityProfile.level === 'medium' ? 85 : 40;
+    const animClockSec = time / 1000;
+
+    for (const entry of this.ranchAnimalVisuals.values()) {
+      const gap = Math.hypot(entry.targetX - entry.curX, entry.targetY - entry.curY);
+      if (gap > 6) {
+        entry.curX = entry.targetX;
+        entry.curY = entry.targetY;
+      } else if (gap > 0.002) {
+        entry.curX += (entry.targetX - entry.curX) * lerpAlpha;
+        entry.curY += (entry.targetY - entry.curY) * lerpAlpha;
+      }
+
+      const wp = MapSystem.tileToWorld(entry.curX, entry.curY);
+      const inView = wp.x >= minX && wp.x <= maxX && wp.y >= minY && wp.y <= maxY;
+      if (!inView) {
+        if (entry.sprite.visible) entry.sprite.setVisible(false);
+        if (entry.shadow.visible) entry.shadow.setVisible(false);
+        continue;
+      }
+
+      const stageMul =
+        entry.growthStage === 'adult' ? 1.0 : entry.growthStage === 'juvenile' ? 0.84 : 0.68;
+      const baseScale =
+        entry.animalType === 'cow' ? 0.78 : entry.animalType === 'pig' ? 0.66 : 0.56;
+      const finalScale = baseScale * stageMul;
+
+      const bob =
+        entry.activity === 'walk'
+          ? Math.abs(Math.sin(animClockSec * (entry.animalType === 'chicken' ? 9.5 : 6.0) + entry.phaseSeed)) *
+            (entry.animalType === 'chicken' ? 1.9 : 1.2)
+          : entry.activity === 'flap'
+          ? Math.abs(Math.sin(animClockSec * 14 + entry.phaseSeed)) * 3.4
+          : 0;
+
+      entry.sprite.setVisible(true);
+      entry.sprite.setPosition(wp.x, wp.y + 10 - bob);
+      entry.sprite.setScale(finalScale);
+      entry.sprite.setFlipX(entry.facing === 'left');
+      entry.sprite.setDepth((entry.curX + entry.curY) * 100 + 46);
+
+      if (allowShadow) {
+        entry.shadow.setVisible(true);
+        entry.shadow.setPosition(wp.x, wp.y + 10);
+        entry.shadow.setDepth((entry.curX + entry.curY) * 100 + 22);
+        const sMul = (entry.animalType === 'cow' ? 0.92 : entry.animalType === 'pig' ? 0.72 : 0.46) * stageMul;
+        entry.shadow.setScale(sMul, sMul * 0.55);
+      } else if (entry.shadow.visible) {
+        entry.shadow.setVisible(false);
+      }
+
+      if (time - entry.lastAnimAt >= animThrottleMs) {
+        entry.lastAnimAt = time;
+        const nextFrame = resolveAnimalFrameIndex(
+          entry.animalType,
+          entry.activity,
+          animClockSec,
+          entry.phaseSeed
+        );
+        if (nextFrame !== entry.lastFrameIdx) {
+          entry.lastFrameIdx = nextFrame;
+          entry.sprite.setFrame(nextFrame);
+        }
+      }
     }
   }
 

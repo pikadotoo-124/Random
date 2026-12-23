@@ -20,6 +20,10 @@ import { FoodCraftingModal } from './components/FoodCraftingModal';
 import { HouseInteriorHUD } from './components/HouseInteriorHUD';
 import { InventoryModal } from './components/InventoryModal';
 import { LandParcelModal } from './components/LandParcelModal';
+import { RanchPlotModal } from './components/RanchPlotModal';
+import { RanchManagementModal } from './components/RanchManagementModal';
+import { LivestockShopModal } from './components/LivestockShopModal';
+import { RANCH_PLOTS } from './game/data/RanchPlots';
 import { LoginScreen } from './components/LoginScreen';
 import { MailboxModal } from './components/MailboxModal';
 import { MobileControls } from './components/MobileControls';
@@ -97,6 +101,14 @@ import {
   HouseInteriorRecord,
   LandParcelDefinition,
   LandParcelsMap,
+  RanchPlotDefinition,
+  RanchPlotsMap,
+  LivestockMerchantDef,
+  RanchAnimalsMap,
+  RanchBreedingJobsMap,
+  RanchEconomyPlayerLedger,
+  RanchProductStorageMap,
+  RanchBuildingsMap,
   MerchantGuideInfo,
   PlacedBuilding,
   PlayerProfile,
@@ -104,6 +116,7 @@ import {
   ShopCategoryId,
   TitleDefinition,
 } from './game/types';
+import { computeWorldClockSnapshot } from './game/systems/WorldClockShared';
 
 function detectTouchViewport(): boolean {
   if (typeof window === 'undefined') return false;
@@ -231,8 +244,21 @@ function GamePlay() {
   } | null>(null);
   const [selectedFarmPlot, setSelectedFarmPlot] = useState<FarmPlotDefinition | null>(null);
   const [selectedLandParcel, setSelectedLandParcel] = useState<LandParcelDefinition | null>(null);
+  const [selectedRanchPlot, setSelectedRanchPlot] = useState<RanchPlotDefinition | null>(null);
+  const [managingRanchPlot, setManagingRanchPlot] = useState<RanchPlotDefinition | null>(null);
+  const [selectedLivestockMerchant, setSelectedLivestockMerchant] =
+    useState<LivestockMerchantDef | null>(null);
   const [farmPlotOwners, setFarmPlotOwners] = useState<FarmPlotOwnersMap>({});
   const [landParcels, setLandParcels] = useState<LandParcelsMap>({});
+  const [ranchPlots, setRanchPlots] = useState<RanchPlotsMap>({});
+  const [ranchAnimals, setRanchAnimals] = useState<RanchAnimalsMap>({});
+  const [ranchBuildings, setRanchBuildings] = useState<RanchBuildingsMap>({});
+  const [ranchBreedingJobs, setRanchBreedingJobs] = useState<RanchBreedingJobsMap>({});
+  const [ranchProductStorage, setRanchProductStorage] = useState<RanchProductStorageMap>({});
+  const [ranchEconomyLedger, setRanchEconomyLedger] = useState<RanchEconomyPlayerLedger | null>(null);
+  const [currentGameDay, setCurrentGameDay] = useState<number>(
+    () => computeWorldClockSnapshot(Date.now()).dayNumber
+  );
   const [farmPlotWaterState, setFarmPlotWaterState] = useState<FarmPlotWaterStateMap>({});
   const [farmCropTiles, setFarmCropTiles] = useState<FarmCropTilesMap>({});
   const [activeSeedItemId, setActiveSeedItemId] = useState<CropSeedItemId | null>(null);
@@ -752,6 +778,27 @@ function GamePlay() {
         if (syncState?.landParcels) {
           setLandParcels({ ...syncState.landParcels });
         }
+        if (syncState?.ranchPlots) {
+          setRanchPlots({ ...syncState.ranchPlots });
+        }
+        if (syncState?.ranchAnimals) {
+          setRanchAnimals({ ...syncState.ranchAnimals });
+        }
+        if (syncState?.ranchBuildings) {
+          setRanchBuildings({ ...syncState.ranchBuildings });
+        }
+        if (syncState?.ranchBreedingJobs) {
+          setRanchBreedingJobs({ ...syncState.ranchBreedingJobs });
+        }
+        if (syncState?.ranchProductStorage) {
+          setRanchProductStorage({ ...syncState.ranchProductStorage });
+        }
+        if (syncState?.ranchEconomyLedger !== undefined) {
+          setRanchEconomyLedger(syncState.ranchEconomyLedger ?? null);
+        }
+        if (syncState?.worldClock?.dayNumber) {
+          setCurrentGameDay(syncState.worldClock.dayNumber);
+        }
         if (syncState?.farmPlotWaterState) {
           setFarmPlotWaterState({ ...syncState.farmPlotWaterState });
         }
@@ -787,6 +834,92 @@ function GamePlay() {
       gm.networkSystem.on('land_parcel_purchase_result', (evt) => {
         if (evt.payload?.ok) {
           setLandParcels({ ...gm.networkSystem.landParcels });
+        }
+      }),
+      gm.networkSystem.on('ranch_plots_updated', (evt) => {
+        if (evt.payload?.ranchPlots) {
+          setRanchPlots({ ...evt.payload.ranchPlots });
+        } else {
+          setRanchPlots({ ...gm.networkSystem.ranchPlots });
+        }
+      }),
+      gm.networkSystem.on('ranch_plot_purchase_result', (evt) => {
+        if (evt.payload?.ok) {
+          setRanchPlots({ ...gm.networkSystem.ranchPlots });
+        }
+      }),
+      gm.networkSystem.on('ranch_animals_updated', (evt) => {
+        if (evt.payload?.ranchAnimals) {
+          setRanchAnimals({ ...evt.payload.ranchAnimals });
+        } else {
+          setRanchAnimals({ ...gm.networkSystem.ranchAnimals });
+        }
+      }),
+      gm.networkSystem.on('ranch_animal_purchase_result', (evt) => {
+        if (evt.payload?.ok) {
+          setRanchAnimals({ ...gm.networkSystem.ranchAnimals });
+        }
+      }),
+      gm.networkSystem.on('ranch_buildings_updated', (evt) => {
+        if (evt.payload?.ranchBuildings) {
+          setRanchBuildings({ ...evt.payload.ranchBuildings });
+        } else {
+          setRanchBuildings({ ...gm.networkSystem.ranchBuildings });
+        }
+      }),
+      gm.networkSystem.on('ranch_building_result', (evt) => {
+        if (evt.payload?.ok) {
+          setRanchBuildings({ ...gm.networkSystem.ranchBuildings });
+        }
+      }),
+      gm.networkSystem.on('ranch_animal_assign_result', (evt) => {
+        if (evt.payload?.ok) {
+          setRanchAnimals({ ...gm.networkSystem.ranchAnimals });
+        }
+      }),
+      gm.networkSystem.on('ranch_care_updated', () => {
+        setRanchBreedingJobs({ ...gm.networkSystem.ranchBreedingJobs });
+      }),
+      gm.networkSystem.on('ranch_breeding_result', (evt) => {
+        if (evt.payload?.ok) {
+          setRanchBreedingJobs({ ...gm.networkSystem.ranchBreedingJobs });
+          setRanchAnimals({ ...gm.networkSystem.ranchAnimals });
+        }
+      }),
+      gm.networkSystem.on('ranch_feed_result', (evt) => {
+        if (evt.payload?.ok) {
+          setRanchAnimals({ ...gm.networkSystem.ranchAnimals });
+        }
+      }),
+      gm.networkSystem.on('ranch_economy_updated', () => {
+        setRanchProductStorage({ ...gm.networkSystem.ranchProductStorage });
+        if (gm.networkSystem.ranchEconomyLedger) {
+          setRanchEconomyLedger(gm.networkSystem.ranchEconomyLedger);
+        }
+      }),
+      gm.networkSystem.on('ranch_collect_result', () => {
+        setRanchProductStorage({ ...gm.networkSystem.ranchProductStorage });
+        if (gm.networkSystem.ranchEconomyLedger) {
+          setRanchEconomyLedger(gm.networkSystem.ranchEconomyLedger);
+        }
+      }),
+      gm.networkSystem.on('ranch_product_sale_result', () => {
+        setRanchProductStorage({ ...gm.networkSystem.ranchProductStorage });
+        if (gm.networkSystem.ranchEconomyLedger) {
+          setRanchEconomyLedger(gm.networkSystem.ranchEconomyLedger);
+        }
+      }),
+      gm.networkSystem.on('ranch_animal_sale_result', (evt) => {
+        if (evt.payload?.ok) {
+          setRanchAnimals({ ...gm.networkSystem.ranchAnimals });
+        }
+        if (gm.networkSystem.ranchEconomyLedger) {
+          setRanchEconomyLedger(gm.networkSystem.ranchEconomyLedger);
+        }
+      }),
+      gm.networkSystem.on('world_clock', (evt) => {
+        if (evt.payload?.dayNumber) {
+          setCurrentGameDay(evt.payload.dayNumber);
         }
       }),
       gm.networkSystem.on('farm_water_sync', () => {
@@ -993,6 +1126,42 @@ function GamePlay() {
     if (Object.keys(gm.networkSystem.landParcels || {}).length > 0) {
       setLandParcels({ ...gm.networkSystem.landParcels });
     }
+    gm.onRanchPlotsChanged = (nextRanchPlots) => {
+      setRanchPlots({ ...nextRanchPlots });
+    };
+    if (Object.keys(gm.networkSystem.ranchPlots || {}).length > 0) {
+      setRanchPlots({ ...gm.networkSystem.ranchPlots });
+    }
+    gm.onRanchAnimalsChanged = (nextRanchAnimals) => {
+      setRanchAnimals({ ...nextRanchAnimals });
+    };
+    if (Object.keys(gm.networkSystem.ranchAnimals || {}).length > 0) {
+      setRanchAnimals({ ...gm.networkSystem.ranchAnimals });
+    }
+    gm.onRanchBuildingsChanged = (nextRanchBuildings) => {
+      setRanchBuildings({ ...nextRanchBuildings });
+    };
+    if (Object.keys(gm.networkSystem.ranchBuildings || {}).length > 0) {
+      setRanchBuildings({ ...gm.networkSystem.ranchBuildings });
+    }
+    gm.onRanchBreedingJobsChanged = (nextJobs) => {
+      setRanchBreedingJobs({ ...nextJobs });
+    };
+    if (Object.keys(gm.networkSystem.ranchBreedingJobs || {}).length > 0) {
+      setRanchBreedingJobs({ ...gm.networkSystem.ranchBreedingJobs });
+    }
+    gm.onRanchProductStorageChanged = (nextStorage) => {
+      setRanchProductStorage({ ...nextStorage });
+    };
+    if (Object.keys(gm.networkSystem.ranchProductStorage || {}).length > 0) {
+      setRanchProductStorage({ ...gm.networkSystem.ranchProductStorage });
+    }
+    gm.onRanchEconomyLedgerChanged = (nextLedger) => {
+      setRanchEconomyLedger(nextLedger);
+    };
+    if (gm.networkSystem.ranchEconomyLedger) {
+      setRanchEconomyLedger(gm.networkSystem.ranchEconomyLedger);
+    }
 
     // Hook up scene callbacks immediately
     if (gm.worldScene) {
@@ -1085,6 +1254,21 @@ function GamePlay() {
 
       gm.worldScene.onSelectLandParcel = (parcel) => {
         setSelectedLandParcel(parcel);
+      };
+
+      gm.worldScene.onSelectRanchPlot = (plot) => {
+        setSelectedRanchPlot(plot);
+      };
+
+      gm.worldScene.onSelectRanchBuilding = (building) => {
+        const plot = RANCH_PLOTS.find((p) => p.id === building.ranchPlotId);
+        if (plot) {
+          setManagingRanchPlot(plot);
+        }
+      };
+
+      gm.worldScene.onSelectLivestockMerchant = (merchant) => {
+        setSelectedLivestockMerchant(merchant);
       };
 
       gm.worldScene.onSelectRemotePlayer = (peer) => {
@@ -1299,6 +1483,9 @@ function GamePlay() {
         selectedMailboxBuilding ||
         selectedFarmPlot ||
         selectedLandParcel ||
+        selectedRanchPlot ||
+        managingRanchPlot ||
+        selectedLivestockMerchant ||
         isWaterConfirmOpen ||
         roomFullNotice ||
         kickedNotice
@@ -1312,6 +1499,9 @@ function GamePlay() {
     selectedMailboxBuilding,
     selectedFarmPlot,
     selectedLandParcel,
+    selectedRanchPlot,
+    managingRanchPlot,
+    selectedLivestockMerchant,
     isWaterConfirmOpen,
     roomFullNotice,
     kickedNotice,
@@ -1346,6 +1536,9 @@ function GamePlay() {
           selectedMailboxBuilding ||
           selectedFarmPlot ||
           selectedLandParcel ||
+          selectedRanchPlot ||
+          managingRanchPlot ||
+          selectedLivestockMerchant ||
           isWaterConfirmOpen ||
           roomFullNotice ||
           kickedNotice
@@ -1367,6 +1560,9 @@ function GamePlay() {
           !selectedMailboxBuilding &&
           !selectedFarmPlot &&
           !selectedLandParcel &&
+          !selectedRanchPlot &&
+          !managingRanchPlot &&
+          !selectedLivestockMerchant &&
           !isWaterConfirmOpen &&
           !roomFullNotice
         ) {
@@ -1377,6 +1573,12 @@ function GamePlay() {
         if (isWaterConfirmOpen) {
           setIsWaterConfirmOpen(false);
           setWaterBatchFeedback(null);
+        } else if (selectedLivestockMerchant) {
+          setSelectedLivestockMerchant(null);
+        } else if (managingRanchPlot) {
+          setManagingRanchPlot(null);
+        } else if (selectedRanchPlot) {
+          setSelectedRanchPlot(null);
         } else if (selectedLandParcel) {
           setSelectedLandParcel(null);
         } else if (selectedFarmPlot) {
@@ -1408,6 +1610,9 @@ function GamePlay() {
     selectedMailboxBuilding,
     selectedFarmPlot,
     selectedLandParcel,
+    selectedRanchPlot,
+    managingRanchPlot,
+    selectedLivestockMerchant,
     isWaterConfirmOpen,
     selectiveWateringState?.active,
     roomFullNotice,
@@ -1438,6 +1643,9 @@ function GamePlay() {
       selectedMailboxBuilding ||
       selectedFarmPlot ||
       selectedLandParcel ||
+      selectedRanchPlot ||
+      managingRanchPlot ||
+      selectedLivestockMerchant ||
       isWaterConfirmOpen ||
       roomFullNotice ||
       kickedNotice
@@ -2078,6 +2286,7 @@ function GamePlay() {
           placedBuildings={gameManagerRef.current.buildingSystem.buildings}
           farmPlotOwners={farmPlotOwners}
           landParcels={landParcels}
+          ranchPlots={ranchPlots}
           currentUserId={user?.uid}
           resourceNodes={gameManagerRef.current.resourceSystem.nodes}
           onlinePlayers={onlinePlayers}
@@ -2267,6 +2476,9 @@ function GamePlay() {
         !selectedManageBuilding &&
         !selectedFarmPlot &&
         !selectedLandParcel &&
+        !selectedRanchPlot &&
+        !managingRanchPlot &&
+        !selectedLivestockMerchant &&
         !isWaterConfirmOpen &&
         gameManagerRef.current && (() => {
           const seedSpec = getCropBySeedItemId(activeSeedItemId);
@@ -2728,6 +2940,88 @@ function GamePlay() {
             setActiveModal('building');
           }}
           onClose={() => setSelectedLandParcel(null)}
+        />
+      )}
+
+      {/* 16. Step 86: Northern Ranch Zone Land Ownership & Gold Purchase Modal */}
+      {selectedRanchPlot && gameManagerRef.current && (
+        <RanchPlotModal
+          plot={selectedRanchPlot}
+          owner={ranchPlots[selectedRanchPlot.id]}
+          currentUserId={user?.uid}
+          playerCoins={coins}
+          connectionStatus={connectionStatus}
+          onPurchase={(plotId, txId) => gameManagerRef.current!.buyRanchPlot(plotId, txId)}
+          onManageRanch={(plot) => {
+            setSelectedRanchPlot(null);
+            setManagingRanchPlot(plot);
+          }}
+          onClose={() => setSelectedRanchPlot(null)}
+        />
+      )}
+
+      {/* 16B. Step 88 & 89: Ranch Building, Feeding, Growth & Breeding Management Modal */}
+      {managingRanchPlot && gameManagerRef.current && (
+        <RanchManagementModal
+          plot={managingRanchPlot}
+          ranchPlots={ranchPlots}
+          ranchBuildings={ranchBuildings}
+          ranchAnimals={ranchAnimals}
+          ranchBreedingJobs={ranchBreedingJobs}
+          ranchProductStorage={ranchProductStorage}
+          ranchEconomyLedger={ranchEconomyLedger}
+          currentGameDay={currentGameDay}
+          playerCoins={coins}
+          inventorySlots={gameManagerRef.current.inventorySystem.slots}
+          currentUserId={user?.uid}
+          connectionStatus={connectionStatus}
+          onPlaceBuilding={(type, ranchPlotId, tileX, tileY) =>
+            gameManagerRef.current!.placeRanchBuilding(type, ranchPlotId, tileX, tileY)
+          }
+          onMoveBuilding={(buildingId, tileX, tileY) =>
+            gameManagerRef.current!.moveRanchBuilding(buildingId, tileX, tileY)
+          }
+          onRemoveBuilding={(buildingId) =>
+            gameManagerRef.current!.removeRanchBuilding(buildingId)
+          }
+          onAssignAnimal={(animalId, buildingId) =>
+            gameManagerRef.current!.assignRanchAnimal(animalId, buildingId)
+          }
+          onBuyFeed={(itemId, quantity) =>
+            gameManagerRef.current!.buyRanchFeed(itemId, quantity)
+          }
+          onFeedAnimals={(params) =>
+            gameManagerRef.current!.feedRanchAnimals(params)
+          }
+          onStartBreeding={(maleId, femaleId) =>
+            gameManagerRef.current!.startRanchBreeding(maleId, femaleId)
+          }
+          onCollectProducts={(buildingId) =>
+            gameManagerRef.current!.collectRanchProducts(buildingId)
+          }
+          onSellProducts={(params) =>
+            gameManagerRef.current!.sellRanchProducts(params)
+          }
+          onSellLiveAnimal={(animalId) =>
+            gameManagerRef.current!.sellLiveAnimal(animalId)
+          }
+          onClose={() => setManagingRanchPlot(null)}
+        />
+      )}
+
+      {/* 17. Step 87: Northern Ranch Zone Livestock Merchant Shop Modal */}
+      {selectedLivestockMerchant && gameManagerRef.current && (
+        <LivestockShopModal
+          merchant={selectedLivestockMerchant}
+          ranchPlots={ranchPlots}
+          ranchAnimals={ranchAnimals}
+          currentUserId={user?.uid}
+          playerCoins={coins}
+          connectionStatus={connectionStatus}
+          onPurchase={(animalType, ranchPlotId, gender, txId) =>
+            gameManagerRef.current!.buyRanchAnimal(animalType, ranchPlotId, gender, txId)
+          }
+          onClose={() => setSelectedLivestockMerchant(null)}
         />
       )}
     </div>

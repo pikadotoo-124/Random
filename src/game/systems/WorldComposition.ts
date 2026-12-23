@@ -11,6 +11,12 @@ import {
   NATURE_PARK_PROPS,
   NATURE_PARK_REST_PLATFORMS,
 } from '../data/NatureParkConfig';
+import {
+  isTileInForestTransitionZone,
+  isTileInNorthernRanchZone,
+  isTileInOuterMountainZone,
+  isTileInRanchReservedArea,
+} from '../data/NorthernRanchConfig';
 import { MapSystem } from './MapSystem';
 import { hash2D } from './TerrainAutotile';
 
@@ -662,11 +668,14 @@ export class WorldComposition {
           }
         }
 
-        const isWildMeadows = tx >= -58 && tx <= 36 && ty >= 4 && ty <= 36;
+        const isWildMeadows = tx >= -58 && tx <= 36 && ty >= 5 && ty <= 36;
         const isWesternCommons = tx >= -60 && tx <= 9 && ty >= 36 && ty <= 148;
         const isSouthFrontier = ty >= 115 && ty <= mapSystem.maxY - 4;
-        const isQuarryNorth = (tx >= 52 && tx <= 117 && ty >= 3 && ty <= 22) || nearCliff;
-        const isWhisperingForest = tx >= 38 && tx <= 114 && ty >= 6 && ty <= 39;
+        const isNorthernRanch = isTileInNorthernRanchZone(tx, ty);
+        const isOuterRockyHighlands = isTileInOuterMountainZone(tx, ty) || nearCliff;
+        const isNorthernHighlands = isTileInForestTransitionZone(tx, ty);
+        const isQuarryNorth = isOuterRockyHighlands;
+        const isWhisperingForest = tx >= 38 && tx <= 114 && ty >= 5 && ty <= 39 && !isNorthernRanch;
 
         // Clustered wave function breaks up uniform grid randomness
         const clusterWave =
@@ -714,6 +723,73 @@ export class WorldComposition {
               alpha: 0.92,
               sway: h2 % 100 < 55 ? 'flora' : undefined,
               swayAmp: 0.044,
+            });
+          }
+        } else if (isNorthernRanch) {
+          // Soft sunlit pasture meadow details (zero clutter inside reserved open lots)
+          const insideReserved = isTileInRanchReservedArea(tx, ty);
+          const nearTree = isNearResource(tx, ty, 1);
+          if (!insideReserved && !nearRoad && nearTree && h % 100 < 10) {
+            usedLandProps.add(coordKey);
+            items.push({
+              tx,
+              ty,
+              key: h2 % 100 < 45 ? 'obj_mossy_log' : 'obj_fern_tuft',
+              originY: 0.78,
+              depthOffset: 24,
+              flipX: (h & 1) === 1,
+              alpha: 0.94,
+              sway: h2 % 100 >= 45 ? 'flora' : undefined,
+              swayAmp: 0.036,
+            });
+          } else if (clusterWave > 0.36 && h % 100 < (insideReserved ? 12 : 20)) {
+            usedLandProps.add(coordKey);
+            const pick = h2 % 100;
+            const key =
+              pick < 58
+                ? 'obj_meadow_blossoms'
+                : pick < 88 || insideReserved
+                ? 'obj_wildflower_clump'
+                : 'obj_meadow_stones';
+            items.push({
+              tx,
+              ty,
+              key,
+              originY: 0.76,
+              depthOffset: 24,
+              flipX: (h & 1) === 1,
+              alpha: 0.94,
+              sway: key !== 'obj_meadow_stones' ? 'flora' : undefined,
+              swayAmp: 0.034,
+            });
+          }
+        } else if (isNorthernHighlands) {
+          // Dense alpine forest floor surrounding Northern Ranch Zone
+          const nearTree = isNearResource(tx, ty, 1);
+          if (!nearRoad && nearTree && h % 100 < 13) {
+            usedLandProps.add(coordKey);
+            const useLog = h2 % 100 < 46;
+            items.push({
+              tx,
+              ty,
+              key: useLog ? 'obj_mossy_log' : 'obj_tree_stump',
+              originY: 0.78,
+              depthOffset: 26,
+              flipX: (h & 1) === 1,
+              alpha: 0.96,
+            });
+          } else if (clusterWave > 0.32 && h % 100 < 16) {
+            usedLandProps.add(coordKey);
+            items.push({
+              tx,
+              ty,
+              key: h2 % 100 < 58 ? 'obj_fern_tuft' : 'obj_fallen_leaves',
+              originY: 0.78,
+              depthOffset: 24,
+              flipX: (h & 1) === 1,
+              alpha: 0.92,
+              sway: h2 % 100 < 58 ? 'flora' : undefined,
+              swayAmp: 0.042,
             });
           }
         } else if (isWildMeadows || isWesternCommons || isSouthFrontier) {

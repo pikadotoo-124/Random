@@ -70,6 +70,22 @@ import {
   PlayerProfile,
   PlayerStats,
   PlayerWorldChanges,
+  RanchPlotOwnerRecord,
+  RanchPlotsMap,
+  LivestockGender,
+  LivestockKind,
+  LivestockFeedItemId,
+  RanchAnimalRecord,
+  RanchAnimalsMap,
+  RanchBreedingJobRecord,
+  RanchBreedingJobsMap,
+  RanchCareStateRecord,
+  RanchEconomyPlayerLedger,
+  RanchProductItemId,
+  RanchProductStorageMap,
+  RanchBuildingRecord,
+  RanchBuildingsMap,
+  RanchBuildingType,
   VoicePrivacySettings,
   normalizeVoicePrivacySettings,
 } from './types';
@@ -129,6 +145,13 @@ export class GameManager {
   public onDailyTasksChanged?: (state: DailyTasksClientState | null) => void;
   public onLevelUp?: (evt: { previousLevel: number; newLevel: number }) => void;
   public onLandParcelsChanged?: (landParcels: LandParcelsMap) => void;
+  public onRanchPlotsChanged?: (ranchPlots: RanchPlotsMap) => void;
+  public onRanchAnimalsChanged?: (ranchAnimals: RanchAnimalsMap) => void;
+  public onRanchBuildingsChanged?: (ranchBuildings: RanchBuildingsMap) => void;
+  public onRanchBreedingJobsChanged?: (ranchBreedingJobs: RanchBreedingJobsMap) => void;
+  public onRanchCareStateChanged?: (ranchCareState: RanchCareStateRecord | null) => void;
+  public onRanchProductStorageChanged?: (storage: RanchProductStorageMap) => void;
+  public onRanchEconomyLedgerChanged?: (ledger: RanchEconomyPlayerLedger | null) => void;
   public onGraphicsProfileChanged?: (profile: QualityProfile, pref: GraphicsQualityPreference) => void;
   public onHouseInteriorStateChanged?: (interior: HouseInteriorRecord | null, isOwner: boolean) => void;
   public onInteriorBuildStatusChanged?: (status: InteriorBuildHudStatus | null) => void;
@@ -385,6 +408,27 @@ export class GameManager {
         this.buildingSystem.setLandParcels(syncState.landParcels);
         this.onLandParcelsChanged?.({ ...syncState.landParcels });
       }
+      if (syncState.ranchPlots) {
+        this.onRanchPlotsChanged?.({ ...syncState.ranchPlots });
+      }
+      if (syncState.ranchAnimals) {
+        this.onRanchAnimalsChanged?.({ ...syncState.ranchAnimals });
+      }
+      if (syncState.ranchBuildings) {
+        this.onRanchBuildingsChanged?.({ ...syncState.ranchBuildings });
+      }
+      if (syncState.ranchBreedingJobs) {
+        this.onRanchBreedingJobsChanged?.({ ...syncState.ranchBreedingJobs });
+      }
+      if (syncState.ranchCareState !== undefined) {
+        this.onRanchCareStateChanged?.(syncState.ranchCareState ? { ...syncState.ranchCareState } : null);
+      }
+      if (syncState.ranchProductStorage) {
+        this.onRanchProductStorageChanged?.({ ...syncState.ranchProductStorage });
+      }
+      if (syncState.ranchEconomyLedger !== undefined) {
+        this.onRanchEconomyLedgerChanged?.(syncState.ranchEconomyLedger ?? null);
+      }
       this.onMailboxCountChanged?.(this.networkSystem.unclaimedMailboxCount);
       this.onDailyRewardChanged?.(syncState.dailyReward ?? this.networkSystem.dailyRewardState);
       const nextProg = syncState.progression ?? this.networkSystem.localProgression;
@@ -556,6 +600,151 @@ export class GameManager {
       if (evt.payload?.ok) {
         this.buildingSystem.setLandParcels(this.networkSystem.landParcels);
         this.onLandParcelsChanged?.({ ...this.networkSystem.landParcels });
+      }
+    });
+
+    this.networkSystem.on('ranch_plots_updated', () => {
+      this.onRanchPlotsChanged?.({ ...this.networkSystem.ranchPlots });
+    });
+
+    this.networkSystem.on('ranch_plot_purchase_result', (evt) => {
+      if (evt.payload?.ok) {
+        this.onRanchPlotsChanged?.({ ...this.networkSystem.ranchPlots });
+      }
+    });
+
+    this.networkSystem.on('ranch_animals_updated', () => {
+      this.onRanchAnimalsChanged?.({ ...this.networkSystem.ranchAnimals });
+    });
+
+    this.networkSystem.on('ranch_animal_purchase_result', (evt) => {
+      if (evt.payload?.ok) {
+        this.onRanchAnimalsChanged?.({ ...this.networkSystem.ranchAnimals });
+      }
+    });
+
+    this.networkSystem.on('ranch_buildings_updated', () => {
+      this.onRanchBuildingsChanged?.({ ...this.networkSystem.ranchBuildings });
+    });
+
+    this.networkSystem.on('ranch_building_result', (evt) => {
+      if (evt.payload?.ok) {
+        this.onRanchBuildingsChanged?.({ ...this.networkSystem.ranchBuildings });
+      }
+    });
+
+    this.networkSystem.on('ranch_animal_assign_result', (evt) => {
+      if (evt.payload?.ok) {
+        this.onRanchAnimalsChanged?.({ ...this.networkSystem.ranchAnimals });
+      }
+    });
+
+    this.networkSystem.on('ranch_feed_purchase_result', (evt) => {
+      const p = evt.payload as { ok?: boolean; remainingGold?: number; inventorySlots?: InventorySlot[] };
+      if (p?.ok) {
+        this.applyAuthoritativeSnapshot({
+          gold: typeof p.remainingGold === 'number' ? p.remainingGold : undefined,
+          inventorySlots: Array.isArray(p.inventorySlots) ? p.inventorySlots : undefined,
+        });
+      }
+    });
+
+    this.networkSystem.on('ranch_feed_result', (evt) => {
+      const p = evt.payload as { ok?: boolean; inventorySlots?: InventorySlot[] };
+      if (p?.ok) {
+        if (Array.isArray(p.inventorySlots)) {
+          this.applyAuthoritativeSnapshot({ inventorySlots: p.inventorySlots });
+        }
+        this.onRanchAnimalsChanged?.({ ...this.networkSystem.ranchAnimals });
+      }
+    });
+
+    this.networkSystem.on('ranch_breeding_result', (evt) => {
+      const p = evt.payload as { ok?: boolean; remainingGold?: number };
+      if (p?.ok) {
+        if (typeof p.remainingGold === 'number') {
+          this.applyAuthoritativeSnapshot({ gold: p.remainingGold });
+        }
+        this.onRanchAnimalsChanged?.({ ...this.networkSystem.ranchAnimals });
+        this.onRanchBreedingJobsChanged?.({ ...this.networkSystem.ranchBreedingJobs });
+      }
+    });
+
+    this.networkSystem.on('ranch_care_updated', () => {
+      this.onRanchBreedingJobsChanged?.({ ...this.networkSystem.ranchBreedingJobs });
+      this.onRanchCareStateChanged?.(
+        this.networkSystem.ranchCareState ? { ...this.networkSystem.ranchCareState } : null
+      );
+    });
+
+    this.networkSystem.on('ranch_collect_result', (evt) => {
+      const p = evt.payload as {
+        ok?: boolean;
+        inventorySlots?: InventorySlot[];
+        ranchProductStorage?: RanchProductStorageMap;
+        ranchEconomyLedger?: RanchEconomyPlayerLedger;
+      };
+      if (p?.ok && Array.isArray(p.inventorySlots)) {
+        this.applyAuthoritativeSnapshot({ inventorySlots: p.inventorySlots });
+      }
+      if (p?.ranchProductStorage) {
+        this.onRanchProductStorageChanged?.({ ...p.ranchProductStorage });
+      }
+      if (p?.ranchEconomyLedger) {
+        this.onRanchEconomyLedgerChanged?.(p.ranchEconomyLedger);
+      }
+    });
+
+    this.networkSystem.on('ranch_product_sale_result', (evt) => {
+      const p = evt.payload as {
+        ok?: boolean;
+        remainingGold?: number;
+        inventorySlots?: InventorySlot[];
+        ranchProductStorage?: RanchProductStorageMap;
+        ranchEconomyLedger?: RanchEconomyPlayerLedger;
+      };
+      if (p?.ok) {
+        const snap: { gold?: number; inventorySlots?: InventorySlot[] } = {};
+        if (typeof p.remainingGold === 'number') snap.gold = p.remainingGold;
+        if (Array.isArray(p.inventorySlots)) snap.inventorySlots = p.inventorySlots;
+        if (Object.keys(snap).length > 0) this.applyAuthoritativeSnapshot(snap);
+      }
+      if (p?.ranchProductStorage) {
+        this.onRanchProductStorageChanged?.({ ...p.ranchProductStorage });
+      }
+      if (p?.ranchEconomyLedger) {
+        this.onRanchEconomyLedgerChanged?.(p.ranchEconomyLedger);
+      }
+    });
+
+    this.networkSystem.on('ranch_animal_sale_result', (evt) => {
+      const p = evt.payload as {
+        ok?: boolean;
+        remainingGold?: number;
+        ranchAnimals?: RanchAnimalsMap;
+        ranchEconomyLedger?: RanchEconomyPlayerLedger;
+      };
+      if (p?.ok) {
+        if (typeof p.remainingGold === 'number') {
+          this.applyAuthoritativeSnapshot({ gold: p.remainingGold });
+        }
+        this.onRanchAnimalsChanged?.({ ...this.networkSystem.ranchAnimals });
+      }
+      if (p?.ranchEconomyLedger) {
+        this.onRanchEconomyLedgerChanged?.(p.ranchEconomyLedger);
+      }
+    });
+
+    this.networkSystem.on('ranch_economy_updated', (evt) => {
+      const p = evt.payload as {
+        ranchProductStorage?: RanchProductStorageMap;
+        ranchEconomyLedger?: RanchEconomyPlayerLedger;
+      };
+      if (p?.ranchProductStorage) {
+        this.onRanchProductStorageChanged?.({ ...p.ranchProductStorage });
+      }
+      if (p?.ranchEconomyLedger) {
+        this.onRanchEconomyLedgerChanged?.(p.ranchEconomyLedger);
       }
     });
 
@@ -1721,6 +1910,624 @@ export class GameManager {
           parcelId,
           code: 'OFFLINE',
           message: 'အွန်လိုင်းဆာဗာနှင့် ချိတ်ဆက်မှု ပြတ်တောက်နေပါသည်',
+        });
+      }
+    });
+  }
+
+  public buyRanchPlot(plotId: string, txId?: string): Promise<{
+    ok: boolean;
+    plotId: string;
+    code?: string;
+    message: string;
+    owner?: RanchPlotOwnerRecord;
+    remainingGold?: number;
+  }> {
+    if (this.networkSystem.status !== 'connected') {
+      return Promise.resolve({
+        ok: false,
+        plotId,
+        code: 'OFFLINE',
+        message: 'အွန်လိုင်းဆာဗာနှင့် ချိတ်ဆက်ထားမှသာ မွေးမြူရေးမြေကွက် ဝယ်ယူနိုင်ပါသည်',
+      });
+    }
+
+    return new Promise((resolve) => {
+      let settled = false;
+      let unsub: (() => void) | null = null;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        unsub?.();
+        resolve({
+          ok: false,
+          plotId,
+          code: 'TIMEOUT',
+          message: 'ဆာဗာမှ တုံ့ပြန်မှု ကြာမြင့်နေပါသည် — ခဏအကြာ ထပ်မံကြိုးစားပါ',
+        });
+      }, 8000);
+
+      unsub = this.networkSystem.on('ranch_plot_purchase_result', (evt) => {
+        const res = evt.payload as {
+          ok: boolean;
+          plotId: string;
+          code?: string;
+          message: string;
+          owner?: RanchPlotOwnerRecord;
+          remainingGold?: number;
+        };
+        if (!res || res.plotId !== plotId) return;
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        unsub?.();
+
+        if (res.ok) {
+          if (typeof res.remainingGold === 'number' && Number.isFinite(res.remainingGold)) {
+            this.applyAuthoritativeSnapshot({ gold: res.remainingGold });
+          }
+          this.worldScene?.renderRanchPlotOwnershipOverlays();
+          this.onRanchPlotsChanged?.({ ...this.networkSystem.ranchPlots });
+          void this.saveCurrentState(true);
+        }
+
+        resolve(res);
+      });
+
+      const sent = this.networkSystem.buyRanchPlot(plotId, txId);
+      if (!sent && !settled) {
+        settled = true;
+        clearTimeout(timer);
+        unsub?.();
+        resolve({
+          ok: false,
+          plotId,
+          code: 'OFFLINE',
+          message: 'အွန်လိုင်းဆာဗာနှင့် ချိတ်ဆက်မှု ပြတ်တောက်နေပါသည်',
+        });
+      }
+    });
+  }
+
+  public buyRanchAnimal(
+    animalType: LivestockKind,
+    ranchPlotId: string,
+    gender?: LivestockGender,
+    txId?: string
+  ): Promise<{
+    ok: boolean;
+    animalType: string;
+    ranchPlotId: string;
+    code?: string;
+    message: string;
+    animal?: RanchAnimalRecord;
+    remainingGold?: number;
+  }> {
+    if (this.networkSystem.status !== 'connected') {
+      return Promise.resolve({
+        ok: false,
+        animalType,
+        ranchPlotId,
+        code: 'OFFLINE',
+        message: 'အွန်လိုင်းဆာဗာနှင့် ချိတ်ဆက်ထားမှသာ တိရစ္ဆာန်ဝယ်ယူနိုင်ပါသည်',
+      });
+    }
+
+    return new Promise((resolve) => {
+      let settled = false;
+      let unsub: (() => void) | null = null;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        unsub?.();
+        resolve({
+          ok: false,
+          animalType,
+          ranchPlotId,
+          code: 'TIMEOUT',
+          message: 'ဆာဗာမှ တုံ့ပြန်မှု ကြာမြင့်နေပါသည် — ခဏအကြာ ထပ်မံကြိုးစားပါ',
+        });
+      }, 8000);
+
+      unsub = this.networkSystem.on('ranch_animal_purchase_result', (evt) => {
+        const res = evt.payload as {
+          ok: boolean;
+          animalType: string;
+          ranchPlotId: string;
+          code?: string;
+          message: string;
+          animal?: RanchAnimalRecord;
+          remainingGold?: number;
+        };
+        if (!res || res.animalType !== animalType || res.ranchPlotId !== ranchPlotId) return;
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        unsub?.();
+
+        if (res.ok) {
+          if (typeof res.remainingGold === 'number' && Number.isFinite(res.remainingGold)) {
+            this.applyAuthoritativeSnapshot({ gold: res.remainingGold });
+          }
+          this.onRanchAnimalsChanged?.({ ...this.networkSystem.ranchAnimals });
+          void this.saveCurrentState(true);
+        }
+
+        resolve(res);
+      });
+
+      const sent = this.networkSystem.buyRanchAnimal(animalType, ranchPlotId, gender, txId);
+      if (!sent && !settled) {
+        settled = true;
+        clearTimeout(timer);
+        unsub?.();
+        resolve({
+          ok: false,
+          animalType,
+          ranchPlotId,
+          code: 'OFFLINE',
+          message: 'အွန်လိုင်းဆာဗာနှင့် ချိတ်ဆက်မှု ပြတ်တောက်နေပါသည်',
+        });
+      }
+    });
+  }
+
+  public placeRanchBuilding(
+    type: RanchBuildingType,
+    ranchPlotId: string,
+    tileX: number,
+    tileY: number
+  ): Promise<{ ok: boolean; message: string; building?: RanchBuildingRecord }> {
+    if (this.networkSystem.status !== 'connected') {
+      return Promise.resolve({ ok: false, message: 'အွန်လိုင်းဆာဗာနှင့် ချိတ်ဆက်ထားမှသာ တည်ဆောက်နိုင်ပါသည်' });
+    }
+    return new Promise((resolve) => {
+      let settled = false;
+      let unsub: (() => void) | null = null;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        unsub?.();
+        resolve({ ok: false, message: 'ဆာဗာတုံ့ပြန်မှု ကြာမြင့်နေပါသည်' });
+      }, 8000);
+      unsub = this.networkSystem.on('ranch_building_result', (evt) => {
+        const res = evt.payload as { ok: boolean; action: string; message: string; building?: RanchBuildingRecord };
+        if (!res || res.action !== 'place' || settled) return;
+        settled = true;
+        clearTimeout(timer);
+        unsub?.();
+        resolve(res);
+      });
+      if (!this.networkSystem.placeRanchBuilding(type, ranchPlotId, tileX, tileY) && !settled) {
+        settled = true;
+        clearTimeout(timer);
+        unsub?.();
+        resolve({ ok: false, message: 'ချိတ်ဆက်မှု ပြတ်တောက်နေပါသည်' });
+      }
+    });
+  }
+
+  public moveRanchBuilding(
+    buildingId: string,
+    tileX: number,
+    tileY: number
+  ): Promise<{ ok: boolean; message: string; building?: RanchBuildingRecord }> {
+    if (this.networkSystem.status !== 'connected') {
+      return Promise.resolve({ ok: false, message: 'အွန်လိုင်းဆာဗာနှင့် ချိတ်ဆက်ထားမှသာ ရွှေ့ပြောင်းနိုင်ပါသည်' });
+    }
+    return new Promise((resolve) => {
+      let settled = false;
+      let unsub: (() => void) | null = null;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        unsub?.();
+        resolve({ ok: false, message: 'ဆာဗာတုံ့ပြန်မှု ကြာမြင့်နေပါသည်' });
+      }, 8000);
+      unsub = this.networkSystem.on('ranch_building_result', (evt) => {
+        const res = evt.payload as { ok: boolean; action: string; buildingId?: string; message: string; building?: RanchBuildingRecord };
+        if (!res || res.action !== 'move' || res.buildingId !== buildingId || settled) return;
+        settled = true;
+        clearTimeout(timer);
+        unsub?.();
+        resolve(res);
+      });
+      if (!this.networkSystem.moveRanchBuilding(buildingId, tileX, tileY) && !settled) {
+        settled = true;
+        clearTimeout(timer);
+        unsub?.();
+        resolve({ ok: false, message: 'ချိတ်ဆက်မှု ပြတ်တောက်နေပါသည်' });
+      }
+    });
+  }
+
+  public removeRanchBuilding(buildingId: string): Promise<{ ok: boolean; message: string }> {
+    if (this.networkSystem.status !== 'connected') {
+      return Promise.resolve({ ok: false, message: 'အွန်လိုင်းဆာဗာနှင့် ချိတ်ဆက်ထားမှသာ ဖယ်ရှားနိုင်ပါသည်' });
+    }
+    return new Promise((resolve) => {
+      let settled = false;
+      let unsub: (() => void) | null = null;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        unsub?.();
+        resolve({ ok: false, message: 'ဆာဗာတုံ့ပြန်မှု ကြာမြင့်နေပါသည်' });
+      }, 8000);
+      unsub = this.networkSystem.on('ranch_building_result', (evt) => {
+        const res = evt.payload as { ok: boolean; action: string; buildingId?: string; message: string };
+        if (!res || res.action !== 'remove' || res.buildingId !== buildingId || settled) return;
+        settled = true;
+        clearTimeout(timer);
+        unsub?.();
+        resolve(res);
+      });
+      if (!this.networkSystem.removeRanchBuilding(buildingId) && !settled) {
+        settled = true;
+        clearTimeout(timer);
+        unsub?.();
+        resolve({ ok: false, message: 'ချိတ်ဆက်မှု ပြတ်တောက်နေပါသည်' });
+      }
+    });
+  }
+
+  public assignRanchAnimal(
+    animalId: string,
+    buildingId: string | null
+  ): Promise<{ ok: boolean; message: string; animal?: RanchAnimalRecord }> {
+    if (this.networkSystem.status !== 'connected') {
+      return Promise.resolve({ ok: false, message: 'အွန်လိုင်းဆာဗာနှင့် ချိတ်ဆက်ထားမှသာ လုပ်ဆောင်နိုင်ပါသည်' });
+    }
+    return new Promise((resolve) => {
+      let settled = false;
+      let unsub: (() => void) | null = null;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        unsub?.();
+        resolve({ ok: false, message: 'ဆာဗာတုံ့ပြန်မှု ကြာမြင့်နေပါသည်' });
+      }, 8000);
+      unsub = this.networkSystem.on('ranch_animal_assign_result', (evt) => {
+        const res = evt.payload as { ok: boolean; animalId: string; message: string; animal?: RanchAnimalRecord };
+        if (!res || res.animalId !== animalId || settled) return;
+        settled = true;
+        clearTimeout(timer);
+        unsub?.();
+        resolve(res);
+      });
+      if (!this.networkSystem.assignRanchAnimal(animalId, buildingId) && !settled) {
+        settled = true;
+        clearTimeout(timer);
+        unsub?.();
+        resolve({ ok: false, message: 'ချိတ်ဆက်မှု ပြတ်တောက်နေပါသည်' });
+      }
+    });
+  }
+
+  public buyRanchFeed(
+    itemId: LivestockFeedItemId,
+    quantity: number
+  ): Promise<{
+    ok: boolean;
+    message: string;
+    remainingGold?: number;
+    inventorySlots?: InventorySlot[];
+    code?: string;
+  }> {
+    if (this.networkSystem.status !== 'connected') {
+      return Promise.resolve({ ok: false, message: 'အွန်လိုင်းဆာဗာနှင့် ချိတ်ဆက်ထားမှသာ ဝယ်ယူနိုင်ပါသည်' });
+    }
+    return new Promise((resolve) => {
+      let settled = false;
+      let unsub: (() => void) | null = null;
+      let txId: string | null = null;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        unsub?.();
+        resolve({ ok: false, message: 'ဆာဗာတုံ့ပြန်မှု ကြာမြင့်နေပါသည်' });
+      }, 8000);
+      unsub = this.networkSystem.on('ranch_feed_purchase_result', (evt) => {
+        const res = evt.payload as {
+          ok: boolean;
+          txId?: string;
+          message: string;
+          remainingGold?: number;
+          inventorySlots?: InventorySlot[];
+          code?: string;
+        };
+        if (!res || settled || (txId && res.txId && res.txId !== txId)) return;
+        settled = true;
+        clearTimeout(timer);
+        unsub?.();
+        resolve(res);
+      });
+      txId = this.networkSystem.buyRanchFeed(itemId, quantity);
+      if (!txId && !settled) {
+        settled = true;
+        clearTimeout(timer);
+        unsub?.();
+        resolve({ ok: false, message: 'ချိတ်ဆက်မှု ပြတ်တောက်နေပါသည်' });
+      }
+    });
+  }
+
+  public feedRanchAnimals(params: {
+    animalIds?: string[];
+    ranchPlotId?: string;
+    buildingId?: string;
+  }): Promise<{
+    ok: boolean;
+    message: string;
+    fedAnimalIds: string[];
+    skippedAnimalIds: string[];
+    code?: string;
+  }> {
+    if (this.networkSystem.status !== 'connected') {
+      return Promise.resolve({
+        ok: false,
+        message: 'အွန်လိုင်းဆာဗာနှင့် ချိတ်ဆက်ထားမှသာ အစာကျွေးနိုင်ပါသည်',
+        fedAnimalIds: [],
+        skippedAnimalIds: [],
+      });
+    }
+    return new Promise((resolve) => {
+      let settled = false;
+      let unsub: (() => void) | null = null;
+      let txId: string | null = null;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        unsub?.();
+        resolve({
+          ok: false,
+          message: 'ဆာဗာတုံ့ပြန်မှု ကြာမြင့်နေပါသည်',
+          fedAnimalIds: [],
+          skippedAnimalIds: [],
+        });
+      }, 8000);
+      unsub = this.networkSystem.on('ranch_feed_result', (evt) => {
+        const res = evt.payload as {
+          ok: boolean;
+          txId?: string;
+          message: string;
+          fedAnimalIds: string[];
+          skippedAnimalIds: string[];
+          code?: string;
+        };
+        if (!res || settled || (txId && res.txId && res.txId !== txId)) return;
+        settled = true;
+        clearTimeout(timer);
+        unsub?.();
+        resolve(res);
+      });
+      txId = this.networkSystem.feedRanchAnimals(params);
+      if (!txId && !settled) {
+        settled = true;
+        clearTimeout(timer);
+        unsub?.();
+        resolve({
+          ok: false,
+          message: 'ချိတ်ဆက်မှု ပြတ်တောက်နေပါသည်',
+          fedAnimalIds: [],
+          skippedAnimalIds: [],
+        });
+      }
+    });
+  }
+
+  public startRanchBreeding(
+    maleAnimalId: string,
+    femaleAnimalId: string
+  ): Promise<{
+    ok: boolean;
+    message: string;
+    job?: RanchBreedingJobRecord;
+    remainingGold?: number;
+    code?: string;
+  }> {
+    if (this.networkSystem.status !== 'connected') {
+      return Promise.resolve({ ok: false, message: 'အွန်လိုင်းဆာဗာနှင့် ချိတ်ဆက်ထားမှသာ မျိုးပွားနိုင်ပါသည်' });
+    }
+    return new Promise((resolve) => {
+      let settled = false;
+      let unsub: (() => void) | null = null;
+      let txId: string | null = null;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        unsub?.();
+        resolve({ ok: false, message: 'ဆာဗာတုံ့ပြန်မှု ကြာမြင့်နေပါသည်' });
+      }, 8000);
+      unsub = this.networkSystem.on('ranch_breeding_result', (evt) => {
+        const res = evt.payload as {
+          ok: boolean;
+          txId?: string;
+          message: string;
+          job?: RanchBreedingJobRecord;
+          remainingGold?: number;
+          code?: string;
+        };
+        if (!res || settled || (txId && res.txId && res.txId !== txId)) return;
+        settled = true;
+        clearTimeout(timer);
+        unsub?.();
+        resolve(res);
+      });
+      txId = this.networkSystem.startRanchBreeding(maleAnimalId, femaleAnimalId);
+      if (!txId && !settled) {
+        settled = true;
+        clearTimeout(timer);
+        unsub?.();
+        resolve({ ok: false, message: 'ချိတ်ဆက်မှု ပြတ်တောက်နေပါသည်' });
+      }
+    });
+  }
+
+  public collectRanchProducts(buildingId: string): Promise<{
+    ok: boolean;
+    message: string;
+    collectedQty: number;
+    remainingPending: number;
+    partial?: boolean;
+    productId?: RanchProductItemId;
+    code?: string;
+  }> {
+    if (this.networkSystem.status !== 'connected') {
+      return Promise.resolve({
+        ok: false,
+        message: 'အွန်လိုင်းဆာဗာနှင့် ချိတ်ဆက်ထားမှသာ ထွက်ကုန်သိမ်းယူနိုင်ပါသည်',
+        collectedQty: 0,
+        remainingPending: 0,
+      });
+    }
+    return new Promise((resolve) => {
+      let settled = false;
+      let unsub: (() => void) | null = null;
+      let txId: string | null = null;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        unsub?.();
+        resolve({
+          ok: false,
+          message: 'ဆာဗာတုံ့ပြန်မှု ကြာမြင့်နေပါသည်',
+          collectedQty: 0,
+          remainingPending: 0,
+        });
+      }, 8000);
+      unsub = this.networkSystem.on('ranch_collect_result', (evt) => {
+        const res = evt.payload as any;
+        if (!res || settled || (txId && res.txId && res.txId !== txId)) return;
+        settled = true;
+        clearTimeout(timer);
+        unsub?.();
+        resolve(res);
+      });
+      txId = this.networkSystem.collectRanchProducts(buildingId);
+      if (!txId && !settled) {
+        settled = true;
+        clearTimeout(timer);
+        unsub?.();
+        resolve({
+          ok: false,
+          message: 'ချိတ်ဆက်မှု ပြတ်တောက်နေပါသည်',
+          collectedQty: 0,
+          remainingPending: 0,
+        });
+      }
+    });
+  }
+
+  public sellRanchProducts(params: {
+    productId: RanchProductItemId;
+    source?: 'inventory' | 'storage';
+    buildingId?: string;
+    quantity?: number;
+    sellAll?: boolean;
+  }): Promise<{
+    ok: boolean;
+    message: string;
+    soldQty: number;
+    unitPrice: number;
+    goldEarned: number;
+    remainingGold?: number;
+    code?: string;
+  }> {
+    if (this.networkSystem.status !== 'connected') {
+      return Promise.resolve({
+        ok: false,
+        message: 'အွန်လိုင်းဆာဗာနှင့် ချိတ်ဆက်ထားမှသာ ရောင်းချနိုင်ပါသည်',
+        soldQty: 0,
+        unitPrice: 0,
+        goldEarned: 0,
+      });
+    }
+    return new Promise((resolve) => {
+      let settled = false;
+      let unsub: (() => void) | null = null;
+      let txId: string | null = null;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        unsub?.();
+        resolve({
+          ok: false,
+          message: 'ဆာဗာတုံ့ပြန်မှု ကြာမြင့်နေပါသည်',
+          soldQty: 0,
+          unitPrice: 0,
+          goldEarned: 0,
+        });
+      }, 8000);
+      unsub = this.networkSystem.on('ranch_product_sale_result', (evt) => {
+        const res = evt.payload as any;
+        if (!res || settled || (txId && res.txId && res.txId !== txId)) return;
+        settled = true;
+        clearTimeout(timer);
+        unsub?.();
+        resolve(res);
+      });
+      txId = this.networkSystem.sellRanchProducts(params);
+      if (!txId && !settled) {
+        settled = true;
+        clearTimeout(timer);
+        unsub?.();
+        resolve({
+          ok: false,
+          message: 'ချိတ်ဆက်မှု ပြတ်တောက်နေပါသည်',
+          soldQty: 0,
+          unitPrice: 0,
+          goldEarned: 0,
+        });
+      }
+    });
+  }
+
+  public sellLiveAnimal(animalId: string): Promise<{
+    ok: boolean;
+    message: string;
+    goldEarned: number;
+    remainingGold?: number;
+    code?: string;
+  }> {
+    if (this.networkSystem.status !== 'connected') {
+      return Promise.resolve({
+        ok: false,
+        message: 'အွန်လိုင်းဆာဗာနှင့် ချိတ်ဆက်ထားမှသာ တိရစ္ဆာန် ရောင်းချနိုင်ပါသည်',
+        goldEarned: 0,
+      });
+    }
+    return new Promise((resolve) => {
+      let settled = false;
+      let unsub: (() => void) | null = null;
+      let txId: string | null = null;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        unsub?.();
+        resolve({
+          ok: false,
+          message: 'ဆာဗာတုံ့ပြန်မှု ကြာမြင့်နေပါသည်',
+          goldEarned: 0,
+        });
+      }, 8000);
+      unsub = this.networkSystem.on('ranch_animal_sale_result', (evt) => {
+        const res = evt.payload as any;
+        if (!res || settled || (txId && res.txId && res.txId !== txId)) return;
+        settled = true;
+        clearTimeout(timer);
+        unsub?.();
+        resolve(res);
+      });
+      txId = this.networkSystem.sellLiveAnimal(animalId);
+      if (!txId && !settled) {
+        settled = true;
+        clearTimeout(timer);
+        unsub?.();
+        resolve({
+          ok: false,
+          message: 'ချိတ်ဆက်မှု ပြတ်တောက်နေပါသည်',
+          goldEarned: 0,
         });
       }
     });

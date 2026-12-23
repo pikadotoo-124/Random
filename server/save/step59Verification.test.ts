@@ -58,10 +58,10 @@ function testMapAndSaveCompatibility() {
   assertEqual(CURRENT_SAVE_VERSION, 2, 'CURRENT_SAVE_VERSION must remain 2');
   assertEqual(MAP_CONFIG.MIN_X, -64, 'Map MIN_X expanded to -64');
   assertEqual(MAP_CONFIG.MAX_X, 119, 'Map MAX_X must remain 119');
-  assertEqual(MAP_CONFIG.MIN_Y, 0, 'Map MIN_Y must remain 0');
+  assertEqual(MAP_CONFIG.MIN_Y, -68, 'Map MIN_Y expanded northward to -68');
   assertEqual(MAP_CONFIG.MAX_Y, 184, 'Map MAX_Y expanded to 184');
   assertEqual(MAP_CONFIG.WIDTH, 184, 'Map WIDTH expanded to 184');
-  assertEqual(MAP_CONFIG.HEIGHT, 185, 'Map HEIGHT expanded to 185');
+  assertEqual(MAP_CONFIG.HEIGHT, 253, 'Map HEIGHT expanded to 253');
 
   // Verify existing Gold prices remain untouched
   assertEqual(ITEMS.wood.buyPrice, 4, 'wood buyPrice unchanged');

@@ -18,9 +18,14 @@ import {
   normalizeSkinTone,
 } from '../data/AppearanceCatalog';
 import { ClothingSystem } from '../systems/ClothingSystem';
-import { NPC_CHARACTER_DESIGN_PRESETS, drawCharacterFrame } from './CharacterArtRenderer';
+import {
+  NPC_CHARACTER_DESIGN_PRESETS,
+  RANCH_MERCHANT_DESIGN_PRESETS,
+  drawCharacterFrame,
+} from './CharacterArtRenderer';
 import { ClothingRenderer } from './ClothingRenderer';
 import { CropSpriteGenerator } from './CropSpriteGenerator';
+import { registerRanchStep88Textures } from './RanchArtRenderer';
 
 /**
  * Modern Stylized 2D Texture Generator
@@ -83,7 +88,10 @@ export class PixelArtGenerator {
     const defaultFemale = getDefaultAppearanceForGender('female');
     this.createCharacterSpritesheet(textures, 'player_male', defaultMale.skinTone, defaultMale.hairColor, '#3b5b7a', 'male', 'player', defaultMale.hairStyle);
     this.createCharacterSpritesheet(textures, 'player_female', defaultFemale.skinTone, defaultFemale.hairColor, '#4c7a5f', 'female', 'player', defaultFemale.hairStyle);
-    for (const preset of Object.values(NPC_CHARACTER_DESIGN_PRESETS)) {
+    for (const preset of [
+      ...Object.values(NPC_CHARACTER_DESIGN_PRESETS),
+      ...Object.values(RANCH_MERCHANT_DESIGN_PRESETS),
+    ]) {
       this.createCharacterSpritesheet(
         textures,
         preset.textureKey,
@@ -108,6 +116,7 @@ export class PixelArtGenerator {
     this.createStep68DecorativePathSprites(textures);
     this.createStep71WaterfrontAndBridgeSprites(textures);
     this.createInteriorAndFurnitureSprites(textures);
+    registerRanchStep88Textures(textures);
   }
 
   // Draw smooth seamless isometric diamond without perimeter outline or skirt seams

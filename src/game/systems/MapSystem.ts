@@ -18,6 +18,14 @@ import {
 } from '../constants';
 import { HOMESTEAD_PARCELS } from '../data/HomesteadParcels';
 import { isTileInNaturePark, NATURE_PARK_BOUNDS, NATURE_PARK_POND_SPEC } from '../data/NatureParkConfig';
+import {
+  getRanchCentralPassRoadCenterX,
+  getRanchEastPassRoadCenterX,
+  getRanchMainRoadCenterY,
+  getRanchWestPassRoadCenterX,
+  isTileInRanchReservedArea,
+  OUTER_MOUNTAIN_BOUNDS,
+} from '../data/NorthernRanchConfig';
 import { TileType, ZoneDefinition } from '../types';
 
 export type RiverZoneKind = 'pool' | 'run' | 'riffle' | 'cascade';
@@ -433,13 +441,33 @@ export class MapSystem {
       }
     }
 
-    // 4. Towering Mountain Ridges & Cliff Plateaus (Northern, Western, & Southern Mountain Rims)
-    for (let y = 0; y <= 6; y++) {
+    // 4. Step 85.1: Towering Outer Mountains & Rocky Highlands at FAR NORTH, NW & NE Map Borders
+    // The old interior ty=0..6 cliff wall & ty=3..12 quarry bluffs were moved north to OUTER_MOUNTAIN_BOUNDS (-68..-47)
+    // so Town Center / Build Zone flow naturally through Whispering Forest directly into the wide Ranch Grassland (ty: -32..4).
+
+    // 4A. Massive Northern Outer Mountain Rim (ty: minY..-47) with organic undulating alpine ridges
+    for (let y = this.minY; y <= OUTER_MOUNTAIN_BOUNDS.maxY; y++) {
       for (let x = this.minX; x <= this.maxX; x++) {
-        const isPass = (x >= 29 && x <= 32) || (x >= 60 && x <= 63) || (x >= 92 && x <= 95);
-        if (!isPass) {
-          const cliffDepth = Math.floor(3 + Math.sin(x * 0.4) * 2 + Math.cos(x * 0.15) * 1.5);
-          if (y <= cliffDepth && this.getTile(x, y) !== 'water') {
+        // Solid outer border rim (-68..-60) with dramatic multi-wave mountain peaks projecting down to ~ -48..-54
+        const peakWave =
+          Math.sin(x * 0.14) * 3.8 +
+          Math.cos(x * 0.065 + 0.8) * 3.2 +
+          Math.sin(x * 0.29 + y * 0.11) * 1.8;
+        const solidCutoff = this.minY + Math.max(6, Math.min(18, Math.round(11 + peakWave)));
+
+        if (y <= solidCutoff && this.getTile(x, y) === 'grass') {
+          this.setTile(x, y, 'cliff');
+          this.setCollision(x, y, true);
+          continue;
+        }
+
+        // Organic outer mountain bluff islands & craggy spurs along the foothills (-55..-47)
+        if (y <= OUTER_MOUNTAIN_BOUNDS.maxY) {
+          const spurWave =
+            Math.sin(x * 0.17 + y * 0.23) * Math.cos(x * 0.12 - y * 0.19) +
+            Math.sin((x - y) * 0.25) * 0.24;
+          const northBias = (OUTER_MOUNTAIN_BOUNDS.maxY - y) * 0.045;
+          if (spurWave + northBias > 0.62 && this.getTile(x, y) === 'grass') {
             this.setTile(x, y, 'cliff');
             this.setCollision(x, y, true);
           }
@@ -447,9 +475,46 @@ export class MapSystem {
       }
     }
 
-    // Western Highland Cliff Rim along true west border (tx -64..-61, ty 0..maxY)
-    for (let y = 0; y <= this.maxY; y++) {
-      const cliffSpan = Math.floor(2 + Math.sin(y * 0.28) * 1.1 + Math.cos(y * 0.13) * 0.7);
+    // 4B. Dramatic Northwest Outer Rocky Highland Bluffs (tx: -64..-32, ty: -62..-4)
+    for (let y = this.minY + 6; y <= -4; y++) {
+      for (let x = this.minX + 3; x <= -32; x++) {
+        const westBias = Math.max(0, (-34 - x) * 0.022);
+        const ridge =
+          Math.sin(x * 0.19 + y * 0.15) * Math.cos(x * 0.11 - y * 0.18) +
+          Math.sin((x - y) * 0.22) * 0.28 +
+          westBias;
+        if (ridge > 0.72 && this.getTile(x, y) === 'grass') {
+          this.setTile(x, y, 'cliff');
+          this.setCollision(x, y, true);
+        }
+      }
+    }
+
+    // 4C. Far Eastern Outer Mountain Flank Rim (tx: maxX-4..maxX, ty: minY..4 — leaves Silverbrook springhead at ty>=13 untouched)
+    for (let y = this.minY; y <= 4; y++) {
+      const span = Math.max(2, Math.floor(3 + Math.sin(y * 0.27) * 1.4 + Math.cos(y * 0.13) * 1.0));
+      for (let x = this.maxX - span + 1; x <= this.maxX; x++) {
+        if (this.isTileInBounds(x, y) && this.getTile(x, y) === 'grass') {
+          this.setTile(x, y, 'cliff');
+          this.setCollision(x, y, true);
+        }
+      }
+    }
+
+    // Subtle far-west edge shoulder linking NW highlands down toward Wild Meadows western margin (keeps tx >= -18 fully open)
+    for (let y = -3; y <= 5; y++) {
+      for (let x = this.minX; x <= -28; x++) {
+        const shoulder = Math.sin(x * 0.28 + y * 0.35);
+        if (shoulder > 0.65 && this.getTile(x, y) === 'grass') {
+          this.setTile(x, y, 'cliff');
+          this.setCollision(x, y, true);
+        }
+      }
+    }
+
+    // Western Highland Cliff Rim along true west border (tx -64..-61, ty minY..maxY)
+    for (let y = this.minY; y <= this.maxY; y++) {
+      const cliffSpan = Math.max(1, Math.floor(2 + Math.sin(y * 0.28) * 1.1 + Math.cos(y * 0.13) * 0.7));
       for (let x = this.minX; x < this.minX + cliffSpan; x++) {
         if (this.getTile(x, y) === 'grass') {
           this.setTile(x, y, 'cliff');
@@ -472,16 +537,13 @@ export class MapSystem {
       }
     }
 
-    // Rocky Amphitheater & Bluffs framing the Northern Quarry (x: 70..119, y: 3..12)
-    for (let y = 3; y <= 12; y++) {
-      for (let x = 70; x <= this.maxX; x++) {
-        const isPass = x >= 92 && x <= 95;
-        if (!isPass) {
-          const ridgeWobble = Math.sin(x * 0.35 + y * 0.5);
-          if (ridgeWobble > 0.45 && this.getTile(x, y) === 'grass') {
-            this.setTile(x, y, 'cliff');
-            this.setCollision(x, y, true);
-          }
+    // Gentle NE corner bluff only at extreme far edge (tx: 113..119, ty: 3..10 — leaves Build Zone -> Forest -> Ranch completely open!)
+    for (let y = 3; y <= 10; y++) {
+      for (let x = 113; x <= this.maxX; x++) {
+        const ridgeWobble = Math.sin(x * 0.35 + y * 0.5);
+        if (ridgeWobble > 0.35 && this.getTile(x, y) === 'grass') {
+          this.setTile(x, y, 'cliff');
+          this.setCollision(x, y, true);
         }
       }
     }
@@ -1163,6 +1225,145 @@ export class MapSystem {
     this.carveRoadTile(52, 138, 'trail');
     this.carveRoadTile(52, 139, 'trail');
     this.carveRoadTile(52, 140, 'trail');
+
+    // 13. Step 85.1: Northern Ranch Zone Grand Road Network & Forest Entrance Routes (ZERO water at ty < 0)
+    // Connects Town Center (10..39, 20..40) & Build Zone (40..114, 40..114) through Whispering Forest
+    // directly into the sunlit Northern Ranch Grassland (16..108, -32..4).
+    const carveRanchRoad = (tx: number, ty: number, tier: 'main' | 'trail') => {
+      if (!this.isTileInBounds(tx, ty)) return;
+      if (this.getTile(tx, ty) === 'water') return;
+      if (this.getTile(tx, ty) === 'cliff') return;
+      this.carveRoadTile(tx, ty, tier);
+    };
+
+    // A. Grand Ranch Main Road (3 tiles wide, wider than standard 2-tile town roads) sweeping across Ranch Grassland
+    for (let x = 20; x <= 104; x++) {
+      const cy = getRanchMainRoadCenterY(x);
+      carveRanchRoad(x, cy - 1, 'main');
+      carveRanchRoad(x, cy, 'main');
+      carveRanchRoad(x, cy + 1, 'main');
+    }
+
+    // B. Town Center Forest Route (3 tiles wide 'main') curving NE from North Main Road (30..31, 19)
+    // through Wild Meadows & Woodland into the Ranch West Entrance gap (x=35..38, y=-10..4)
+    for (let y = -11; y <= 16; y++) {
+      const cx = getRanchWestPassRoadCenterX(y);
+      carveRanchRoad(cx - 1, y, 'main');
+      carveRanchRoad(cx, y, 'main');
+      carveRanchRoad(cx + 1, y, 'main');
+    }
+
+    // C. Build Zone Central Forest Route (2–3 tiles wide 'main') straight up from Homestead/East Main Road (x=60..63, y=30)
+    // through Whispering Forest directly into the Ranch Central Entrance gap (x=60..63, y=-10..4)
+    for (let y = -11; y <= 30; y++) {
+      const cx = getRanchCentralPassRoadCenterX(y);
+      carveRanchRoad(cx - 1, y, 'main');
+      carveRanchRoad(cx, y, 'main');
+      carveRanchRoad(cx + 1, y, 'main');
+    }
+    // Direct wide connector from Build Zone North Avenue (y=40, x=56..70) into the Central Forest Route (y=30)
+    for (let y = 30; y <= 40; y++) {
+      const cx = Math.round(61.5 + Math.sin(((40 - y) / 10) * Math.PI) * 0.8);
+      carveRanchRoad(cx, y, 'main');
+      carveRanchRoad(cx + 1, y, 'main');
+    }
+
+    // D. Build Zone East Forest Route (2 tiles wide 'trail') winding from East Main Road (x=98..99, y=30)
+    // cleanly east around Emerald Glade Lake through Whispering Forest into Ranch East Entrance gap (x=86..89, y=-10..4)
+    for (let y = 30; y <= 40; y++) {
+      carveRanchRoad(98, y, 'trail');
+      carveRanchRoad(99, y, 'trail');
+    }
+    for (let y = 13; y <= 30; y++) {
+      carveRanchRoad(99, y, 'trail');
+      carveRanchRoad(100, y, 'trail');
+    }
+    for (let y = -11; y <= 13; y++) {
+      const cx = getRanchEastPassRoadCenterX(y);
+      carveRanchRoad(cx, y, 'trail');
+      carveRanchRoad(cx + 1, y, 'trail');
+    }
+
+    // E. Curving Cow Pasture Perimeter Scenic Loop (2 tiles wide 'trail') bordering the Outer Forest Transition
+    // West flank curve (tx ~ 39, ty: -33..-10)
+    for (let y = -33; y <= -10; y++) {
+      const cx = Math.round(39 + Math.sin((y + 22) * 0.16) * 0.9);
+      if (!isTileInRanchReservedArea(cx, y)) carveRanchRoad(cx, y, 'trail');
+      if (!isTileInRanchReservedArea(cx + 1, y)) carveRanchRoad(cx + 1, y, 'trail');
+    }
+    // North scenic edge along Outer Forest Transition (ty ~ -34, tx: 39..78)
+    for (let x = 39; x <= 78; x++) {
+      const cy = Math.round(-34 + Math.sin((x - 39) * 0.14) * 1.1);
+      carveRanchRoad(x, cy, 'trail');
+      carveRanchRoad(x, cy + 1, 'trail');
+    }
+    // East flank curve (tx ~ 78, ty: -33..-10)
+    for (let y = -33; y <= -10; y++) {
+      const cx = Math.round(78 - Math.sin((y + 22) * 0.16) * 0.9);
+      if (!isTileInRanchReservedArea(cx, y)) carveRanchRoad(cx, y, 'trail');
+      if (!isTileInRanchReservedArea(cx + 1, y)) carveRanchRoad(cx + 1, y, 'trail');
+    }
+
+    // F. Organic 2-tile-wide Spurs connecting ALL 7 reserved ranch sites cleanly to the Grand Ranch Main Road
+    // 1. Cow Pasture south approach (x=58..59, y=-14..mainRoad)
+    for (let y = -14; y <= getRanchMainRoadCenterY(59); y++) {
+      carveRanchRoad(58, y, 'trail');
+      carveRanchRoad(59, y, 'trail');
+    }
+    // 2. Pig Ranch south entrance spur (x=28..29, y=-14..mainRoad)
+    for (let y = -14; y <= getRanchMainRoadCenterY(29); y++) {
+      carveRanchRoad(28, y, 'trail');
+      carveRanchRoad(29, y, 'trail');
+    }
+    // 3. Chicken Ranch south entrance spur (x=89..90, y=-14..mainRoad)
+    for (let y = -14; y <= getRanchMainRoadCenterY(90); y++) {
+      carveRanchRoad(89, y, 'trail');
+      carveRanchRoad(90, y, 'trail');
+    }
+    // 4. Ranch House north entrance spur (x=25..26, y=mainRoad..-6)
+    for (let y = getRanchMainRoadCenterY(26); y <= -6; y++) {
+      carveRanchRoad(25, y, 'trail');
+      carveRanchRoad(26, y, 'trail');
+    }
+    // 5. Central Expansion Lot north entrance spur (x=48..49, y=mainRoad..-6)
+    for (let y = getRanchMainRoadCenterY(49); y <= -6; y++) {
+      carveRanchRoad(48, y, 'trail');
+      carveRanchRoad(49, y, 'trail');
+    }
+    // 6. Workshop & Storage Yard north entrance spur (x=74..75, y=mainRoad..-6)
+    for (let y = getRanchMainRoadCenterY(75); y <= -6; y++) {
+      carveRanchRoad(74, y, 'trail');
+      carveRanchRoad(75, y, 'trail');
+    }
+    // 7. East Expansion Lot north entrance spur (x=97..98, y=mainRoad..-6)
+    for (let y = getRanchMainRoadCenterY(98); y <= -6; y++) {
+      carveRanchRoad(97, y, 'trail');
+      carveRanchRoad(98, y, 'trail');
+    }
+
+    // G. Outer Forest Transition & Foothill Scenic Trail (curving along ty ~ -40..-36 between Ranch & Mountains)
+    for (let x = -22; x <= 102; x++) {
+      const cy = Math.round(-39 + Math.sin((x + 8) * 0.09) * 2.4);
+      carveRanchRoad(x, cy, 'trail');
+      carveRanchRoad(x, cy + 1, 'trail');
+    }
+    // Connect west end of Outer Forest Trail smoothly down past Pig Ranch west edge into Grand Ranch Main Road
+    for (let y = -39; y <= -10; y++) {
+      const cx = Math.round(16 + Math.sin((y + 24) * 0.14) * 1.4);
+      if (!isTileInRanchReservedArea(cx, y)) carveRanchRoad(cx, y, 'trail');
+      if (!isTileInRanchReservedArea(cx + 1, y)) carveRanchRoad(cx + 1, y, 'trail');
+    }
+    for (let x = 16; x <= 21; x++) {
+      const cy = getRanchMainRoadCenterY(x);
+      carveRanchRoad(x, cy, 'trail');
+      carveRanchRoad(x, cy + 1, 'trail');
+    }
+    // Connect east end of Outer Forest Trail smoothly down past Chicken Ranch east edge into Grand Ranch Main Road
+    for (let y = -39; y <= -10; y++) {
+      const cx = Math.round(104 - Math.sin((y + 24) * 0.14) * 1.4);
+      if (!isTileInRanchReservedArea(cx, y)) carveRanchRoad(cx, y, 'trail');
+      if (!isTileInRanchReservedArea(cx + 1, y)) carveRanchRoad(cx + 1, y, 'trail');
+    }
   }
 
   /**

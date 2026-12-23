@@ -42,6 +42,8 @@ import {
   cloneSlots,
   createStarterInventorySlots,
   createStarterToolsOnlySlots,
+  getItemCountInSlots,
+  getRemainingCapacityInSlots,
   hasItemInSlots,
   normalizeInventorySlots,
   normalizeOwnedClothingList,
@@ -3791,6 +3793,509 @@ export class FarmPlotServerLedger {
         ok: true,
         balance: nextGold,
         previousBalance: prevGold,
+      };
+    } finally {
+      this.inFlightEconomyPlayers.delete(uid);
+      this.inFlightBuyers.delete(uid);
+    }
+  }
+
+  /**
+   * Step 89: Atomic server-authoritative Gold debit + stackable Inventory deposit
+   * (respecting MAX_INVENTORY_SLOTS and item maxStack). Full rollback on persist failure.
+   */
+  public async purchaseStackableItemAtomic(params: {
+    uid: string;
+    itemId: ItemId;
+    quantity: number;
+    unitPrice: number;
+    persist?: (economy: EconomyPersistPayload) => Promise<void>;
+  }): Promise<{
+    ok: boolean;
+    code?: string;
+    reason?: string;
+    balance: number;
+    inventorySlots: InventorySlot[];
+  }> {
+    const uid = typeof params.uid === 'string' ? params.uid.trim() : '';
+    const quantity = Math.floor(Number(params.quantity));
+    const unitPrice = Math.max(0, Math.round(Number(params.unitPrice)));
+    if (!uid || !Number.isFinite(quantity) || quantity <= 0 || quantity > 99) {
+      return {
+        ok: false,
+        code: 'INVALID_QUANTITY',
+        reason: 'ဝယ်ယူမည့် အရေအတွက် မမှန်ကန်ပါ',
+        balance: this.getPlayerGold(uid),
+        inventorySlots: this.getPlayerInventory(uid),
+      };
+    }
+    if (
+      !this.verifiedGoldUids.has(uid) ||
+      !this.playerGold.has(uid) ||
+      !this.verifiedInventoryUids.has(uid) ||
+      !this.playerInventories.has(uid)
+    ) {
+      return {
+        ok: false,
+        code: 'LEDGER_UNVERIFIED',
+        reason: 'Gold/Inventory စာရင်း အတည်ပြုနေဆဲ ဖြစ်ပါသည်',
+        balance: this.getPlayerGold(uid),
+        inventorySlots: this.getPlayerInventory(uid),
+      };
+    }
+    if (this.inFlightEconomyPlayers.has(uid) || this.inFlightBuyers.has(uid)) {
+      return {
+        ok: false,
+        code: 'PURCHASE_IN_PROGRESS',
+        reason: 'ဝယ်ယူမှု လုပ်ဆောင်နေဆဲ ဖြစ်ပါသည် (ခဏစောင့်ပါ)',
+        balance: this.getPlayerGold(uid),
+        inventorySlots: this.getPlayerInventory(uid),
+      };
+    }
+
+    const totalCost = unitPrice * quantity;
+    this.inFlightBuyers.add(uid);
+    this.inFlightEconomyPlayers.add(uid);
+    const prevGold = this.playerGold.get(uid) ?? 0;
+    const prevInv = cloneSlots(this.playerInventories.get(uid)!);
+    try {
+      if (prevGold < totalCost) {
+        return {
+          ok: false,
+          code: 'INSUFFICIENT_GOLD',
+          reason: `ရွှေဒင်္ဂါး မလုံလောက်ပါ (${totalCost.toLocaleString()} Gold လိုအပ်ပါသည်)`,
+          balance: prevGold,
+          inventorySlots: cloneSlots(prevInv),
+        };
+      }
+      const nextInv = cloneSlots(prevInv);
+      if (!canFitInSlots(nextInv, params.itemId, quantity, MAX_INVENTORY_SLOTS)) {
+        return {
+          ok: false,
+          code: 'INVENTORY_FULL',
+          reason: 'Inventory နေရာလွတ် မလုံလောက်ပါ',
+          balance: prevGold,
+          inventorySlots: cloneSlots(prevInv),
+        };
+      }
+      if (!addItemToSlots(nextInv, params.itemId, quantity, MAX_INVENTORY_SLOTS)) {
+        return {
+          ok: false,
+          code: 'INVENTORY_FULL',
+          reason: 'Inventory Stack အပြည့်ဖြစ်နေပါသည်',
+          balance: prevGold,
+          inventorySlots: cloneSlots(prevInv),
+        };
+      }
+      const nextGold = prevGold - totalCost;
+      this.playerGold.set(uid, nextGold);
+      this.playerInventories.set(uid, nextInv);
+
+      if (params.persist) {
+        try {
+          await params.persist(this.getEconomyPersistPayload());
+        } catch {
+          this.playerGold.set(uid, prevGold);
+          this.playerInventories.set(uid, prevInv);
+          return {
+            ok: false,
+            code: 'PERSIST_FAILED',
+            reason: 'အစာဝယ်ယူမှု သိမ်းဆည်းရာတွင် အမှားဖြစ်ပေါ်ခဲ့ပါသည် (ရွှေမနှုတ်ပါ)',
+            balance: prevGold,
+            inventorySlots: cloneSlots(prevInv),
+          };
+        }
+      }
+
+      return {
+        ok: true,
+        balance: nextGold,
+        inventorySlots: cloneSlots(nextInv),
+      };
+    } finally {
+      this.inFlightEconomyPlayers.delete(uid);
+      this.inFlightBuyers.delete(uid);
+    }
+  }
+
+  /**
+   * Step 89: Atomic server-authoritative Inventory consumption (NEVER auto-deducts Gold)
+   * coupled with external state commit & full rollback on persist failure.
+   */
+  public async consumeInventoryItemsAtomic(params: {
+    uid: string;
+    items: Array<{ itemId: ItemId; quantity: number }>;
+    validateBeforeConsume?: () => { ok: boolean; code?: string; reason?: string };
+    commitState: () => void;
+    rollbackState: () => void;
+    persist?: (economy: EconomyPersistPayload) => Promise<void>;
+  }): Promise<{
+    ok: boolean;
+    code?: string;
+    reason?: string;
+    inventorySlots: InventorySlot[];
+  }> {
+    const uid = typeof params.uid === 'string' ? params.uid.trim() : '';
+    if (!uid || !this.verifiedInventoryUids.has(uid) || !this.playerInventories.has(uid)) {
+      return {
+        ok: false,
+        code: 'LEDGER_UNVERIFIED',
+        reason: 'Inventory စာရင်း အတည်ပြုနေဆဲ ဖြစ်ပါသည်',
+        inventorySlots: this.getPlayerInventory(uid),
+      };
+    }
+    if (this.inFlightEconomyPlayers.has(uid) || this.inFlightBuyers.has(uid)) {
+      return {
+        ok: false,
+        code: 'ACTION_IN_PROGRESS',
+        reason: 'လုပ်ဆောင်နေဆဲ ဖြစ်ပါသည် (ခဏစောင့်ပါ)',
+        inventorySlots: this.getPlayerInventory(uid),
+      };
+    }
+
+    this.inFlightEconomyPlayers.add(uid);
+    this.inFlightBuyers.add(uid);
+    const prevInv = cloneSlots(this.playerInventories.get(uid)!);
+    try {
+      if (params.validateBeforeConsume) {
+        const pre = params.validateBeforeConsume();
+        if (!pre.ok) {
+          return {
+            ok: false,
+            code: pre.code,
+            reason: pre.reason,
+            inventorySlots: cloneSlots(prevInv),
+          };
+        }
+      }
+
+      const workingInv = cloneSlots(prevInv);
+      for (const req of params.items) {
+        const qty = Math.floor(Number(req.quantity));
+        if (!Number.isFinite(qty) || qty <= 0) continue;
+        if (!hasItemInSlots(workingInv, req.itemId, qty)) {
+          return {
+            ok: false,
+            code: 'INSUFFICIENT_FEED',
+            reason: `Inventory ထဲတွင် လိုအပ်သော အစာ (${qty} ထုပ်) မလုံလောက်ပါ — Feed Shop မှ ဝယ်ယူပါ`,
+            inventorySlots: cloneSlots(prevInv),
+          };
+        }
+        removeItemFromSlots(workingInv, req.itemId, qty);
+      }
+
+      this.playerInventories.set(uid, workingInv);
+      params.commitState();
+
+      if (params.persist) {
+        try {
+          await params.persist(this.getEconomyPersistPayload());
+        } catch {
+          this.playerInventories.set(uid, prevInv);
+          params.rollbackState();
+          return {
+            ok: false,
+            code: 'PERSIST_FAILED',
+            reason: 'အစာကျွေးမှု သိမ်းဆည်းရာတွင် အမှားဖြစ်ပေါ်ခဲ့ပါသည် (အစာမနှုတ်ပါ)',
+            inventorySlots: cloneSlots(prevInv),
+          };
+        }
+      }
+
+      return {
+        ok: true,
+        inventorySlots: cloneSlots(workingInv),
+      };
+    } finally {
+      this.inFlightEconomyPlayers.delete(uid);
+      this.inFlightBuyers.delete(uid);
+    }
+  }
+
+  /**
+   * Step 90: Atomic partial-allowed stackable deposit into player Inventory
+   * (respects MAX_INVENTORY_SLOTS and item maxStack). Deposits up to available space
+   * and passes exact `depositedQty` to `commitState`. Full rollback on persist failure.
+   */
+  public async depositAvailableStackableAtomic(params: {
+    uid: string;
+    itemId: ItemId;
+    maxQuantity: number;
+    validateBeforeDeposit?: () => { ok: boolean; code?: string; reason?: string };
+    commitState: (depositedQty: number) => void;
+    rollbackState: () => void;
+    persist?: (economy: EconomyPersistPayload) => Promise<void>;
+  }): Promise<{
+    ok: boolean;
+    depositedQty: number;
+    remainingSpace: number;
+    code?: string;
+    reason?: string;
+    inventorySlots: InventorySlot[];
+  }> {
+    const uid = typeof params.uid === 'string' ? params.uid.trim() : '';
+    const maxQty = Math.floor(Number(params.maxQuantity));
+    if (!uid || !this.verifiedInventoryUids.has(uid) || !this.playerInventories.has(uid)) {
+      return {
+        ok: false,
+        depositedQty: 0,
+        remainingSpace: 0,
+        code: 'LEDGER_UNVERIFIED',
+        reason: 'Inventory စာရင်း အတည်ပြုနေဆဲ ဖြစ်ပါသည်',
+        inventorySlots: this.getPlayerInventory(uid),
+      };
+    }
+    if (this.inFlightEconomyPlayers.has(uid) || this.inFlightBuyers.has(uid)) {
+      return {
+        ok: false,
+        depositedQty: 0,
+        remainingSpace: 0,
+        code: 'ACTION_IN_PROGRESS',
+        reason: 'လုပ်ဆောင်နေဆဲ ဖြစ်ပါသည် (ခဏစောင့်ပါ)',
+        inventorySlots: this.getPlayerInventory(uid),
+      };
+    }
+    if (!Number.isFinite(maxQty) || maxQty <= 0) {
+      return {
+        ok: false,
+        depositedQty: 0,
+        remainingSpace: getRemainingCapacityInSlots(
+          this.playerInventories.get(uid)!,
+          params.itemId,
+          MAX_INVENTORY_SLOTS
+        ),
+        code: 'NOTHING_TO_COLLECT',
+        reason: 'သိမ်းယူရန် ထွက်ကုန် မရှိသေးပါ',
+        inventorySlots: this.getPlayerInventory(uid),
+      };
+    }
+
+    this.inFlightEconomyPlayers.add(uid);
+    this.inFlightBuyers.add(uid);
+    const prevInv = cloneSlots(this.playerInventories.get(uid)!);
+    try {
+      if (params.validateBeforeDeposit) {
+        const pre = params.validateBeforeDeposit();
+        if (!pre.ok) {
+          return {
+            ok: false,
+            depositedQty: 0,
+            remainingSpace: getRemainingCapacityInSlots(prevInv, params.itemId, MAX_INVENTORY_SLOTS),
+            code: pre.code,
+            reason: pre.reason,
+            inventorySlots: cloneSlots(prevInv),
+          };
+        }
+      }
+
+      const space = getRemainingCapacityInSlots(prevInv, params.itemId, MAX_INVENTORY_SLOTS);
+      const depositQty = Math.min(maxQty, space);
+      if (depositQty <= 0) {
+        return {
+          ok: false,
+          depositedQty: 0,
+          remainingSpace: 0,
+          code: 'INVENTORY_FULL',
+          reason: 'Inventory နေရာလွတ် မရှိတော့ပါ — ကျန်ထွက်ကုန်များကို အဆောက်အအုံထဲတွင် ဘေးကင်းစွာ သိမ်းဆည်းထားပါသည်',
+          inventorySlots: cloneSlots(prevInv),
+        };
+      }
+
+      const workingInv = cloneSlots(prevInv);
+      if (!addItemToSlots(workingInv, params.itemId, depositQty, MAX_INVENTORY_SLOTS)) {
+        return {
+          ok: false,
+          depositedQty: 0,
+          remainingSpace: space,
+          code: 'INVENTORY_FULL',
+          reason: 'Inventory Stack နေရာလွတ် မလုံလောက်ပါ',
+          inventorySlots: cloneSlots(prevInv),
+        };
+      }
+
+      this.playerInventories.set(uid, workingInv);
+      params.commitState(depositQty);
+
+      if (params.persist) {
+        try {
+          await params.persist(this.getEconomyPersistPayload());
+        } catch {
+          this.playerInventories.set(uid, prevInv);
+          params.rollbackState();
+          return {
+            ok: false,
+            depositedQty: 0,
+            remainingSpace: space,
+            code: 'PERSIST_FAILED',
+            reason: 'ထွက်ကုန် သိမ်းယူမှု သိမ်းဆည်းရာတွင် အမှားဖြစ်ပေါ်ခဲ့ပါသည်',
+            inventorySlots: cloneSlots(prevInv),
+          };
+        }
+      }
+
+      return {
+        ok: true,
+        depositedQty: depositQty,
+        remainingSpace: Math.max(0, space - depositQty),
+        inventorySlots: cloneSlots(workingInv),
+      };
+    } finally {
+      this.inFlightEconomyPlayers.delete(uid);
+      this.inFlightBuyers.delete(uid);
+    }
+  }
+
+  /**
+   * Step 90: Atomic server-authoritative stackable item sale (Inventory debit + Gold credit).
+   * Unit price is strictly passed from server config (never client payload).
+   * Supports explicit `quantity` or `sellAll: true`. Full rollback on persist failure.
+   */
+  public async sellStackableItemsAtomic(params: {
+    uid: string;
+    itemId: ItemId;
+    unitPrice: number;
+    quantity?: number;
+    sellAll?: boolean;
+    commitState?: (soldQty: number, totalGold: number) => void;
+    rollbackState?: () => void;
+    persist?: (economy: EconomyPersistPayload) => Promise<void>;
+  }): Promise<{
+    ok: boolean;
+    soldQty: number;
+    totalGold: number;
+    balance: number;
+    previousBalance: number;
+    code?: string;
+    reason?: string;
+    inventorySlots: InventorySlot[];
+  }> {
+    const uid = typeof params.uid === 'string' ? params.uid.trim() : '';
+    const unitPrice = Math.max(0, Math.round(Number(params.unitPrice)));
+    if (
+      !uid ||
+      !this.verifiedGoldUids.has(uid) ||
+      !this.playerGold.has(uid) ||
+      !this.verifiedInventoryUids.has(uid) ||
+      !this.playerInventories.has(uid)
+    ) {
+      const curGold = this.getPlayerGold(uid);
+      return {
+        ok: false,
+        soldQty: 0,
+        totalGold: 0,
+        balance: curGold,
+        previousBalance: curGold,
+        code: 'LEDGER_UNVERIFIED',
+        reason: 'Gold/Inventory စာရင်း အတည်ပြုနေဆဲ ဖြစ်ပါသည်',
+        inventorySlots: this.getPlayerInventory(uid),
+      };
+    }
+    if (unitPrice <= 0) {
+      const curGold = this.getPlayerGold(uid);
+      return {
+        ok: false,
+        soldQty: 0,
+        totalGold: 0,
+        balance: curGold,
+        previousBalance: curGold,
+        code: 'INVALID_PRICE',
+        reason: 'ရောင်းဈေး သတ်မှတ်ချက် မမှန်ကန်ပါ',
+        inventorySlots: this.getPlayerInventory(uid),
+      };
+    }
+    if (this.inFlightEconomyPlayers.has(uid) || this.inFlightBuyers.has(uid)) {
+      const curGold = this.getPlayerGold(uid);
+      return {
+        ok: false,
+        soldQty: 0,
+        totalGold: 0,
+        balance: curGold,
+        previousBalance: curGold,
+        code: 'TRADE_IN_PROGRESS',
+        reason: 'အရောင်းအဝယ် လုပ်ဆောင်နေဆဲ ဖြစ်ပါသည် (ခဏစောင့်ပါ)',
+        inventorySlots: this.getPlayerInventory(uid),
+      };
+    }
+
+    this.inFlightEconomyPlayers.add(uid);
+    this.inFlightBuyers.add(uid);
+    const prevGold = this.playerGold.get(uid) ?? 0;
+    const prevInv = cloneSlots(this.playerInventories.get(uid)!);
+    try {
+      const availableQty = getItemCountInSlots(prevInv, params.itemId);
+      const targetQty = params.sellAll ? availableQty : Math.floor(Number(params.quantity));
+      if (!Number.isFinite(targetQty) || targetQty <= 0) {
+        return {
+          ok: false,
+          soldQty: 0,
+          totalGold: 0,
+          balance: prevGold,
+          previousBalance: prevGold,
+          code: 'NO_ITEMS_TO_SELL',
+          reason: 'ရောင်းချရန် ပစ္စည်း မရှိပါ',
+          inventorySlots: cloneSlots(prevInv),
+        };
+      }
+      if (availableQty < targetQty) {
+        return {
+          ok: false,
+          soldQty: 0,
+          totalGold: 0,
+          balance: prevGold,
+          previousBalance: prevGold,
+          code: 'INSUFFICIENT_ITEMS',
+          reason: `Inventory ထဲတွင် ${availableQty} ခုသာ ရှိပါသည်`,
+          inventorySlots: cloneSlots(prevInv),
+        };
+      }
+
+      const workingInv = cloneSlots(prevInv);
+      if (!removeItemFromSlots(workingInv, params.itemId, targetQty)) {
+        return {
+          ok: false,
+          soldQty: 0,
+          totalGold: 0,
+          balance: prevGold,
+          previousBalance: prevGold,
+          code: 'INSUFFICIENT_ITEMS',
+          reason: 'Inventory ထဲမှ ပစ္စည်းနှုတ်ယူ၍ မရပါ',
+          inventorySlots: cloneSlots(prevInv),
+        };
+      }
+
+      const totalGold = targetQty * unitPrice;
+      const nextGold = Math.max(0, Math.min(MAX_GOLD_BALANCE, prevGold + totalGold));
+      this.playerInventories.set(uid, workingInv);
+      this.playerGold.set(uid, nextGold);
+      if (params.commitState) params.commitState(targetQty, totalGold);
+
+      if (params.persist) {
+        try {
+          await params.persist(this.getEconomyPersistPayload());
+        } catch {
+          this.playerInventories.set(uid, prevInv);
+          this.playerGold.set(uid, prevGold);
+          if (params.rollbackState) params.rollbackState();
+          return {
+            ok: false,
+            soldQty: 0,
+            totalGold: 0,
+            balance: prevGold,
+            previousBalance: prevGold,
+            code: 'PERSIST_FAILED',
+            reason: 'အရောင်းအဝယ် သိမ်းဆည်းရာတွင် အမှားဖြစ်ပေါ်ခဲ့ပါသည်',
+            inventorySlots: cloneSlots(prevInv),
+          };
+        }
+      }
+
+      return {
+        ok: true,
+        soldQty: targetQty,
+        totalGold,
+        balance: nextGold,
+        previousBalance: prevGold,
+        inventorySlots: cloneSlots(workingInv),
       };
     } finally {
       this.inFlightEconomyPlayers.delete(uid);

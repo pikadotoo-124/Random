@@ -203,13 +203,13 @@ function testBuildHudSafeAreaAndClamping(): void {
 }
 
 function testWorldExpansionAndZeroDataLoss(): void {
-  // 1. Expanded world dimensions (-64..119 x 0..184 => 184x185)
+  // 1. Expanded world dimensions (-64..119 x -68..184 => 184x253, Step 85 northward expansion)
   assert.equal(MAP_CONFIG.MIN_X, -64);
   assert.equal(MAP_CONFIG.MAX_X, 119);
-  assert.equal(MAP_CONFIG.MIN_Y, 0);
+  assert.equal(MAP_CONFIG.MIN_Y, -68);
   assert.equal(MAP_CONFIG.MAX_Y, 184);
   assert.equal(MAP_CONFIG.WIDTH, 184);
-  assert.equal(MAP_CONFIG.HEIGHT, 185);
+  assert.equal(MAP_CONFIG.HEIGHT, 253);
   assert.equal(MAP_CONFIG.ORIGIN_X, 256 * 32);
 
   // 2. Existing coordinates remain strictly unshifted

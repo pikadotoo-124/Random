@@ -19,6 +19,23 @@ import {
   ItemId,
   LandParcelOwnerRecord,
   LandParcelsMap,
+  RanchPlotOwnerRecord,
+  RanchPlotsMap,
+  LivestockGender,
+  LivestockKind,
+  LivestockFeedItemId,
+  RanchAnimalRecord,
+  RanchAnimalsMap,
+  RanchBreedingJobRecord,
+  RanchBreedingJobsMap,
+  RanchCareStateRecord,
+  RanchEconomyPlayerLedger,
+  RanchProductItemId,
+  RanchProductStorageMap,
+  RanchBuildingRecord,
+  RanchBuildingsMap,
+  RanchBuildingType,
+  RanchAnimalMotionMap,
   MailboxParcel,
   NightMushroomNodeSnapshot,
   PlacedBuilding,
@@ -94,6 +111,14 @@ export interface WorldSyncState {
   placedBuildings: PlacedBuilding[];
   farmPlotOwners?: FarmPlotOwnersMap;
   landParcels?: LandParcelsMap;
+  ranchPlots?: RanchPlotsMap;
+  ranchAnimals?: RanchAnimalsMap;
+  ranchBuildings?: RanchBuildingsMap;
+  ranchAnimalStates?: RanchAnimalMotionMap;
+  ranchBreedingJobs?: RanchBreedingJobsMap;
+  ranchCareState?: RanchCareStateRecord;
+  ranchProductStorage?: RanchProductStorageMap;
+  ranchEconomyLedger?: RanchEconomyPlayerLedger;
   farmPlotWaterState?: FarmPlotWaterStateMap;
   farmCropTiles?: FarmCropTilesMap;
   playerWater?: { units: number; maxUnits: number };
@@ -246,6 +271,106 @@ export type ClientMessage =
       payload: {
         txId?: string;
         parcelId: string;
+      };
+    }
+  | {
+      type: 'c:buy_ranch_plot';
+      payload: {
+        txId?: string;
+        plotId: string;
+      };
+    }
+  | {
+      type: 'c:buy_ranch_animal';
+      payload: {
+        txId?: string;
+        animalType: LivestockKind;
+        ranchPlotId: string;
+        gender?: LivestockGender;
+      };
+    }
+  | {
+      type: 'c:place_ranch_building';
+      payload: {
+        txId?: string;
+        type: RanchBuildingType;
+        ranchPlotId: string;
+        tileX: number;
+        tileY: number;
+      };
+    }
+  | {
+      type: 'c:move_ranch_building';
+      payload: {
+        txId?: string;
+        buildingId: string;
+        tileX: number;
+        tileY: number;
+      };
+    }
+  | {
+      type: 'c:remove_ranch_building';
+      payload: {
+        txId?: string;
+        buildingId: string;
+      };
+    }
+  | {
+      type: 'c:assign_ranch_animal';
+      payload: {
+        txId?: string;
+        animalId: string;
+        buildingId: string | null;
+      };
+    }
+  | {
+      type: 'c:buy_ranch_feed';
+      payload: {
+        txId?: string;
+        itemId: LivestockFeedItemId | string;
+        quantity: number;
+      };
+    }
+  | {
+      type: 'c:feed_ranch_animals';
+      payload: {
+        txId?: string;
+        animalIds?: string[];
+        ranchPlotId?: string;
+        buildingId?: string;
+      };
+    }
+  | {
+      type: 'c:start_ranch_breeding';
+      payload: {
+        txId?: string;
+        maleAnimalId: string;
+        femaleAnimalId: string;
+      };
+    }
+  | {
+      type: 'c:collect_ranch_products';
+      payload: {
+        txId?: string;
+        buildingId: string;
+      };
+    }
+  | {
+      type: 'c:sell_ranch_products';
+      payload: {
+        txId?: string;
+        productId: RanchProductItemId | string;
+        source?: 'inventory' | 'storage';
+        buildingId?: string;
+        quantity?: number;
+        sellAll?: boolean;
+      };
+    }
+  | {
+      type: 'c:sell_live_animal';
+      payload: {
+        txId?: string;
+        animalId: string;
       };
     }
   | {
@@ -663,6 +788,206 @@ export type ServerMessage =
         parcelId?: string;
         owner?: LandParcelOwnerRecord;
         landParcels: LandParcelsMap;
+      };
+    }
+  | {
+      type: 's:ranch_plot_purchase_result';
+      payload: {
+        ok: boolean;
+        txId?: string;
+        plotId: string;
+        code?: string;
+        message: string;
+        owner?: RanchPlotOwnerRecord;
+        remainingGold?: number;
+        ranchPlots?: RanchPlotsMap;
+        deduplicated?: boolean;
+      };
+    }
+  | {
+      type: 's:ranch_plots_updated';
+      payload: {
+        plotId?: string;
+        owner?: RanchPlotOwnerRecord;
+        ranchPlots: RanchPlotsMap;
+      };
+    }
+  | {
+      type: 's:ranch_animal_purchase_result';
+      payload: {
+        ok: boolean;
+        txId?: string;
+        animalType: string;
+        ranchPlotId: string;
+        code?: string;
+        message: string;
+        animal?: RanchAnimalRecord;
+        remainingGold?: number;
+        ranchAnimals?: RanchAnimalsMap;
+        deduplicated?: boolean;
+      };
+    }
+  | {
+      type: 's:ranch_animals_updated';
+      payload: {
+        animal?: RanchAnimalRecord;
+        ranchAnimals: RanchAnimalsMap;
+      };
+    }
+  | {
+      type: 's:ranch_building_result';
+      payload: {
+        ok: boolean;
+        action: 'place' | 'move' | 'remove';
+        txId?: string;
+        buildingId?: string;
+        code?: string;
+        message: string;
+        building?: RanchBuildingRecord;
+        ranchBuildings?: RanchBuildingsMap;
+        unassignedAnimalIds?: string[];
+      };
+    }
+  | {
+      type: 's:ranch_buildings_updated';
+      payload: {
+        ranchBuildings: RanchBuildingsMap;
+      };
+    }
+  | {
+      type: 's:ranch_animal_assign_result';
+      payload: {
+        ok: boolean;
+        txId?: string;
+        animalId: string;
+        buildingId: string | null;
+        code?: string;
+        message: string;
+        animal?: RanchAnimalRecord;
+        ranchAnimals?: RanchAnimalsMap;
+      };
+    }
+  | {
+      type: 's:ranch_animals_motion';
+      payload: {
+        states: RanchAnimalMotionMap;
+        serverTime: number;
+      };
+    }
+  | {
+      type: 's:ranch_feed_purchase_result';
+      payload: {
+        ok: boolean;
+        txId?: string;
+        itemId: string;
+        quantity: number;
+        code?: string;
+        message: string;
+        remainingGold?: number;
+        inventorySlots?: InventorySlot[];
+        deduplicated?: boolean;
+      };
+    }
+  | {
+      type: 's:ranch_feed_result';
+      payload: {
+        ok: boolean;
+        txId?: string;
+        code?: string;
+        message: string;
+        fedAnimalIds: string[];
+        skippedAnimalIds: string[];
+        feedConsumed: Partial<Record<LivestockFeedItemId, number>>;
+        inventorySlots?: InventorySlot[];
+        ranchAnimals?: RanchAnimalsMap;
+        currentGameDay: number;
+        deduplicated?: boolean;
+      };
+    }
+  | {
+      type: 's:ranch_breeding_result';
+      payload: {
+        ok: boolean;
+        txId?: string;
+        code?: string;
+        message: string;
+        job?: RanchBreedingJobRecord;
+        remainingGold?: number;
+        ranchAnimals?: RanchAnimalsMap;
+        ranchBreedingJobs?: RanchBreedingJobsMap;
+        deduplicated?: boolean;
+      };
+    }
+  | {
+      type: 's:ranch_care_updated';
+      payload: {
+        ranchBreedingJobs: RanchBreedingJobsMap;
+        ranchCareState: RanchCareStateRecord;
+        currentGameDay?: number;
+        bornOffspringIds?: string[];
+      };
+    }
+  | {
+      type: 's:ranch_collect_result';
+      payload: {
+        ok: boolean;
+        txId?: string;
+        buildingId: string;
+        productId?: RanchProductItemId;
+        collectedQty: number;
+        remainingPending: number;
+        partial?: boolean;
+        code?: string;
+        message: string;
+        inventorySlots?: InventorySlot[];
+        ranchProductStorage?: RanchProductStorageMap;
+        ranchEconomyLedger?: RanchEconomyPlayerLedger;
+        deduplicated?: boolean;
+      };
+    }
+  | {
+      type: 's:ranch_product_sale_result';
+      payload: {
+        ok: boolean;
+        txId?: string;
+        productId: string;
+        source: 'inventory' | 'storage';
+        buildingId?: string;
+        soldQty: number;
+        unitPrice: number;
+        goldEarned: number;
+        remainingGold?: number;
+        code?: string;
+        message: string;
+        inventorySlots?: InventorySlot[];
+        ranchProductStorage?: RanchProductStorageMap;
+        ranchEconomyLedger?: RanchEconomyPlayerLedger;
+        deduplicated?: boolean;
+      };
+    }
+  | {
+      type: 's:ranch_animal_sale_result';
+      payload: {
+        ok: boolean;
+        txId?: string;
+        animalId: string;
+        animalType?: LivestockKind;
+        saleCategory: 'live_animal_sale';
+        goldEarned: number;
+        remainingGold?: number;
+        code?: string;
+        message: string;
+        ranchAnimals?: RanchAnimalsMap;
+        ranchEconomyLedger?: RanchEconomyPlayerLedger;
+        deduplicated?: boolean;
+      };
+    }
+  | {
+      type: 's:ranch_economy_updated';
+      payload: {
+        ranchProductStorage: RanchProductStorageMap;
+        ranchEconomyLedger?: RanchEconomyPlayerLedger;
+        currentGameDay?: number;
       };
     }
   | {

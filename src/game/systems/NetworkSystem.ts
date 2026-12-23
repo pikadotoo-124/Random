@@ -27,6 +27,19 @@ import {
   ItemId,
   LandParcelsMap,
   MailboxParcel,
+  RanchPlotsMap,
+  LivestockGender,
+  LivestockKind,
+  LivestockFeedItemId,
+  RanchAnimalsMap,
+  RanchBreedingJobsMap,
+  RanchCareStateRecord,
+  RanchEconomyPlayerLedger,
+  RanchProductItemId,
+  RanchProductStorageMap,
+  RanchBuildingsMap,
+  RanchBuildingType,
+  RanchAnimalMotionMap,
   NightMushroomNodeSnapshot,
   PlacedBuilding,
   PlacedInteriorFurniture,
@@ -100,6 +113,22 @@ export type NetworkEventType =
   | 'farm_plot_purchase_result'
   | 'land_parcels_updated'
   | 'land_parcel_purchase_result'
+  | 'ranch_plots_updated'
+  | 'ranch_plot_purchase_result'
+  | 'ranch_animals_updated'
+  | 'ranch_animal_purchase_result'
+  | 'ranch_buildings_updated'
+  | 'ranch_building_result'
+  | 'ranch_animal_assign_result'
+  | 'ranch_animals_motion'
+  | 'ranch_feed_purchase_result'
+  | 'ranch_feed_result'
+  | 'ranch_breeding_result'
+  | 'ranch_care_updated'
+  | 'ranch_collect_result'
+  | 'ranch_product_sale_result'
+  | 'ranch_animal_sale_result'
+  | 'ranch_economy_updated'
   | 'shop_trade_result'
   | 'fishing_result'
   | 'inventory_sync'
@@ -176,6 +205,14 @@ export class NetworkSystem {
   public benchSeats = new Map<string, (string | null)[]>();
   public farmPlotOwners: FarmPlotOwnersMap = {};
   public landParcels: LandParcelsMap = {};
+  public ranchPlots: RanchPlotsMap = {};
+  public ranchAnimals: RanchAnimalsMap = {};
+  public ranchBuildings: RanchBuildingsMap = {};
+  public ranchAnimalStates: RanchAnimalMotionMap = {};
+  public ranchBreedingJobs: RanchBreedingJobsMap = {};
+  public ranchCareState: RanchCareStateRecord | null = null;
+  public ranchProductStorage: RanchProductStorageMap = {};
+  public ranchEconomyLedger: RanchEconomyPlayerLedger | null = null;
   public farmPlotWaterState: FarmPlotWaterStateMap = {};
   public farmCropTiles: FarmCropTilesMap = {};
   public playerWaterUnits = 0;
@@ -394,6 +431,14 @@ export class NetworkSystem {
         this.activeAnnouncement = state.activeAnnouncement ?? null;
         this.farmPlotOwners = state.farmPlotOwners ? { ...state.farmPlotOwners } : {};
         this.landParcels = state.landParcels ? { ...state.landParcels } : {};
+        this.ranchPlots = state.ranchPlots ? { ...state.ranchPlots } : {};
+        this.ranchAnimals = state.ranchAnimals ? { ...state.ranchAnimals } : {};
+        this.ranchBuildings = state.ranchBuildings ? { ...state.ranchBuildings } : {};
+        this.ranchAnimalStates = state.ranchAnimalStates ? { ...state.ranchAnimalStates } : {};
+        this.ranchBreedingJobs = state.ranchBreedingJobs ? { ...state.ranchBreedingJobs } : {};
+        this.ranchCareState = state.ranchCareState ? { ...state.ranchCareState } : null;
+        this.ranchProductStorage = state.ranchProductStorage ? { ...state.ranchProductStorage } : {};
+        this.ranchEconomyLedger = state.ranchEconomyLedger ?? null;
         this.farmPlotWaterState = state.farmPlotWaterState ? { ...state.farmPlotWaterState } : {};
         this.farmCropTiles = state.farmCropTiles ? { ...state.farmCropTiles } : {};
         if (state.playerWater) {
@@ -694,6 +739,168 @@ export class NetworkSystem {
           ? { ...this.landParcels, [msg.payload.parcelId]: msg.payload.owner }
           : this.landParcels;
         this.emit('land_parcels_updated', msg.payload);
+        break;
+      }
+
+      case 's:ranch_plot_purchase_result': {
+        if (msg.payload?.ranchPlots) {
+          this.ranchPlots = { ...msg.payload.ranchPlots };
+        } else if (msg.payload?.ok && msg.payload?.owner && msg.payload?.plotId) {
+          this.ranchPlots = {
+            ...this.ranchPlots,
+            [msg.payload.plotId]: msg.payload.owner,
+          };
+        }
+        this.emit('ranch_plot_purchase_result', msg.payload);
+        break;
+      }
+
+      case 's:ranch_plots_updated': {
+        this.ranchPlots = msg.payload?.ranchPlots
+          ? { ...msg.payload.ranchPlots }
+          : msg.payload?.plotId && msg.payload?.owner
+          ? { ...this.ranchPlots, [msg.payload.plotId]: msg.payload.owner }
+          : this.ranchPlots;
+        this.emit('ranch_plots_updated', msg.payload);
+        break;
+      }
+
+      case 's:ranch_animal_purchase_result': {
+        if (msg.payload?.ranchAnimals) {
+          this.ranchAnimals = { ...msg.payload.ranchAnimals };
+        } else if (msg.payload?.ok && msg.payload?.animal) {
+          this.ranchAnimals = {
+            ...this.ranchAnimals,
+            [msg.payload.animal.animalId]: msg.payload.animal,
+          };
+        }
+        this.emit('ranch_animal_purchase_result', msg.payload);
+        break;
+      }
+
+      case 's:ranch_animals_updated': {
+        this.ranchAnimals = msg.payload?.ranchAnimals
+          ? { ...msg.payload.ranchAnimals }
+          : msg.payload?.animal
+          ? { ...this.ranchAnimals, [msg.payload.animal.animalId]: msg.payload.animal }
+          : this.ranchAnimals;
+        this.emit('ranch_animals_updated', msg.payload);
+        break;
+      }
+
+      case 's:ranch_building_result': {
+        if (msg.payload?.ranchBuildings) {
+          this.ranchBuildings = { ...msg.payload.ranchBuildings };
+        }
+        this.emit('ranch_building_result', msg.payload);
+        break;
+      }
+
+      case 's:ranch_buildings_updated': {
+        if (msg.payload?.ranchBuildings) {
+          this.ranchBuildings = { ...msg.payload.ranchBuildings };
+        }
+        this.emit('ranch_buildings_updated', msg.payload);
+        break;
+      }
+
+      case 's:ranch_animal_assign_result': {
+        if (msg.payload?.ranchAnimals) {
+          this.ranchAnimals = { ...msg.payload.ranchAnimals };
+        } else if (msg.payload?.ok && msg.payload?.animal) {
+          this.ranchAnimals = {
+            ...this.ranchAnimals,
+            [msg.payload.animal.animalId]: msg.payload.animal,
+          };
+        }
+        this.emit('ranch_animal_assign_result', msg.payload);
+        break;
+      }
+
+      case 's:ranch_animals_motion': {
+        if (msg.payload?.states) {
+          this.ranchAnimalStates = { ...msg.payload.states };
+        }
+        this.emit('ranch_animals_motion', msg.payload);
+        break;
+      }
+
+      case 's:ranch_feed_purchase_result': {
+        this.emit('ranch_feed_purchase_result', msg.payload);
+        break;
+      }
+
+      case 's:ranch_feed_result': {
+        if (msg.payload?.ranchAnimals) {
+          this.ranchAnimals = { ...msg.payload.ranchAnimals };
+        }
+        this.emit('ranch_feed_result', msg.payload);
+        break;
+      }
+
+      case 's:ranch_breeding_result': {
+        if (msg.payload?.ranchAnimals) {
+          this.ranchAnimals = { ...msg.payload.ranchAnimals };
+        }
+        if (msg.payload?.ranchBreedingJobs) {
+          this.ranchBreedingJobs = { ...msg.payload.ranchBreedingJobs };
+        }
+        this.emit('ranch_breeding_result', msg.payload);
+        break;
+      }
+
+      case 's:ranch_care_updated': {
+        if (msg.payload?.ranchBreedingJobs) {
+          this.ranchBreedingJobs = { ...msg.payload.ranchBreedingJobs };
+        }
+        if (msg.payload?.ranchCareState) {
+          this.ranchCareState = { ...msg.payload.ranchCareState };
+        }
+        this.emit('ranch_care_updated', msg.payload);
+        break;
+      }
+
+      case 's:ranch_collect_result': {
+        if (msg.payload?.ranchProductStorage) {
+          this.ranchProductStorage = { ...msg.payload.ranchProductStorage };
+        }
+        if (msg.payload?.ranchEconomyLedger) {
+          this.ranchEconomyLedger = msg.payload.ranchEconomyLedger;
+        }
+        this.emit('ranch_collect_result', msg.payload);
+        break;
+      }
+
+      case 's:ranch_product_sale_result': {
+        if (msg.payload?.ranchProductStorage) {
+          this.ranchProductStorage = { ...msg.payload.ranchProductStorage };
+        }
+        if (msg.payload?.ranchEconomyLedger) {
+          this.ranchEconomyLedger = msg.payload.ranchEconomyLedger;
+        }
+        this.emit('ranch_product_sale_result', msg.payload);
+        break;
+      }
+
+      case 's:ranch_animal_sale_result': {
+        if (msg.payload?.ranchAnimals) {
+          this.ranchAnimals = { ...msg.payload.ranchAnimals };
+        }
+        if (msg.payload?.ranchEconomyLedger) {
+          this.ranchEconomyLedger = msg.payload.ranchEconomyLedger;
+        }
+        this.emit('ranch_animal_sale_result', msg.payload);
+        break;
+      }
+
+      case 's:ranch_economy_updated': {
+        if (msg.payload?.ranchProductStorage) {
+          this.ranchProductStorage = { ...msg.payload.ranchProductStorage };
+        }
+        if (msg.payload?.ranchEconomyLedger) {
+          this.ranchEconomyLedger = msg.payload.ranchEconomyLedger;
+        }
+        this.emit('ranch_economy_updated', msg.payload);
         break;
       }
 
@@ -1477,6 +1684,186 @@ export class NetworkSystem {
       payload: { txId: resolvedTxId, parcelId },
     });
     return true;
+  }
+
+  /**
+   * Step 86: Purchase an unowned Northern Ranch Zone plot via authoritative server Gold check
+   */
+  public buyRanchPlot(plotId: string, txId?: string): boolean {
+    if (!this.socket || this.socket.readyState !== WebSocket.OPEN) {
+      return false;
+    }
+    this.txSeq += 1;
+    const resolvedTxId = txId || `ranch_${Date.now()}_${this.txSeq}`;
+    this.send({
+      type: 'c:buy_ranch_plot',
+      payload: { txId: resolvedTxId, plotId },
+    });
+    return true;
+  }
+
+  /**
+   * Step 87: Purchase a livestock animal via authoritative server Gold & Ranch Plot validation
+   */
+  public buyRanchAnimal(
+    animalType: LivestockKind,
+    ranchPlotId: string,
+    gender?: LivestockGender,
+    txId?: string
+  ): boolean {
+    if (!this.socket || this.socket.readyState !== WebSocket.OPEN) {
+      return false;
+    }
+    this.txSeq += 1;
+    const resolvedTxId = txId || `animal_${Date.now()}_${this.txSeq}`;
+    this.send({
+      type: 'c:buy_ranch_animal',
+      payload: { txId: resolvedTxId, animalType, ranchPlotId, gender },
+    });
+    return true;
+  }
+
+  /** Step 88: Ranch Building placement, move, remove, and animal assignment senders */
+  public placeRanchBuilding(
+    type: RanchBuildingType,
+    ranchPlotId: string,
+    tileX: number,
+    tileY: number,
+    txId?: string
+  ): boolean {
+    if (!this.socket || this.socket.readyState !== WebSocket.OPEN) return false;
+    this.txSeq += 1;
+    this.send({
+      type: 'c:place_ranch_building',
+      payload: { txId: txId || `rb_place_${Date.now()}_${this.txSeq}`, type, ranchPlotId, tileX, tileY },
+    });
+    return true;
+  }
+
+  public moveRanchBuilding(buildingId: string, tileX: number, tileY: number, txId?: string): boolean {
+    if (!this.socket || this.socket.readyState !== WebSocket.OPEN) return false;
+    this.txSeq += 1;
+    this.send({
+      type: 'c:move_ranch_building',
+      payload: { txId: txId || `rb_move_${Date.now()}_${this.txSeq}`, buildingId, tileX, tileY },
+    });
+    return true;
+  }
+
+  public removeRanchBuilding(buildingId: string, txId?: string): boolean {
+    if (!this.socket || this.socket.readyState !== WebSocket.OPEN) return false;
+    this.txSeq += 1;
+    this.send({
+      type: 'c:remove_ranch_building',
+      payload: { txId: txId || `rb_rm_${Date.now()}_${this.txSeq}`, buildingId },
+    });
+    return true;
+  }
+
+  public assignRanchAnimal(animalId: string, buildingId: string | null, txId?: string): boolean {
+    if (!this.socket || this.socket.readyState !== WebSocket.OPEN) return false;
+    this.txSeq += 1;
+    this.send({
+      type: 'c:assign_ranch_animal',
+      payload: { txId: txId || `ra_assign_${Date.now()}_${this.txSeq}`, animalId, buildingId },
+    });
+    return true;
+  }
+
+  /** Step 89: Feed shop, animal feeding & breeding senders */
+  public buyRanchFeed(itemId: LivestockFeedItemId | string, quantity: number, txId?: string): string | null {
+    if (!this.socket || this.socket.readyState !== WebSocket.OPEN) return null;
+    this.txSeq += 1;
+    const resolvedTxId = txId || `rfeed_buy_${Date.now()}_${this.txSeq}`;
+    this.send({
+      type: 'c:buy_ranch_feed',
+      payload: { txId: resolvedTxId, itemId, quantity },
+    });
+    return resolvedTxId;
+  }
+
+  public feedRanchAnimals(params: {
+    animalIds?: string[];
+    ranchPlotId?: string;
+    buildingId?: string;
+    txId?: string;
+  }): string | null {
+    if (!this.socket || this.socket.readyState !== WebSocket.OPEN) return null;
+    this.txSeq += 1;
+    const resolvedTxId = params.txId || `rfeed_${Date.now()}_${this.txSeq}`;
+    this.send({
+      type: 'c:feed_ranch_animals',
+      payload: {
+        txId: resolvedTxId,
+        animalIds: params.animalIds,
+        ranchPlotId: params.ranchPlotId,
+        buildingId: params.buildingId,
+      },
+    });
+    return resolvedTxId;
+  }
+
+  public startRanchBreeding(
+    maleAnimalId: string,
+    femaleAnimalId: string,
+    txId?: string
+  ): string | null {
+    if (!this.socket || this.socket.readyState !== WebSocket.OPEN) return null;
+    this.txSeq += 1;
+    const resolvedTxId = txId || `rbreed_${Date.now()}_${this.txSeq}`;
+    this.send({
+      type: 'c:start_ranch_breeding',
+      payload: { txId: resolvedTxId, maleAnimalId, femaleAnimalId },
+    });
+    return resolvedTxId;
+  }
+
+  /** Step 90: Whole-building product collection, Egg/Milk selling & Live Adult Animal selling */
+  public collectRanchProducts(buildingId: string, txId?: string): string | null {
+    if (!this.socket || this.socket.readyState !== WebSocket.OPEN) return null;
+    this.txSeq += 1;
+    const resolvedTxId = txId || `rcol_${Date.now()}_${this.txSeq}`;
+    this.send({
+      type: 'c:collect_ranch_products',
+      payload: { txId: resolvedTxId, buildingId },
+    });
+    return resolvedTxId;
+  }
+
+  public sellRanchProducts(params: {
+    productId: RanchProductItemId | string;
+    source?: 'inventory' | 'storage';
+    buildingId?: string;
+    quantity?: number;
+    sellAll?: boolean;
+    txId?: string;
+  }): string | null {
+    if (!this.socket || this.socket.readyState !== WebSocket.OPEN) return null;
+    this.txSeq += 1;
+    const resolvedTxId = params.txId || `rpsale_${Date.now()}_${this.txSeq}`;
+    this.send({
+      type: 'c:sell_ranch_products',
+      payload: {
+        txId: resolvedTxId,
+        productId: params.productId,
+        source: params.source,
+        buildingId: params.buildingId,
+        quantity: params.quantity,
+        sellAll: params.sellAll,
+      },
+    });
+    return resolvedTxId;
+  }
+
+  public sellLiveAnimal(animalId: string, txId?: string): string | null {
+    if (!this.socket || this.socket.readyState !== WebSocket.OPEN) return null;
+    this.txSeq += 1;
+    const resolvedTxId = txId || `rasale_${Date.now()}_${this.txSeq}`;
+    this.send({
+      type: 'c:sell_live_animal',
+      payload: { txId: resolvedTxId, animalId },
+    });
+    return resolvedTxId;
   }
 
   /**
@@ -2702,6 +3089,14 @@ export class NetworkSystem {
     this.benchSeats.clear();
     this.farmPlotOwners = {};
     this.landParcels = {};
+    this.ranchPlots = {};
+    this.ranchAnimals = {};
+    this.ranchBuildings = {};
+    this.ranchAnimalStates = {};
+    this.ranchBreedingJobs = {};
+    this.ranchCareState = null;
+    this.ranchProductStorage = {};
+    this.ranchEconomyLedger = null;
     this.farmPlotWaterState = {};
     this.farmCropTiles = {};
     this.playerWaterUnits = 0;

@@ -11,6 +11,12 @@ import {
   ZONE_SIGNPOSTS,
 } from '../constants';
 import { isTileInNaturePark } from '../data/NatureParkConfig';
+import {
+  isTileInForestTransitionZone,
+  isTileInNorthernRanchZone,
+  isTileInOuterMountainZone,
+  isTileInRanchReservedArea,
+} from '../data/NorthernRanchConfig';
 import { AnimalKind, ResourceNode } from '../types';
 import { InventorySystem } from './InventorySystem';
 import { MapSystem } from './MapSystem';
@@ -55,6 +61,10 @@ export class ResourceSystem {
         return false;
       }
       if (isTileInNaturePark(tx, ty)) {
+        return false;
+      }
+      // Step 85: Keep all 7 Northern Ranch reserved pasture/building clearings open for future phases
+      if (isTileInRanchReservedArea(tx, ty)) {
         return false;
       }
       const tile = mapSystem.getTile(tx, ty);
@@ -123,6 +133,82 @@ export class ResourceSystem {
 
         // Avoid blocking walkable paths: ensure minimum separation from nearby trees
         const minSpacing = groveMacro > 0.65 ? 1.45 : 1.9;
+        const tooClose = this.nodes.some(
+          (n) => n.type === 'tree' && Math.hypot(n.tileX - tx, n.tileY - ty) < minSpacing
+        );
+        if (tooClose) continue;
+
+        this.nodes.push({
+          id: `res_tree_${idCounter++}`,
+          type: 'tree',
+          tileX: tx,
+          tileY: ty,
+          currentHealth: 3,
+          maxHealth: 3,
+          yieldItem: 'wood',
+          yieldAmount: 3,
+          gatherDurationMs: 1800,
+          requiredTool: 'axe_basic',
+          respawnTimeSeconds: 23,
+        });
+        mapSystem.setCollision(tx, ty, true);
+      }
+    }
+
+    // 1B. Step 85.1: Woodland Entrance Belt (ty: 5..16), Ranch Margin Windbreaks, & Outer Forest Transition (ty: -46..-33)
+    // Creates a rich forest journey from Town Center & Build Zone BEFORE entering the sunlit Ranch Grassland,
+    // and another dense Forest Transition Belt between Ranch Grassland and the Outer Rocky Mountains (-68..-47).
+    for (let ty = mapSystem.minY + 6; ty <= 16; ty++) {
+      for (let tx = mapSystem.minX + 3; tx <= mapSystem.maxX - 3; tx++) {
+        if (!canSpawnAt(tx, ty) || mapSystem.getTile(tx, ty) !== 'grass') continue;
+        // Skip area south of y=14 east of x=40 (already richly populated by Whispering Forest loop above)
+        if (tx >= 40 && ty >= 15) continue;
+        // Keep all 7 reserved Ranch Sites & 1-tile soft breathing margin completely free of blocking trees
+        if (isTileInRanchReservedArea(tx, ty, 1)) continue;
+        // Keep roads & road shoulders clear so players walk effortlessly along all forest routes
+        let nearRoad = false;
+        for (let dy = -1; dy <= 1 && !nearRoad; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            if (mapSystem.isTileInBounds(tx + dx, ty + dy) && mapSystem.getRoadTier(tx + dx, ty + dy) !== 'none') {
+              nearRoad = true;
+              break;
+            }
+          }
+        }
+        if (nearRoad) continue;
+
+        const insideRanchPlateau = isTileInNorthernRanchZone(tx, ty);
+        const insideOuterMountains = isTileInOuterMountainZone(tx, ty);
+        const insideTransitionForest = isTileInForestTransitionZone(tx, ty);
+        const isForestEntranceBelt = ty >= 5 && ty <= 15 && tx >= 16 && tx <= 112;
+
+        const groveWave =
+          Math.sin(tx * 0.15 + ty * 0.12) * Math.cos(tx * 0.1 - ty * 0.14) +
+          Math.sin((tx - ty) * 0.21) * 0.34 +
+          Math.cos(tx * 0.29 + ty * 0.24) * 0.2;
+
+        // Dense lush forest in Transition Belt & Forest Entrance; gentle windbreaks in Ranch margins;
+        // sparse hardy alpine pines at mountain foothills.
+        let threshold = 0.08;
+        let spawnChance = 18;
+        let minSpacing = 1.9;
+        if (insideOuterMountains) {
+          threshold = 0.26;
+          spawnChance = 13;
+          minSpacing = 2.3;
+        } else if (insideTransitionForest || isForestEntranceBelt) {
+          threshold = -0.25;
+          spawnChance = groveWave > 0.35 ? 36 : 26;
+          minSpacing = groveWave > 0.45 ? 1.45 : 1.75;
+        } else if (insideRanchPlateau) {
+          threshold = 0.32;
+          spawnChance = groveWave > 0.58 ? 15 : 9;
+          minSpacing = 2.35;
+        }
+
+        if (groveWave <= threshold) continue;
+        if (hash2D(tx, ty, 919) % 100 >= spawnChance) continue;
+
         const tooClose = this.nodes.some(
           (n) => n.type === 'tree' && Math.hypot(n.tileX - tx, n.tileY - ty) < minSpacing
         );
@@ -271,6 +357,56 @@ export class ResourceSystem {
       }
     }
 
+    // 3C. Step 85.1: Outer Mountain & Rocky Highland Rock Outcrops (strictly outside Ranch Grassland & forest trails!)
+    for (let ty = mapSystem.minY + 6; ty <= 4; ty++) {
+      for (let tx = mapSystem.minX + 3; tx <= mapSystem.maxX - 3; tx++) {
+        if (!canSpawnAt(tx, ty) || mapSystem.getTile(tx, ty) !== 'grass') continue;
+        // Rocks live ONLY in the outer mountain/highland ring, NOT inside the Ranch Grassland
+        if (!isTileInOuterMountainZone(tx, ty)) continue;
+        if (isTileInRanchReservedArea(tx, ty, 2)) continue;
+
+        let nearRoad = false;
+        for (let dy = -1; dy <= 1 && !nearRoad; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            if (mapSystem.isTileInBounds(tx + dx, ty + dy) && mapSystem.getRoadTier(tx + dx, ty + dy) !== 'none') {
+              nearRoad = true;
+              break;
+            }
+          }
+        }
+        if (nearRoad) continue;
+
+        const outcropWave = Math.sin(tx * 0.21 - ty * 0.19) * Math.cos(tx * 0.14 + ty * 0.16);
+        if (outcropWave <= 0.12) continue;
+        if (hash2D(tx, ty, 947) % 100 >= 16) continue;
+
+        const tooClose = this.nodes.some((n) => {
+          const d = Math.hypot(n.tileX - tx, n.tileY - ty);
+          if (n.type === 'rock') return d < 2.3;
+          if (n.type === 'tree') return d < 1.7;
+          return d < 1.4;
+        });
+        if (tooClose) continue;
+
+        const variant = (hash2D(tx, ty, 733) % 3) as 0 | 1 | 2;
+        this.nodes.push({
+          id: `res_rock_${idCounter++}`,
+          type: 'rock',
+          rockVariant: variant,
+          tileX: tx,
+          tileY: ty,
+          currentHealth: 3,
+          maxHealth: 3,
+          yieldItem: 'stone',
+          yieldAmount: 3,
+          gatherDurationMs: 2000,
+          requiredTool: 'pickaxe_basic',
+          respawnTimeSeconds: 28,
+        });
+        mapSystem.setCollision(tx, ty, true);
+      }
+    }
+
     // 4. Wild Flowering Berry Bushes (Meadows, Western Commons & Forest Edges — harvested efficiently with Scythe)
     const bushLocations = [
       [9, 12], [14, 18], [19, 11], [24, 17], [16, 23],
@@ -280,6 +416,9 @@ export class ResourceSystem {
       [-15, 14], [-21, 26], [-12, 36], [-20, 44], [-14, 76], [-4, 82], [-16, 94], [4, 76],
       [-44, 22], [-36, 48], [-55, 70], [-42, 92], [-54, 126], [-24, 152],
       [12, 132], [38, 146], [104, 134], [56, 158], [86, 158], [18, 168],
+      // Step 85.1: Wild berry bushes lining Forest Entrance & Outer Forest Transition edges
+      [-24, -18], [-10, -28], [4, -36], [24, -38], [48, -42], [72, -42], [94, -38], [108, -22], [110, -8],
+      [42, 6], [68, 7], [84, 7], [98, 9],
     ];
     for (const [tx, ty] of bushLocations) {
       if (canSpawnAt(tx, ty) && mapSystem.getTile(tx, ty) === 'grass') {
@@ -307,6 +446,8 @@ export class ResourceSystem {
       [18, 86], [24, 94], [38, 98], [28, 96],
       [-20, 14], [-12, 20], [-24, 38], [-16, 88], [-4, 92], [4, 84],
       [-42, 18], [-50, 44], [-40, 88], [-32, 120], [14, 126], [36, 152], [88, 160],
+      // Step 85.1: Wild deer & rabbits roaming the Forest Transition Belt & west/east woodland margins
+      [-16, -24], [-4, -34], [10, -28], [32, -37], [60, -43], [88, -38], [107, -30],
     ];
     animalLocations.forEach(([tx, ty], index) => {
       let spawnX = -1;

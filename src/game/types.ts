@@ -114,6 +114,11 @@ export type ItemId =
   | 'decor_produce_crates'
   | 'house_sign'
   | 'wooden_mailbox'
+  | 'chicken_feed'
+  | 'pig_feed'
+  | 'cow_feed'
+  | 'egg'
+  | 'milk'
   | DecorativePathBuildingType
   | InteriorFurnitureType
   | CropSeedItemId
@@ -702,6 +707,322 @@ export interface LandParcelOwnerRecord {
 }
 
 export type LandParcelsMap = Record<string, LandParcelOwnerRecord>;
+
+export type RanchPlotType =
+  | 'cow_pasture'
+  | 'pig_pen'
+  | 'chicken_coop'
+  | 'ranch_house'
+  | 'workshop_storage'
+  | 'future_expansion';
+
+export interface RanchPlotDefinition {
+  id: string;
+  zoneId: 'northern_ranch';
+  plotType: RanchPlotType;
+  plotTypeLabel: string;
+  name: string;
+  shortLabel: string;
+  description: string;
+  bounds: {
+    minX: number;
+    minY: number;
+    maxX: number;
+    maxY: number;
+  };
+  cornerRoundness: number;
+  entryTile: {
+    x: number;
+    y: number;
+  };
+  signTile: {
+    x: number;
+    y: number;
+  };
+  widthTiles: number;
+  heightTiles: number;
+  tileCount: number;
+  purchasePrice: number;
+  /** Future metadata linkage for Steps 87–90 (informational only in Step 86) */
+  allowedFutureStructures: readonly string[];
+  mapStrokeColor: string;
+}
+
+export interface RanchPlotOwnerRecord {
+  plotId: string;
+  plotType: RanchPlotType;
+  ownerId: string;
+  ownerName: string;
+  purchasedAt: number;
+  purchasePrice: number;
+  status: 'owned';
+  /** Future-ready optional linkage arrays (empty/undefined in Step 86; no livestock/buildings yet) */
+  buildingIds?: string[];
+  animalIds?: string[];
+}
+
+export type RanchPlotsMap = Record<string, RanchPlotOwnerRecord>;
+
+// =========================================================================
+// Step 87: Livestock Merchants, Animal Purchase & Ranch Economy Foundation
+// =========================================================================
+
+export type LivestockKind = 'chicken' | 'pig' | 'cow';
+
+export type LivestockGrowthStage = 'baby' | 'juvenile' | 'adult';
+
+export type LivestockGender = 'male' | 'female';
+
+export type LivestockHealthStatus = 'healthy' | 'hungry' | 'resting';
+
+export type LivestockSaleCategory = 'live_animal_sale' | 'meat_product_sale';
+
+export type LivestockProductionPauseReason = 'growing' | 'no_structure' | 'unfed' | 'not_applicable' | 'sold' | null;
+
+export interface RanchAnimalBreedingStatus {
+  eligible: boolean;
+  cooldownUntilDay: number;
+  lastBredDay: number | null;
+  totalOffspring: number;
+  parentIds: string[];
+}
+
+export interface RanchAnimalProductionStatus {
+  active: boolean;
+  pausedReason: LivestockProductionPauseReason;
+  storedProductCount: number;
+  lastProducedDay: number | null;
+}
+
+export interface RanchAnimalRecord {
+  animalId: string;
+  animalType: LivestockKind;
+  gender: LivestockGender;
+  ownerId: string;
+  ownerName: string;
+  ranchPlotId: string;
+  purchasePrice: number;
+  purchasedAt: number;
+  status: 'owned' | 'sold';
+  growthStage: LivestockGrowthStage;
+  ageGameDays: number;
+  growthProgress: number; // 0..100
+  isOffspring: boolean;
+  breedingStatus: RanchAnimalBreedingStatus;
+  productionStatus: RanchAnimalProductionStatus;
+  healthStatus: LivestockHealthStatus;
+  isFedToday: boolean;
+  sold: boolean;
+  soldCategory: LivestockSaleCategory | null;
+  soldAt?: number | null;
+  /** Step 88 optional linkage (backward-compatible with Step 87 records) */
+  assignedBuildingId?: string | null;
+  /** Step 89 optional care/growth/breeding fields (backward-compatible with Steps 87–88) */
+  lastFedDay?: number | null;
+  lastFedAt?: number | null;
+  hungerLevel?: number; // 0 = fed/full, 1+ = missed game days (never dies)
+  lastGrowthProcessedDay?: number | null;
+  targetGrowthDays?: number;
+  activeBreedingJobId?: string | null;
+}
+
+export type RanchAnimalsMap = Record<string, RanchAnimalRecord>;
+
+// =========================================================================
+// Step 89: Animal Feeding, Growth Progression & Breeding System
+// =========================================================================
+
+export type LivestockFeedItemId = 'chicken_feed' | 'pig_feed' | 'cow_feed';
+
+export type RanchBreedingJobStatus = 'gestating' | 'waiting_capacity' | 'completed' | 'cancelled';
+
+export interface RanchBreedingJobRecord {
+  jobId: string;
+  ownerId: string;
+  ownerName: string;
+  ranchPlotId: string;
+  animalType: LivestockKind;
+  offspringKind: 'chick' | 'piglet' | 'calf';
+  offspringLabel: string;
+  maleAnimalId: string;
+  femaleAnimalId: string;
+  startedAtMs: number;
+  startedGameDay: number;
+  dueGameDay: number;
+  breedingCostPaid: number;
+  status: RanchBreedingJobStatus;
+  offspringAnimalId?: string | null;
+  completedAtMs?: number | null;
+  completedGameDay?: number | null;
+}
+
+export type RanchBreedingJobsMap = Record<string, RanchBreedingJobRecord>;
+
+export interface RanchCareStateRecord {
+  schemaVersion: 1;
+  lastProcessedGameDay: number;
+  updatedAt: number;
+}
+
+// =========================================================================
+// Step 90: Animal Products, Collection, Storage, Selling & Economy Ledger
+// =========================================================================
+
+export type RanchProductItemId = 'egg' | 'milk';
+
+export interface RanchBuildingProductStorageRecord {
+  buildingId: string;
+  ownerId: string;
+  ranchPlotId: string;
+  buildingType: 'chicken_coop' | 'cow_barn';
+  productId: RanchProductItemId;
+  pendingCount: number;
+  capacity: number;
+  lastProducedDay: number | null;
+  totalProduced: number;
+  totalCollected: number;
+  updatedAt: number;
+}
+
+export type RanchProductStorageMap = Record<string, RanchBuildingProductStorageRecord>;
+
+export type RanchEconomyTransactionType =
+  | 'product_produced'
+  | 'product_collected'
+  | 'product_sale'
+  | 'live_animal_sale'
+  | 'feed_purchase'
+  | 'animal_purchase';
+
+export interface RanchEconomyTransactionRecord {
+  txId: string;
+  type: RanchEconomyTransactionType;
+  ownerId: string;
+  gameDay: number;
+  timestampMs: number;
+  productId?: RanchProductItemId;
+  animalType?: LivestockKind;
+  animalId?: string;
+  feedItemId?: LivestockFeedItemId;
+  buildingId?: string;
+  quantity: number;
+  goldAmount: number;
+}
+
+export interface RanchEconomyLifetimeTotals {
+  eggsProduced: number;
+  milkProduced: number;
+  eggsCollected: number;
+  milkCollected: number;
+  productSaleGold: number;
+  liveAnimalSaleGold: number;
+  feedPurchaseGold: number;
+  animalPurchaseGold: number;
+}
+
+export interface RanchEconomyPlayerLedger {
+  ownerId: string;
+  schemaVersion: 1;
+  totals: RanchEconomyLifetimeTotals;
+  transactions: RanchEconomyTransactionRecord[];
+  updatedAt: number;
+}
+
+export type RanchEconomyLedgerMap = Record<string, RanchEconomyPlayerLedger>;
+
+export type RanchEconomyTimeWindow = 'today' | 'last7' | 'all';
+
+export interface RanchEconomySummarySnapshot {
+  window: RanchEconomyTimeWindow;
+  currentGameDay: number;
+  eggsProduced: number;
+  milkProduced: number;
+  eggsCollected: number;
+  milkCollected: number;
+  pendingEggs: number;
+  pendingMilk: number;
+  productSaleGold: number;
+  liveAnimalSaleGold: number;
+  totalRevenue: number;
+  feedPurchaseGold: number;
+  netProfit: number;
+  animalPurchaseGold: number;
+}
+
+// =========================================================================
+// Step 88: Ranch Buildings & Server-Authoritative Living Animal Movement
+// =========================================================================
+
+export type RanchBuildingType = 'chicken_coop' | 'cow_barn' | 'pig_pen';
+
+export interface RanchBuildingRecord {
+  buildingId: string;
+  type: RanchBuildingType;
+  ownerId: string;
+  ownerName: string;
+  ranchPlotId: string;
+  tileX: number;
+  tileY: number;
+  width: number;
+  height: number;
+  doorTileX: number;
+  doorTileY: number;
+  capacity: number;
+  placedAt: number;
+  updatedAt: number;
+}
+
+export type RanchBuildingsMap = Record<string, RanchBuildingRecord>;
+
+export type RanchAnimalActivity =
+  | 'idle'
+  | 'walk'
+  | 'peck'
+  | 'look_around'
+  | 'flap'
+  | 'rest'
+  | 'root'
+  | 'head_bob'
+  | 'graze'
+  | 'head_nod'
+  | 'tail_swish'
+  | 'rest_stand'
+  | 'rest_lie';
+
+export interface RanchAnimalMotionState {
+  animalId: string;
+  animalType: LivestockKind;
+  ownerId: string;
+  ranchPlotId: string;
+  assignedBuildingId: string | null;
+  tileX: number;
+  tileY: number;
+  targetX: number;
+  targetY: number;
+  facing: 'left' | 'right';
+  activity: RanchAnimalActivity;
+  phaseSeed: number;
+  stateEndsAt: number;
+  updatedAt: number;
+}
+
+export type RanchAnimalMotionMap = Record<string, RanchAnimalMotionState>;
+
+export interface LivestockMerchantDef {
+  id: string;
+  npcKey: string;
+  name: string;
+  shortName: string;
+  title: string;
+  categoryLabel: string;
+  animalType: LivestockKind;
+  tileX: number;
+  tileY: number;
+  facing: 'down' | 'left' | 'right' | 'up';
+  accentColor: string;
+  greeting: string;
+  signLabel: string;
+}
 
 export interface PlayerWorldChanges {
   tutorialCompleted: boolean;

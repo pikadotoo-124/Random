@@ -31,7 +31,10 @@ export type CharacterArtRole =
   | 'grocer'
   | 'florist'
   | 'countryside_vendor'
-  | 'farmer';
+  | 'farmer'
+  | 'ranch_chicken_merchant'
+  | 'ranch_pig_merchant'
+  | 'ranch_cow_merchant';
 
 export interface CharacterRenderOptions {
   gender: 'male' | 'female';
@@ -240,9 +243,63 @@ export const NPC_CHARACTER_DESIGN_PRESETS: Record<string, NpcDesignPreset> = {
   },
 };
 
+/**
+ * Step 87: Dedicated visual presets for the 3 Northern Ranch Livestock Merchants.
+ * Kept separate from `NPC_CHARACTER_DESIGN_PRESETS` so the 12 existing village/town NPCs
+ * remain 100% untouched.
+ */
+export const RANCH_MERCHANT_DESIGN_PRESETS: Record<string, NpcDesignPreset> = {
+  npc_ranch_chicken_merchant: {
+    textureKey: 'npc_ranch_chicken_merchant',
+    role: 'ranch_chicken_merchant',
+    gender: 'male',
+    build: 'slim',
+    skinColor: '#e4b386',
+    hairColor: '#4c2c19',
+    hairStyle: 'windswept_layers',
+    clothesColor: '#b76e22',
+    accentColor: '#fde68a',
+    irisColor: '#4a3525',
+    headwear: 'straw_hat',
+    prop: 'satchel_merchant',
+  },
+  npc_ranch_pig_merchant: {
+    textureKey: 'npc_ranch_pig_merchant',
+    role: 'ranch_pig_merchant',
+    gender: 'male',
+    build: 'sturdy',
+    skinColor: '#cf9262',
+    hairColor: '#2d1c14',
+    hairStyle: 'tidy_crop',
+    clothesColor: '#8d4343',
+    accentColor: '#f5d0c5',
+    irisColor: '#3a241b',
+    facialHair: 'mustache_farmer',
+    headwear: 'market_cap',
+    prop: 'overalls',
+  },
+  npc_ranch_cow_merchant: {
+    textureKey: 'npc_ranch_cow_merchant',
+    role: 'ranch_cow_merchant',
+    gender: 'female',
+    build: 'standard',
+    skinColor: '#e9be98',
+    hairColor: '#2a1d17',
+    hairStyle: 'braided_crown',
+    clothesColor: '#385f7f',
+    accentColor: '#e2e8f0',
+    irisColor: '#334155',
+    headwear: 'country_scarf',
+    prop: 'basket_apron',
+  },
+};
+
 function findPresetByRole(role: CharacterArtRole): NpcDesignPreset | undefined {
   if (role === 'player') return undefined;
-  return Object.values(NPC_CHARACTER_DESIGN_PRESETS).find((p) => p.role === role);
+  return (
+    Object.values(NPC_CHARACTER_DESIGN_PRESETS).find((p) => p.role === role) ||
+    Object.values(RANCH_MERCHANT_DESIGN_PRESETS).find((p) => p.role === role)
+  );
 }
 
 /**

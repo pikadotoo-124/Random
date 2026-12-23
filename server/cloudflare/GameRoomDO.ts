@@ -19,6 +19,10 @@ import {
   LampBuildingType,
   LandParcelsMap,
   PlacedBuilding,
+  RanchPlotsMap,
+  RanchAnimalsMap,
+  RanchBuildingsMap,
+  RanchAnimalMotionMap,
   VoicePrivacySettings,
   normalizeVoicePrivacySettings,
 } from '../../src/game/types';
@@ -54,6 +58,28 @@ import { verifyFirebaseIdToken } from '../auth/tokenVerifier';
 import { fetchVerifiedFirestorePlayerEconomy } from '../farm/firestoreGoldSync';
 import { EconomyPersistPayload, FarmPlotServerLedger } from '../farm/farmPlotService';
 import { LandParcelService } from '../land/landParcelService';
+import { RanchLandService } from '../ranch/ranchLandService';
+import { LivestockService } from '../ranch/livestockService';
+import { LivestockCareService } from '../ranch/livestockCareService';
+import {
+  RANCH_ECONOMY_LEDGER_KEY,
+  RANCH_PRODUCT_STORAGE_KEY,
+  RanchEconomyService,
+} from '../ranch/ranchEconomyService';
+import { RanchBuildingService } from '../ranch/ranchBuildingService';
+import { RanchAnimalSimulation } from '../ranch/ranchAnimalSimulation';
+import {
+  getFeedUnitPrice,
+  isLivestockFeedItemId,
+  RANCH_BREEDING_STORAGE_KEY,
+  RANCH_CARE_STATE_STORAGE_KEY,
+} from '../../src/game/data/LivestockBreedingConfig';
+import type {
+  RanchBreedingJobsMap,
+  RanchCareStateRecord,
+  RanchEconomyLedgerMap,
+  RanchProductStorageMap,
+} from '../../src/game/types';
 import {
   isHouseType,
   normalizeHousePrivacy,
@@ -223,6 +249,16 @@ export class GameRoomDO {
   private officialResetExecutedAt: string | null = null;
   private farmLedger = new FarmPlotServerLedger();
   private landParcelService = new LandParcelService();
+  private ranchLandService = new RanchLandService();
+  private livestockService = new LivestockService();
+  private livestockCareService = new LivestockCareService();
+  private ranchEconomyService = new RanchEconomyService();
+  private ranchBuildingService = new RanchBuildingService();
+  private ranchAnimalSimulation = new RanchAnimalSimulation();
+  private lastRanchAnimalTickAt = 0;
+  private lastRanchAnimalBroadcastAt = 0;
+  private lastRanchAnimalPersistAt = 0;
+  private lastRanchGameDayChecked = 0;
   private saveFoundation = new PlayerSaveFoundationService();
   private farmPlotWaterState: FarmPlotWaterStateMap = {};
   private farmCropTiles: FarmCropTilesMap = {};
@@ -266,6 +302,14 @@ export class GameRoomDO {
       const [
         savedPlotOwners,
         savedLandParcelOwners,
+        savedRanchPlotOwners,
+        savedRanchAnimals,
+        savedRanchBuildings,
+        savedRanchAnimalStates,
+        savedRanchBreedingJobs,
+        savedRanchCareState,
+        savedRanchProductStorage,
+        savedRanchEconomyLedgers,
         savedGoldBalances,
         savedInventories,
         savedOwnedClothing,
@@ -277,6 +321,14 @@ export class GameRoomDO {
       ] = await Promise.all([
         this.state.storage.get<any>('farmPlotOwners'),
         this.state.storage.get<LandParcelsMap>('landParcelOwners'),
+        this.state.storage.get<RanchPlotsMap>('ranchPlotOwners'),
+        this.state.storage.get<RanchAnimalsMap>('ranchAnimals'),
+        this.state.storage.get<RanchBuildingsMap>('ranchBuildings'),
+        this.state.storage.get<RanchAnimalMotionMap>('ranchAnimalStates'),
+        this.state.storage.get<RanchBreedingJobsMap>(RANCH_BREEDING_STORAGE_KEY),
+        this.state.storage.get<RanchCareStateRecord>(RANCH_CARE_STATE_STORAGE_KEY),
+        this.state.storage.get<RanchProductStorageMap>(RANCH_PRODUCT_STORAGE_KEY),
+        this.state.storage.get<RanchEconomyLedgerMap>(RANCH_ECONOMY_LEDGER_KEY),
         this.state.storage.get<Record<string, number>>('playerGoldBalances'),
         this.state.storage.get<Record<string, any>>('playerInventories'),
         this.state.storage.get<Record<string, string[]>>('playerOwnedClothing'),
@@ -296,6 +348,18 @@ export class GameRoomDO {
       );
       this.farmLedger.hydrateSaveRevisions(savedSaveRevisions);
       this.landParcelService.hydrateFromStorage(savedLandParcelOwners);
+      this.ranchLandService.hydrateFromStorage(savedRanchPlotOwners);
+      this.livestockService.hydrateFromStorage(savedRanchAnimals);
+      this.livestockCareService.hydrateFromStorage(savedRanchBreedingJobs, savedRanchCareState);
+      this.ranchEconomyService.hydrateFromStorage(savedRanchProductStorage, savedRanchEconomyLedgers);
+      this.ranchBuildingService.hydrateFromStorage(savedRanchBuildings);
+      this.ranchAnimalSimulation.hydrateFromStorage(savedRanchAnimalStates);
+      this.ranchAnimalSimulation.syncEntities({
+        animals: this.livestockService.getAllOwnedAnimals(),
+        buildings: Object.values(this.ranchBuildingService.serializeBuildings()),
+        serverMap: this.serverMap,
+        nowMs: Date.now(),
+      });
       const bootParcels = this.landParcelService.reconcileWithBuildings(this.placedBuildings);
       if (bootParcels.changed) {
         await this.state.storage.put('landParcelOwners', bootParcels.landParcels);
@@ -2475,6 +2539,7 @@ export class GameRoomDO {
         if (joinParcels.changed) {
           await this.state.storage.put('landParcelOwners', joinParcels.landParcels);
         }
+        await this.syncRanchGameDay(joinNow, joinClock, false);
         const syncState: WorldSyncState = {
           roomName: this.roomName,
           maxPlayers: this.maxPlayers,
@@ -2484,6 +2549,14 @@ export class GameRoomDO {
           placedBuildings: [...this.placedBuildings],
           farmPlotOwners: this.farmLedger.serializeOwners(),
           landParcels: this.landParcelService.serializeParcels(),
+          ranchPlots: this.ranchLandService.serializePlots(),
+          ranchAnimals: this.livestockService.serializeAnimals(),
+          ranchBuildings: this.ranchBuildingService.serializeBuildings(),
+          ranchAnimalStates: this.ranchAnimalSimulation.serializeStates(),
+          ranchBreedingJobs: this.livestockCareService.serializeBreedingJobs(),
+          ranchCareState: this.livestockCareService.serializeCareState(),
+          ranchProductStorage: this.ranchEconomyService.serializeProductStorage(),
+          ranchEconomyLedger: this.ranchEconomyService.getPlayerLedger(verifiedUid),
           farmPlotWaterState: { ...this.farmPlotWaterState },
           farmCropTiles: reconcileAllCropsWithClock({ crops: this.farmCropTiles, clock: joinClock }).nextCrops,
           playerWater: (() => {
@@ -3484,6 +3557,645 @@ export class GameRoomDO {
               owner: result.owner,
               landParcels: this.landParcelService.serializeParcels(),
             },
+          });
+        }
+        break;
+      }
+
+      case 'c:buy_ranch_plot': {
+        const playerId = this.sockets.get(ws);
+        if (!playerId) return;
+        const rate = this.rateLimiter.check(`buy_ranch_plot:${playerId}`, 16, 60000);
+        if (!rate.allowed) {
+          ws.send(
+            JSON.stringify({
+              type: 's:ranch_plot_purchase_result',
+              payload: {
+                ok: false,
+                plotId: typeof msg.payload?.plotId === 'string' ? msg.payload.plotId : '',
+                code: 'PURCHASE_IN_PROGRESS',
+                message: 'ဝယ်ယူမှု တောင်းဆိုမှု များပြားနေပါသည် (ခဏစောင့်ပါ)',
+                remainingGold: this.farmLedger.getPlayerGold(playerId),
+              },
+            })
+          );
+          return;
+        }
+        const player = this.players.get(playerId);
+        const result = await this.ranchLandService.purchasePlotAtomic({
+          txId: msg.payload?.txId,
+          plotId: msg.payload?.plotId,
+          buyerUid: playerId,
+          buyerName: player?.playerName || 'Settler',
+          farmLedger: this.farmLedger,
+          persist: async (ranchPlots, goldBalances) => {
+            await Promise.all([
+              this.state.storage.put('ranchPlotOwners', ranchPlots),
+              this.state.storage.put('playerGoldBalances', goldBalances),
+            ]);
+          },
+        });
+        ws.send(
+          JSON.stringify({
+            type: 's:ranch_plot_purchase_result',
+            payload: result,
+          })
+        );
+        if (result.ok && result.owner) {
+          this.broadcast({
+            type: 's:ranch_plots_updated',
+            payload: {
+              plotId: result.plotId,
+              owner: result.owner,
+              ranchPlots: this.ranchLandService.serializePlots(),
+            },
+          });
+        }
+        break;
+      }
+
+      case 'c:buy_ranch_animal': {
+        const playerId = this.sockets.get(ws);
+        if (!playerId) return;
+        const rate = this.rateLimiter.check(`buy_ranch_animal:${playerId}`, 20, 60000);
+        if (!rate.allowed) {
+          ws.send(
+            JSON.stringify({
+              type: 's:ranch_animal_purchase_result',
+              payload: {
+                ok: false,
+                animalType: typeof msg.payload?.animalType === 'string' ? msg.payload.animalType : '',
+                ranchPlotId: typeof msg.payload?.ranchPlotId === 'string' ? msg.payload.ranchPlotId : '',
+                code: 'PURCHASE_IN_PROGRESS',
+                message: 'ဝယ်ယူမှု တောင်းဆိုမှု များပြားနေပါသည် (ခဏစောင့်ပါ)',
+                remainingGold: this.farmLedger.getPlayerGold(playerId),
+              },
+            })
+          );
+          return;
+        }
+        const player = this.players.get(playerId);
+        const result = await this.livestockService.purchaseAnimalAtomic({
+          txId: msg.payload?.txId,
+          animalType: msg.payload?.animalType,
+          ranchPlotId: msg.payload?.ranchPlotId,
+          requestedGender: msg.payload?.gender,
+          buyerUid: playerId,
+          buyerName: player?.playerName || 'Settler',
+          farmLedger: this.farmLedger,
+          ranchLandService: this.ranchLandService,
+          persist: async (ranchAnimals, goldBalances) => {
+            await Promise.all([
+              this.state.storage.put('ranchAnimals', ranchAnimals),
+              this.state.storage.put('playerGoldBalances', goldBalances),
+            ]);
+          },
+        });
+        ws.send(
+          JSON.stringify({
+            type: 's:ranch_animal_purchase_result',
+            payload: result,
+          })
+        );
+        if (result.ok && result.animal) {
+          const buyNow = Date.now();
+          const buyClock = getServerWorldClockSnapshot(buyNow);
+          if (!result.deduplicated) {
+            const nextLedger = this.ranchEconomyService.recordAnimalPurchase({
+              ownerId: playerId,
+              animalType: result.animal.animalType,
+              animalId: result.animal.animalId,
+              goldPaid: result.animal.purchasePrice,
+              gameDay: buyClock.dayNumber,
+              nowMs: buyNow,
+              txId: result.txId,
+            });
+            await this.state.storage.put(
+              RANCH_ECONOMY_LEDGER_KEY,
+              this.ranchEconomyService.serializeEconomyLedgers()
+            );
+            ws.send(JSON.stringify({
+              type: 's:ranch_economy_updated',
+              payload: {
+                ranchProductStorage: this.ranchEconomyService.serializeProductStorage(),
+                ranchEconomyLedger: nextLedger,
+                currentGameDay: buyClock.dayNumber,
+              },
+            }));
+          }
+          await this.syncRanchGameDay(buyNow, buyClock, false);
+          this.ranchAnimalSimulation.syncEntities({
+            animals: this.livestockService.getAllOwnedAnimals(),
+            buildings: Object.values(this.ranchBuildingService.serializeBuildings()),
+            serverMap: this.serverMap,
+            nowMs: buyNow,
+          });
+          this.broadcast({
+            type: 's:ranch_animals_updated',
+            payload: {
+              animal: this.livestockService.getAnimal(result.animal.animalId) || result.animal,
+              ranchAnimals: this.livestockService.serializeAnimals(),
+            },
+          });
+        }
+        break;
+      }
+
+      case 'c:place_ranch_building': {
+        const playerId = this.sockets.get(ws);
+        if (!playerId) return;
+        const rate = this.rateLimiter.check(`ranch_build:${playerId}`, 20, 60000);
+        if (!rate.allowed) {
+          ws.send(JSON.stringify({
+            type: 's:ranch_building_result',
+            payload: { ok: false, action: 'place', code: 'RATE_LIMITED', message: 'တောင်းဆိုမှု များပြားနေပါသည် (ခဏစောင့်ပါ)' },
+          }));
+          return;
+        }
+        const player = this.players.get(playerId);
+        const result = await this.ranchBuildingService.placeBuildingAtomic({
+          txId: msg.payload?.txId,
+          type: msg.payload?.type,
+          ranchPlotId: msg.payload?.ranchPlotId,
+          tileX: msg.payload?.tileX,
+          tileY: msg.payload?.tileY,
+          actorUid: playerId,
+          actorName: player?.playerName || 'Settler',
+          ranchLandService: this.ranchLandService,
+          serverMap: this.serverMap,
+          placedBuildings: this.placedBuildings,
+          persist: async (ranchBuildings) => {
+            await this.state.storage.put('ranchBuildings', ranchBuildings);
+          },
+        });
+        ws.send(JSON.stringify({ type: 's:ranch_building_result', payload: result }));
+        if (result.ok) {
+          this.broadcast({
+            type: 's:ranch_buildings_updated',
+            payload: { ranchBuildings: this.ranchBuildingService.serializeBuildings() },
+          });
+        }
+        break;
+      }
+
+      case 'c:move_ranch_building': {
+        const playerId = this.sockets.get(ws);
+        if (!playerId) return;
+        const result = await this.ranchBuildingService.moveBuildingAtomic({
+          txId: msg.payload?.txId,
+          buildingId: msg.payload?.buildingId,
+          tileX: msg.payload?.tileX,
+          tileY: msg.payload?.tileY,
+          actorUid: playerId,
+          serverMap: this.serverMap,
+          placedBuildings: this.placedBuildings,
+          persist: async (ranchBuildings) => {
+            await this.state.storage.put('ranchBuildings', ranchBuildings);
+          },
+        });
+        ws.send(JSON.stringify({ type: 's:ranch_building_result', payload: result }));
+        if (result.ok) {
+          this.ranchAnimalSimulation.syncEntities({
+            animals: this.livestockService.getAllOwnedAnimals(),
+            buildings: Object.values(this.ranchBuildingService.serializeBuildings()),
+            serverMap: this.serverMap,
+            nowMs: Date.now(),
+          });
+          this.broadcast({
+            type: 's:ranch_buildings_updated',
+            payload: { ranchBuildings: this.ranchBuildingService.serializeBuildings() },
+          });
+        }
+        break;
+      }
+
+      case 'c:remove_ranch_building': {
+        const playerId = this.sockets.get(ws);
+        if (!playerId) return;
+        const result = await this.ranchBuildingService.removeBuildingAtomic({
+          txId: msg.payload?.txId,
+          buildingId: msg.payload?.buildingId,
+          actorUid: playerId,
+          unassignAnimals: (bId) => this.livestockService.unassignAnimalsFromBuilding(bId),
+          rollbackUnassign: (ids, bId) => this.livestockService.rollbackUnassign(ids, bId),
+          persist: async (ranchBuildings) => {
+            await Promise.all([
+              this.state.storage.put('ranchBuildings', ranchBuildings),
+              this.state.storage.put('ranchAnimals', this.livestockService.serializeAnimals()),
+            ]);
+          },
+        });
+        ws.send(JSON.stringify({ type: 's:ranch_building_result', payload: result }));
+        if (result.ok) {
+          const now = Date.now();
+          this.ranchAnimalSimulation.syncEntities({
+            animals: this.livestockService.getAllOwnedAnimals(),
+            buildings: Object.values(this.ranchBuildingService.serializeBuildings()),
+            serverMap: this.serverMap,
+            nowMs: now,
+          });
+          const nextStates = this.ranchAnimalSimulation.serializeStates();
+          void this.state.storage.put('ranchAnimalStates', nextStates);
+          this.broadcast({
+            type: 's:ranch_buildings_updated',
+            payload: { ranchBuildings: this.ranchBuildingService.serializeBuildings() },
+          });
+          this.broadcast({
+            type: 's:ranch_animals_updated',
+            payload: { ranchAnimals: this.livestockService.serializeAnimals() },
+          });
+          this.broadcast({
+            type: 's:ranch_animals_motion',
+            payload: { states: nextStates, serverTime: now },
+          });
+        }
+        break;
+      }
+
+      case 'c:assign_ranch_animal': {
+        const playerId = this.sockets.get(ws);
+        if (!playerId) return;
+        const result = await this.livestockService.assignAnimalToBuildingAtomic({
+          txId: msg.payload?.txId,
+          animalId: msg.payload?.animalId,
+          buildingId: msg.payload?.buildingId ?? null,
+          actorUid: playerId,
+          ranchBuildingService: this.ranchBuildingService,
+          persist: async (ranchAnimals) => {
+            await this.state.storage.put('ranchAnimals', ranchAnimals);
+          },
+        });
+        ws.send(JSON.stringify({ type: 's:ranch_animal_assign_result', payload: result }));
+        if (result.ok) {
+          const now = Date.now();
+          this.ranchAnimalSimulation.syncEntities({
+            animals: this.livestockService.getAllOwnedAnimals(),
+            buildings: Object.values(this.ranchBuildingService.serializeBuildings()),
+            serverMap: this.serverMap,
+            nowMs: now,
+          });
+          const nextStates = this.ranchAnimalSimulation.serializeStates();
+          void this.state.storage.put('ranchAnimalStates', nextStates);
+          this.broadcast({
+            type: 's:ranch_animals_updated',
+            payload: { animal: result.animal, ranchAnimals: this.livestockService.serializeAnimals() },
+          });
+          this.broadcast({
+            type: 's:ranch_animals_motion',
+            payload: { states: nextStates, serverTime: now },
+          });
+        }
+        break;
+      }
+
+      case 'c:buy_ranch_feed': {
+        const playerId = this.sockets.get(ws);
+        if (!playerId) return;
+        const rate = this.rateLimiter.check(`buy_ranch_feed:${playerId}`, 30, 60000);
+        if (!rate.allowed) {
+          ws.send(JSON.stringify({
+            type: 's:ranch_feed_purchase_result',
+            payload: {
+              ok: false,
+              itemId: typeof msg.payload?.itemId === 'string' ? msg.payload.itemId : '',
+              quantity: Number(msg.payload?.quantity) || 0,
+              code: 'RATE_LIMITED',
+              message: 'တောင်းဆိုမှု များပြားနေပါသည် (ခဏစောင့်ပါ)',
+              remainingGold: this.farmLedger.getPlayerGold(playerId),
+            },
+          }));
+          return;
+        }
+        const result = await this.livestockCareService.buyFeedAtomic({
+          txId: msg.payload?.txId,
+          itemId: msg.payload?.itemId,
+          quantity: msg.payload?.quantity,
+          buyerUid: playerId,
+          farmLedger: this.farmLedger,
+          persistEconomy: async (economy) => {
+            await Promise.all([
+              this.state.storage.put('playerGoldBalances', economy.goldBalances),
+              this.state.storage.put('playerInventories', economy.inventories),
+            ]);
+          },
+        });
+        ws.send(JSON.stringify({
+          type: 's:ranch_feed_purchase_result',
+          payload: result,
+        }));
+        if (result.ok && !result.deduplicated && isLivestockFeedItemId(result.itemId)) {
+          const feedNow = Date.now();
+          const feedClock = getServerWorldClockSnapshot(feedNow);
+          const actualGoldPaid = getFeedUnitPrice(result.itemId) * result.quantity;
+          const nextLedger = this.ranchEconomyService.recordFeedPurchase({
+            ownerId: playerId,
+            feedItemId: result.itemId,
+            quantity: result.quantity,
+            goldPaid: actualGoldPaid,
+            gameDay: feedClock.dayNumber,
+            nowMs: feedNow,
+            txId: result.txId,
+          });
+          await this.state.storage.put(
+            RANCH_ECONOMY_LEDGER_KEY,
+            this.ranchEconomyService.serializeEconomyLedgers()
+          );
+          ws.send(JSON.stringify({
+            type: 's:ranch_economy_updated',
+            payload: {
+              ranchProductStorage: this.ranchEconomyService.serializeProductStorage(),
+              ranchEconomyLedger: nextLedger,
+              currentGameDay: feedClock.dayNumber,
+            },
+          }));
+        }
+        break;
+      }
+
+      case 'c:feed_ranch_animals': {
+        const playerId = this.sockets.get(ws);
+        if (!playerId) return;
+        const rate = this.rateLimiter.check(`feed_ranch:${playerId}`, 40, 60000);
+        const now = Date.now();
+        const clock = getServerWorldClockSnapshot(now);
+        if (!rate.allowed) {
+          ws.send(JSON.stringify({
+            type: 's:ranch_feed_result',
+            payload: {
+              ok: false,
+              code: 'RATE_LIMITED',
+              message: 'တောင်းဆိုမှု များပြားနေပါသည် (ခဏစောင့်ပါ)',
+              fedAnimalIds: [],
+              skippedAnimalIds: [],
+              feedConsumed: {},
+              currentGameDay: clock.dayNumber,
+            },
+          }));
+          return;
+        }
+        await this.syncRanchGameDay(now, clock, true);
+        const result = await this.livestockCareService.feedAnimalsAtomic({
+          txId: msg.payload?.txId,
+          actorUid: playerId,
+          animalIds: msg.payload?.animalIds,
+          ranchPlotId: msg.payload?.ranchPlotId,
+          buildingId: msg.payload?.buildingId,
+          currentGameDay: clock.dayNumber,
+          nowMs: now,
+          farmLedger: this.farmLedger,
+          livestockService: this.livestockService,
+          ranchLandService: this.ranchLandService,
+          persist: async ({ economy, ranchAnimals }) => {
+            await Promise.all([
+              this.state.storage.put('playerInventories', economy.inventories),
+              this.state.storage.put('ranchAnimals', ranchAnimals),
+            ]);
+          },
+        });
+        ws.send(JSON.stringify({
+          type: 's:ranch_feed_result',
+          payload: result,
+        }));
+        if (result.ok) {
+          this.broadcast({
+            type: 's:ranch_animals_updated',
+            payload: {
+              ranchAnimals: this.livestockService.serializeAnimals(),
+            },
+          });
+        }
+        break;
+      }
+
+      case 'c:start_ranch_breeding': {
+        const playerId = this.sockets.get(ws);
+        if (!playerId) return;
+        const rate = this.rateLimiter.check(`start_breeding:${playerId}`, 20, 60000);
+        if (!rate.allowed) {
+          ws.send(JSON.stringify({
+            type: 's:ranch_breeding_result',
+            payload: {
+              ok: false,
+              code: 'RATE_LIMITED',
+              message: 'တောင်းဆိုမှု များပြားနေပါသည် (ခဏစောင့်ပါ)',
+              remainingGold: this.farmLedger.getPlayerGold(playerId),
+            },
+          }));
+          return;
+        }
+        const now = Date.now();
+        const clock = getServerWorldClockSnapshot(now);
+        await this.syncRanchGameDay(now, clock, true);
+        const player = this.players.get(playerId);
+        const result = await this.livestockCareService.startBreedingAtomic({
+          txId: msg.payload?.txId,
+          actorUid: playerId,
+          actorName: player?.playerName || 'Settler',
+          maleAnimalId: msg.payload?.maleAnimalId,
+          femaleAnimalId: msg.payload?.femaleAnimalId,
+          currentGameDay: clock.dayNumber,
+          nowMs: now,
+          farmLedger: this.farmLedger,
+          livestockService: this.livestockService,
+          ranchLandService: this.ranchLandService,
+          persist: async ({ goldBalances, ranchAnimals, ranchBreedingJobs }) => {
+            await Promise.all([
+              this.state.storage.put('playerGoldBalances', goldBalances),
+              this.state.storage.put('ranchAnimals', ranchAnimals),
+              this.state.storage.put(RANCH_BREEDING_STORAGE_KEY, ranchBreedingJobs),
+            ]);
+          },
+        });
+        ws.send(JSON.stringify({
+          type: 's:ranch_breeding_result',
+          payload: result,
+        }));
+        if (result.ok) {
+          this.broadcast({
+            type: 's:ranch_animals_updated',
+            payload: { ranchAnimals: this.livestockService.serializeAnimals() },
+          });
+          this.broadcast({
+            type: 's:ranch_care_updated',
+            payload: {
+              ranchBreedingJobs: this.livestockCareService.serializeBreedingJobs(),
+              ranchCareState: this.livestockCareService.serializeCareState(),
+              currentGameDay: clock.dayNumber,
+            },
+          });
+        }
+        break;
+      }
+
+      case 'c:collect_ranch_products': {
+        const playerId = this.sockets.get(ws);
+        if (!playerId) return;
+        const rate = this.rateLimiter.check(`collect_ranch:${playerId}`, 30, 60000);
+        if (!rate.allowed) {
+          ws.send(JSON.stringify({
+            type: 's:ranch_collect_result',
+            payload: {
+              ok: false,
+              buildingId: typeof msg.payload?.buildingId === 'string' ? msg.payload.buildingId : '',
+              collectedQty: 0,
+              remainingPending: 0,
+              code: 'RATE_LIMITED',
+              message: 'တောင်းဆိုမှု များပြားနေပါသည် (ခဏစောင့်ပါ)',
+            },
+          }));
+          return;
+        }
+        const now = Date.now();
+        const clock = getServerWorldClockSnapshot(now);
+        await this.syncRanchGameDay(now, clock, true);
+        const result = await this.ranchEconomyService.collectProductsAtomic({
+          txId: msg.payload?.txId,
+          actorUid: playerId,
+          buildingId: msg.payload?.buildingId,
+          currentGameDay: clock.dayNumber,
+          nowMs: now,
+          ranchBuildingService: this.ranchBuildingService,
+          economyLedger: this.farmLedger,
+          persistAll: async ({ economy, ranchProductStorage, ranchEconomyLedgers }) => {
+            await Promise.all([
+              this.state.storage.put('playerInventories', economy.inventories),
+              this.state.storage.put(RANCH_PRODUCT_STORAGE_KEY, ranchProductStorage),
+              this.state.storage.put(RANCH_ECONOMY_LEDGER_KEY, ranchEconomyLedgers),
+            ]);
+          },
+        });
+        ws.send(JSON.stringify({
+          type: 's:ranch_collect_result',
+          payload: result,
+        }));
+        if (result.ok) {
+          this.broadcast({
+            type: 's:ranch_economy_updated',
+            payload: {
+              ranchProductStorage: this.ranchEconomyService.serializeProductStorage(),
+              currentGameDay: clock.dayNumber,
+            },
+          });
+        }
+        break;
+      }
+
+      case 'c:sell_ranch_products': {
+        const playerId = this.sockets.get(ws);
+        if (!playerId) return;
+        const rate = this.rateLimiter.check(`sell_ranch_prod:${playerId}`, 30, 60000);
+        if (!rate.allowed) {
+          ws.send(JSON.stringify({
+            type: 's:ranch_product_sale_result',
+            payload: {
+              ok: false,
+              productId: typeof msg.payload?.productId === 'string' ? msg.payload.productId : '',
+              source: msg.payload?.source === 'storage' ? 'storage' : 'inventory',
+              soldQty: 0,
+              unitPrice: 0,
+              goldEarned: 0,
+              code: 'RATE_LIMITED',
+              message: 'တောင်းဆိုမှု များပြားနေပါသည် (ခဏစောင့်ပါ)',
+            },
+          }));
+          return;
+        }
+        const now = Date.now();
+        const clock = getServerWorldClockSnapshot(now);
+        const result = await this.ranchEconomyService.sellProductsAtomic({
+          txId: msg.payload?.txId,
+          actorUid: playerId,
+          productId: msg.payload?.productId,
+          source: msg.payload?.source,
+          buildingId: msg.payload?.buildingId,
+          quantity: msg.payload?.quantity,
+          sellAll: msg.payload?.sellAll,
+          currentGameDay: clock.dayNumber,
+          nowMs: now,
+          ranchBuildingService: this.ranchBuildingService,
+          economyLedger: this.farmLedger,
+          persistAll: async ({ economy, ranchProductStorage, ranchEconomyLedgers }) => {
+            await Promise.all([
+              this.state.storage.put('playerGoldBalances', economy.goldBalances),
+              this.state.storage.put('playerInventories', economy.inventories),
+              this.state.storage.put(RANCH_PRODUCT_STORAGE_KEY, ranchProductStorage),
+              this.state.storage.put(RANCH_ECONOMY_LEDGER_KEY, ranchEconomyLedgers),
+            ]);
+          },
+        });
+        ws.send(JSON.stringify({
+          type: 's:ranch_product_sale_result',
+          payload: result,
+        }));
+        if (result.ok && result.source === 'storage') {
+          this.broadcast({
+            type: 's:ranch_economy_updated',
+            payload: {
+              ranchProductStorage: this.ranchEconomyService.serializeProductStorage(),
+              currentGameDay: clock.dayNumber,
+            },
+          });
+        }
+        break;
+      }
+
+      case 'c:sell_live_animal': {
+        const playerId = this.sockets.get(ws);
+        if (!playerId) return;
+        const rate = this.rateLimiter.check(`sell_animal:${playerId}`, 20, 60000);
+        if (!rate.allowed) {
+          ws.send(JSON.stringify({
+            type: 's:ranch_animal_sale_result',
+            payload: {
+              ok: false,
+              animalId: typeof msg.payload?.animalId === 'string' ? msg.payload.animalId : '',
+              saleCategory: 'live_animal_sale',
+              goldEarned: 0,
+              code: 'RATE_LIMITED',
+              message: 'တောင်းဆိုမှု များပြားနေပါသည် (ခဏစောင့်ပါ)',
+            },
+          }));
+          return;
+        }
+        const now = Date.now();
+        const clock = getServerWorldClockSnapshot(now);
+        const result = await this.ranchEconomyService.sellLiveAnimalAtomic({
+          txId: msg.payload?.txId,
+          actorUid: playerId,
+          animalId: msg.payload?.animalId,
+          currentGameDay: clock.dayNumber,
+          nowMs: now,
+          livestockService: this.livestockService,
+          livestockCareService: this.livestockCareService,
+          economyLedger: this.farmLedger,
+          persistAll: async ({ economy, ranchAnimals, ranchEconomyLedgers }) => {
+            await Promise.all([
+              this.state.storage.put('playerGoldBalances', economy.goldBalances),
+              this.state.storage.put('ranchAnimals', ranchAnimals),
+              this.state.storage.put(RANCH_ECONOMY_LEDGER_KEY, ranchEconomyLedgers),
+            ]);
+          },
+        });
+        ws.send(JSON.stringify({
+          type: 's:ranch_animal_sale_result',
+          payload: result,
+        }));
+        if (result.ok) {
+          this.ranchAnimalSimulation.syncEntities({
+            animals: this.livestockService.getAllOwnedAnimals(),
+            buildings: Object.values(this.ranchBuildingService.serializeBuildings()),
+            serverMap: this.serverMap,
+            nowMs: now,
+          });
+          const nextStates = this.ranchAnimalSimulation.serializeStates();
+          await this.state.storage.put('ranchAnimalStates', nextStates);
+          this.broadcast({
+            type: 's:ranch_animals_updated',
+            payload: { ranchAnimals: this.livestockService.serializeAnimals() },
+          });
+          this.broadcast({
+            type: 's:ranch_animals_motion',
+            payload: { states: nextStates, serverTime: now },
           });
         }
         break;
@@ -4505,6 +5217,30 @@ export class GameRoomDO {
               payload: { landParcels: nextParcels },
             });
           }
+          if (this.ranchLandService.updateOwnerDisplayName(playerId, renameRes.playerName)) {
+            const nextRanchPlots = this.ranchLandService.serializePlots();
+            void this.state.storage.put('ranchPlotOwners', nextRanchPlots);
+            this.broadcast({
+              type: 's:ranch_plots_updated',
+              payload: { ranchPlots: nextRanchPlots },
+            });
+          }
+          if (this.livestockService.updateOwnerDisplayName(playerId, renameRes.playerName)) {
+            const nextRanchAnimals = this.livestockService.serializeAnimals();
+            void this.state.storage.put('ranchAnimals', nextRanchAnimals);
+            this.broadcast({
+              type: 's:ranch_animals_updated',
+              payload: { ranchAnimals: nextRanchAnimals },
+            });
+          }
+          if (this.ranchBuildingService.updateOwnerDisplayName(playerId, renameRes.playerName)) {
+            const nextRanchBuildings = this.ranchBuildingService.serializeBuildings();
+            void this.state.storage.put('ranchBuildings', nextRanchBuildings);
+            this.broadcast({
+              type: 's:ranch_buildings_updated',
+              payload: { ranchBuildings: nextRanchBuildings },
+            });
+          }
           if (buildingsUpdated) {
             void this.state.storage.put('placedBuildings', this.placedBuildings);
           }
@@ -5520,10 +6256,92 @@ export class GameRoomDO {
     }
   }
 
+  private async syncRanchGameDay(
+    now: number,
+    clock: ReturnType<typeof getServerWorldClockSnapshot>,
+    broadcastUpdates: boolean
+  ): Promise<void> {
+    const res = this.livestockCareService.processGameDayAdvance({
+      currentGameDay: clock.dayNumber,
+      nowMs: now,
+      livestockService: this.livestockService,
+      ranchBuildingService: this.ranchBuildingService,
+      ranchEconomyService: this.ranchEconomyService,
+    });
+    this.lastRanchGameDayChecked = clock.dayNumber;
+    if (!res.changed && !res.productionChanged) return;
+
+    const saves: Promise<unknown>[] = [
+      this.state.storage.put('ranchAnimals', res.ranchAnimals),
+      this.state.storage.put(RANCH_BREEDING_STORAGE_KEY, res.ranchBreedingJobs),
+      this.state.storage.put(RANCH_CARE_STATE_STORAGE_KEY, res.ranchCareState),
+    ];
+    if (res.productionChanged && res.ranchProductStorage && res.ranchEconomyLedgers) {
+      saves.push(
+        this.state.storage.put(RANCH_PRODUCT_STORAGE_KEY, res.ranchProductStorage),
+        this.state.storage.put(RANCH_ECONOMY_LEDGER_KEY, res.ranchEconomyLedgers)
+      );
+    }
+    await Promise.all(saves);
+
+    if (res.bornOffspring.length > 0) {
+      this.ranchAnimalSimulation.syncEntities({
+        animals: this.livestockService.getAllOwnedAnimals(),
+        buildings: Object.values(this.ranchBuildingService.serializeBuildings()),
+        serverMap: this.serverMap,
+        nowMs: now,
+      });
+      const nextStates = this.ranchAnimalSimulation.serializeStates();
+      void this.state.storage.put('ranchAnimalStates', nextStates);
+      if (broadcastUpdates && this.players.size > 0) {
+        this.broadcast({
+          type: 's:ranch_animals_motion',
+          payload: { states: nextStates, serverTime: now },
+        });
+      }
+    }
+
+    if (broadcastUpdates && this.players.size > 0) {
+      this.broadcast({
+        type: 's:ranch_animals_updated',
+        payload: { ranchAnimals: res.ranchAnimals },
+      });
+      this.broadcast({
+        type: 's:ranch_care_updated',
+        payload: {
+          ranchBreedingJobs: res.ranchBreedingJobs,
+          ranchCareState: res.ranchCareState,
+          currentGameDay: clock.dayNumber,
+          bornOffspringIds: res.bornOffspring.map((a) => a.animalId),
+        },
+      });
+      if (res.productionChanged) {
+        const storageSnap = this.ranchEconomyService.serializeProductStorage();
+        for (const [sock, uid] of this.sockets.entries()) {
+          if (sock.readyState === 1) {
+            sock.send(JSON.stringify({
+              type: 's:ranch_economy_updated',
+              payload: {
+                ranchProductStorage: storageSnap,
+                ranchEconomyLedger: this.ranchEconomyService.getPlayerLedger(uid),
+                currentGameDay: clock.dayNumber,
+              },
+            }));
+          }
+        }
+      }
+    }
+  }
+
   private tickWorldSystems(): void {
     const now = Date.now();
     this.deliverVoiceMessages(this.voiceSignaling.reconcileExpiredCalls(now));
     const clock = getServerWorldClockSnapshot(now);
+
+    if (clock.dayNumber > this.lastRanchGameDayChecked) {
+      this.lastRanchGameDayChecked = clock.dayNumber;
+      void this.syncRanchGameDay(now, clock, true);
+    }
 
     const rainWater = applyRainyDayWatering({
       owners: this.farmLedger.serializeOwners(),
@@ -5588,6 +6406,32 @@ export class GameRoomDO {
           wildlife: this.wildlifeAuthority.getWildlifeSnapshot(),
         },
       });
+    }
+
+    // Step 88: Server-authoritative living ranch animal simulation (throttled broadcast & lazy persist)
+    if (now - this.lastRanchAnimalTickAt >= 750) {
+      const dtMs = this.lastRanchAnimalTickAt > 0 ? now - this.lastRanchAnimalTickAt : 750;
+      this.lastRanchAnimalTickAt = now;
+      const ranchMotion = this.ranchAnimalSimulation.tick({
+        dtMs,
+        nowMs: now,
+        buildings: Object.values(this.ranchBuildingService.serializeBuildings()),
+        serverMap: this.serverMap,
+      });
+      if (ranchMotion.changed && now - this.lastRanchAnimalBroadcastAt >= 1400) {
+        this.lastRanchAnimalBroadcastAt = now;
+        this.broadcast({
+          type: 's:ranch_animals_motion',
+          payload: {
+            states: ranchMotion.states,
+            serverTime: now,
+          },
+        });
+        if (now - this.lastRanchAnimalPersistAt >= 20000) {
+          this.lastRanchAnimalPersistAt = now;
+          void this.state.storage.put('ranchAnimalStates', ranchMotion.states);
+        }
+      }
     }
 
     const clockPhaseKey = `${clock.season}:${clock.phase}:${clock.weather}:${clock.isNight}`;

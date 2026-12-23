@@ -20,18 +20,19 @@ import {
 } from './types';
 import { CROP_CATALOG_LIST } from './farming/cropCatalog';
 import { NATURE_PARK_BOUNDS } from './data/NatureParkConfig';
+import { NORTHERN_HIGHLANDS_BOUNDS, NORTHERN_RANCH_BOUNDS } from './data/NorthernRanchConfig';
 import { INTERIOR_FURNITURE_CATALOG, INTERIOR_FURNITURE_TYPES } from './data/HouseInteriorCatalog';
 
 export const MAP_CONFIG = {
   MIN_X: -64,
   MAX_X: 119,
-  MIN_Y: 0,
+  MIN_Y: -68,
   MAX_Y: 184,
   WIDTH: 184, // tx: -64..119 (Westward Expansion preserving -32..119)
-  HEIGHT: 185, // ty: 0..184 (Southward Expansion preserving 0..119 & Silverbrook Creek)
+  HEIGHT: 253, // ty: -68..184 (Step 85 Northward Expansion preserving 0..184 & Silverbrook Creek)
   TILE_WIDTH: 64,
   TILE_HEIGHT: 32,
-  ORIGIN_X: 256 * 32, // Horizontal offset keeping all tiles (-64..119, 0..184) at positive X
+  ORIGIN_X: 256 * 32, // Horizontal offset keeping all tiles (-64..119, -68..184) at positive X
   ORIGIN_Y: 100,
 };
 
@@ -1407,6 +1408,56 @@ export const ITEMS: Record<ItemId, ItemDefinition> = {
     buyPrice: 12,
     maxStack: 99,
   },
+  chicken_feed: {
+    id: 'chicken_feed',
+    name: 'ကြက်စာ (Chicken Feed)',
+    category: 'resource',
+    description: 'မွေးမြူရေးကြက်များအတွက် အာဟာရပြည့် ကြက်စာ။ တစ်ကောင်လျှင် တစ်နေ့ ၁ ထုပ် အသုံးပြုသည်။',
+    icon: '🌾',
+    sellPrice: 5,
+    buyPrice: 10,
+    maxStack: 99,
+  },
+  pig_feed: {
+    id: 'pig_feed',
+    name: 'ဝက်စာ (Pig Feed)',
+    category: 'resource',
+    description: 'မွေးမြူရေးဝက်များအတွက် ဖွံ့ဖြိုးစေသော ဝက်စာ။ တစ်ကောင်လျှင် တစ်နေ့ ၁ ထုပ် အသုံးပြုသည်။',
+    icon: '🥔',
+    sellPrice: 30,
+    buyPrice: 60,
+    maxStack: 99,
+  },
+  cow_feed: {
+    id: 'cow_feed',
+    name: 'နွားစာ (Cow Feed)',
+    category: 'resource',
+    description: 'မွေးမြူရေးနွားများအတွက် မြက်ခြောက်နှင့် အာဟာရစာ။ တစ်ကောင်လျှင် တစ်နေ့ ၁ ထုပ် အသုံးပြုသည်။',
+    icon: '🌿',
+    sellPrice: 42,
+    buyPrice: 85,
+    maxStack: 99,
+  },
+  egg: {
+    id: 'egg',
+    name: 'ကြက်ဥ (Fresh Egg)',
+    category: 'food',
+    description: 'ကြက်ခြံမှ လတ်ဆတ်စွာ ရရှိသော မွေးမြူရေးကြက်ဥ။ တစ်လုံးလျှင် ၂၅ Gold ဖြင့် ရောင်းချနိုင်သည်။',
+    icon: '🥚',
+    sellPrice: 25,
+    buyPrice: 0,
+    maxStack: 99,
+  },
+  milk: {
+    id: 'milk',
+    name: 'နွားနို့ (Fresh Milk)',
+    category: 'food',
+    description: 'နွားတင်းကုပ်မှ လတ်ဆတ်စွာ ရရှိသော နွားနို့ဘူး။ တစ်ဘူးလျှင် ၁၅၀ Gold ဖြင့် ရောင်းချနိုင်သည်။',
+    icon: '🥛',
+    sellPrice: 150,
+    buyPrice: 0,
+    maxStack: 99,
+  },
   ...(Object.fromEntries(
     INTERIOR_FURNITURE_TYPES.map((furnType) => {
       const spec = INTERIOR_FURNITURE_CATALOG[furnType];
@@ -1932,6 +1983,26 @@ export const ZONES: ZoneDefinition[] = [
     color: '#16a34a',
   },
   {
+    id: 'northern_ranch',
+    name: NORTHERN_RANCH_BOUNDS.name,
+    description: 'သစ်တောလမ်းများကို ဖြတ်သန်းရောက်ရှိနိုင်သော ကျယ်ဝန်းသည့် မြောက်ဘက် စားကျက်မြက်ခင်းပြင်နှင့် အနာဂတ်မွေးမြူရေးဇုန်။',
+    minX: NORTHERN_RANCH_BOUNDS.minX,
+    minY: NORTHERN_RANCH_BOUNDS.minY,
+    maxX: NORTHERN_RANCH_BOUNDS.maxX,
+    maxY: NORTHERN_RANCH_BOUNDS.maxY,
+    color: '#84cc16',
+  },
+  {
+    id: 'northern_highlands',
+    name: NORTHERN_HIGHLANDS_BOUNDS.name,
+    description: 'မွေးမြူရေးဇုန်အလွန် မြောက်ဘက်အစွန်ရှိ သစ်တောနယ်နိမိတ်၊ ကျောက်တောင်နှင့် တောင်တန်းကြီးများ။',
+    minX: NORTHERN_HIGHLANDS_BOUNDS.minX,
+    minY: NORTHERN_HIGHLANDS_BOUNDS.minY,
+    maxX: NORTHERN_HIGHLANDS_BOUNDS.maxX,
+    maxY: NORTHERN_HIGHLANDS_BOUNDS.maxY,
+    color: '#166534',
+  },
+  {
     id: 'gathering_area',
     name: 'ကျောက်တောင်နှင့် ဆင်ခြေဖုံး (Quarry & Outskirts)',
     description: 'ကျောက်တုံးများနှင့် သဘာဝသယံဇာတများ ကြွယ်ဝသည့် ကျောက်တောင်ဆင်ခြေဖုံး နယ်မြေ။',
@@ -2076,6 +2147,39 @@ export const ZONE_SIGNPOSTS: ZoneSignpostDef[] = [
     color: '#34d399',
     facing: 'right',
     hint: 'တောင်ဘက်သို့: ကစားကွင်း (ဒန်း/စီးဆော/လျှောစီး)၊ ပန်းခြံနှင့် အပန်းဖြေကန်',
+  },
+  {
+    id: 'sign_northern_ranch_west',
+    zoneId: 'northern_ranch',
+    tileX: 34,
+    tileY: 6,
+    label: '🌾 မြောက်ဘက် မွေးမြူရေးဇုန် (Northern Ranch Zone)',
+    shortLabel: 'Northern Ranch',
+    color: '#a3e635',
+    facing: 'left',
+    hint: 'မြို့လယ်မှ သစ်တောလမ်းအတိုင်း မြောက်ဘက် မွေးမြူရေးမြက်ခင်းပြင်သို့',
+  },
+  {
+    id: 'sign_northern_ranch_central',
+    zoneId: 'northern_ranch',
+    tileX: 59,
+    tileY: 6,
+    label: '🌿 အခြေချရပ်ကွက်-မွေးမြူရေးဇုန် လမ်း (Forest Trail)',
+    shortLabel: 'Ranch Entrance',
+    color: '#bef264',
+    facing: 'left',
+    hint: 'အခြေချရပ်ကွက်ဘေး သစ်တောလမ်းမှ မွေးမြူရေးဇုန်သို့',
+  },
+  {
+    id: 'sign_northern_ranch_east',
+    zoneId: 'northern_ranch',
+    tileX: 93,
+    tileY: 6,
+    label: '🌲 အရှေ့ဘက် သစ်တောဝင်ပေါက် (East Forest Route)',
+    shortLabel: 'East Ranch Trail',
+    color: '#86efac',
+    facing: 'left',
+    hint: 'Emerald Glade Lake အရှေ့ဘက်သစ်တောလမ်းမှ မွေးမြူရေးဇုန်သို့',
   },
 ];
 

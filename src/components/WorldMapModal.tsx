@@ -8,10 +8,19 @@ import { Compass, RotateCcw, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { FARM_PLOTS, TOWN_PROTECTED_BOUNDS, WORLD_COMPASS, ZONE_SIGNPOSTS } from '../game/constants';
 import { HOMESTEAD_PARCELS, isLegacyProtectedRecord } from '../game/data/HomesteadParcels';
 import { isTileInNaturePark, NATURE_PARK_BOUNDS } from '../game/data/NatureParkConfig';
+import {
+  isTileInForestTransitionZone,
+  isTileInNorthernRanchZone,
+  isTileInOuterMountainZone,
+  isTileInRanchReservedArea,
+  NORTHERN_RANCH_BOUNDS,
+} from '../game/data/NorthernRanchConfig';
+import { RANCH_PLOTS, getRanchPlotOrganicBoundaryPoints } from '../game/data/RanchPlots';
+import { LIVESTOCK_MERCHANTS } from '../game/data/LivestockEconomy';
 import { isFenceBuildingType } from '../game/systems/FenceTopology';
 import { isDecorativePathType } from '../game/systems/PathTopology';
 import { MapSystem } from '../game/systems/MapSystem';
-import { FarmPlotOwnersMap, LandParcelsMap, PlacedBuilding, ResourceNode } from '../game/types';
+import { FarmPlotOwnersMap, LandParcelsMap, PlacedBuilding, RanchPlotsMap, ResourceNode } from '../game/types';
 import { UI_THEME } from './uiTheme';
 
 interface WorldMapModalProps {
@@ -21,6 +30,7 @@ interface WorldMapModalProps {
   placedBuildings?: PlacedBuilding[];
   farmPlotOwners?: FarmPlotOwnersMap;
   landParcels?: LandParcelsMap;
+  ranchPlots?: RanchPlotsMap;
   currentUserId?: string;
   resourceNodes?: ResourceNode[];
   onlinePlayers?: Array<{ id: string; name: string; tileX: number; tileY: number }>;
@@ -34,6 +44,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
   placedBuildings = [],
   farmPlotOwners = {},
   landParcels = {},
+  ranchPlots = {},
   currentUserId,
   resourceNodes = [],
   onlinePlayers = [],
@@ -67,7 +78,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const scale = 3; // Crisp logical pixel buffer aligned with 184x185 world
+    const scale = 3; // Crisp logical pixel buffer aligned with expanded 184x253 world
     canvas.width = mapW * scale;
     canvas.height = mapH * scale;
     ctx.imageSmoothingEnabled = false;
@@ -84,6 +95,16 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
         if (tile === 'grass') {
           if (isTileInNaturePark(tx, ty)) {
             col = Math.abs(tx + ty) % 2 === 0 ? '#22c55e' : '#16a34a';
+          } else if (isTileInNorthernRanchZone(tx, ty)) {
+            if (isTileInRanchReservedArea(tx, ty)) {
+              col = Math.abs(tx + ty) % 2 === 0 ? '#8eb844' : '#82aa3d';
+            } else {
+              col = Math.abs(tx + ty) % 2 === 0 ? '#6f9c3a' : '#638e33';
+            }
+          } else if (isTileInOuterMountainZone(tx, ty)) {
+            col = Math.abs(tx + ty) % 2 === 0 ? '#4d5b49' : '#445041';
+          } else if (isTileInForestTransitionZone(tx, ty)) {
+            col = Math.abs(tx + ty) % 2 === 0 ? '#1b6e3c' : '#165d32';
           } else if (tx >= 10 && tx < 38 && ty >= 18 && ty < 40) {
             col = '#65a30d';
           } else if (tx >= 38 && ty < 48) {
@@ -109,7 +130,9 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
         } else if (tile === 'cobble') {
           col = '#78716c';
         } else if (tile === 'cliff') {
-          col = ty <= 4 || ty >= maxY - 2 || tx <= minX + 2 ? '#44403c' : '#57534e';
+          col = ty <= minY + 4 || ty >= maxY - 2 || tx <= minX + 2 || (ty <= 2 && tx >= maxX - 2)
+            ? '#44403c'
+            : '#57534e';
         } else if (tile === 'farmland') {
           col = '#784421';
         } else if (tile === 'bridge') {
@@ -156,6 +179,56 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
       (NATURE_PARK_BOUNDS.maxY - NATURE_PARK_BOUNDS.minY + 1) * scale
     );
     ctx.setLineDash([]);
+
+    // Step 85/86: Northern Ranch Zone outer frame & live organic plot ownership outlines
+    ctx.strokeStyle = 'rgba(163, 230, 53, 0.72)';
+    ctx.lineWidth = 1.3;
+    ctx.setLineDash([5, 4]);
+    ctx.strokeRect(
+      cxOf(NORTHERN_RANCH_BOUNDS.minX),
+      cyOf(NORTHERN_RANCH_BOUNDS.minY),
+      (NORTHERN_RANCH_BOUNDS.maxX - NORTHERN_RANCH_BOUNDS.minX + 1) * scale,
+      (NORTHERN_RANCH_BOUNDS.maxY - NORTHERN_RANCH_BOUNDS.minY + 1) * scale
+    );
+    ctx.setLineDash([]);
+    for (const plot of RANCH_PLOTS) {
+      const owner = ranchPlots[plot.id];
+      const isOwned = Boolean(owner && owner.status === 'owned');
+      const isMine = Boolean(isOwned && currentUserId && owner?.ownerId === currentUserId);
+      const pts = getRanchPlotOrganicBoundaryPoints(plot, 28);
+      if (pts.length < 3) continue;
+
+      ctx.beginPath();
+      ctx.moveTo(cxOf(pts[0].tx), cyOf(pts[0].ty));
+      for (let i = 1; i < pts.length; i++) {
+        ctx.lineTo(cxOf(pts[i].tx), cyOf(pts[i].ty));
+      }
+      ctx.closePath();
+      ctx.fillStyle = isMine
+        ? 'rgba(34, 197, 94, 0.24)'
+        : isOwned
+        ? 'rgba(56, 189, 248, 0.22)'
+        : 'rgba(245, 158, 11, 0.08)';
+      ctx.fill();
+      ctx.strokeStyle = isMine ? '#22c55e' : isOwned ? '#38bdf8' : 'rgba(245, 158, 11, 0.78)';
+      ctx.lineWidth = isOwned ? 1.6 : 1.05;
+      ctx.setLineDash(isOwned ? [] : [2, 2]);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+
+    // Step 87: Northern Ranch Zone Livestock Merchant Pins
+    for (const merchant of LIVESTOCK_MERCHANTS) {
+      const mx = cxOf(merchant.tileX);
+      const my = cyOf(merchant.tileY);
+      ctx.beginPath();
+      ctx.arc(mx, my, 3.2, 0, Math.PI * 2);
+      ctx.fillStyle = merchant.accentColor;
+      ctx.fill();
+      ctx.strokeStyle = '#fef3c7';
+      ctx.lineWidth = 1.0;
+      ctx.stroke();
+    }
 
     // Homestead Land Ownership Parcels
     for (const parcel of HOMESTEAD_PARCELS) {
@@ -261,6 +334,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
     placedBuildings,
     farmPlotOwners,
     landParcels,
+    ranchPlots,
     currentUserId,
     resourceNodes,
     onlinePlayers,
@@ -484,6 +558,24 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                   </div>
 
                   {/* Zone Overlays */}
+                  <span
+                    style={{ left: `${toPctX(42)}%`, top: `${toPctY(-54)}%` }}
+                    className="absolute -translate-x-1/2 text-[7.5px] font-bold text-stone-200 bg-stone-950/85 px-1 rounded pointer-events-none whitespace-nowrap"
+                  >
+                    မြောက်ဘက် တောင်တန်းကြီး ⛰️
+                  </span>
+                  <span
+                    style={{ left: `${toPctX(62)}%`, top: `${toPctY(-20)}%` }}
+                    className="absolute -translate-x-1/2 text-[7.5px] font-bold text-lime-200 bg-stone-950/80 px-1 rounded pointer-events-none whitespace-nowrap"
+                  >
+                    မြောက်ဘက် မွေးမြူရေးဇုန်
+                  </span>
+                  <span
+                    style={{ left: `${toPctX(-22)}%`, top: `${toPctY(-39)}%` }}
+                    className="absolute -translate-x-1/2 text-[7.5px] font-bold text-emerald-200 bg-stone-950/75 px-1 rounded pointer-events-none whitespace-nowrap"
+                  >
+                    တောင်တန်းသစ်တော
+                  </span>
                   <span
                     style={{ left: `${toPctX(-40)}%`, top: `${toPctY(62)}%` }}
                     className="absolute -translate-x-1/2 text-[7.5px] font-bold text-sky-200 bg-stone-950/75 px-1 rounded pointer-events-none whitespace-nowrap"
