@@ -9,11 +9,13 @@ import { FARM_PLOTS, TOWN_PROTECTED_BOUNDS, WORLD_COMPASS, ZONE_SIGNPOSTS } from
 import { HOMESTEAD_PARCELS, isLegacyProtectedRecord } from '../game/data/HomesteadParcels';
 import { isTileInNaturePark, NATURE_PARK_BOUNDS } from '../game/data/NatureParkConfig';
 import {
+  isTileInAnyRanchArea,
   isTileInForestTransitionZone,
   isTileInNorthernRanchZone,
   isTileInOuterMountainZone,
-  isTileInRanchReservedArea,
+  isTileInWestRanchExpansionZone,
   NORTHERN_RANCH_BOUNDS,
+  RANCH_EXPANSION_WEST_BOUNDS,
 } from '../game/data/NorthernRanchConfig';
 import { RANCH_PLOTS, getRanchPlotOrganicBoundaryPoints } from '../game/data/RanchPlots';
 import { LIVESTOCK_MERCHANTS } from '../game/data/LivestockEconomy';
@@ -95,8 +97,8 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
         if (tile === 'grass') {
           if (isTileInNaturePark(tx, ty)) {
             col = Math.abs(tx + ty) % 2 === 0 ? '#22c55e' : '#16a34a';
-          } else if (isTileInNorthernRanchZone(tx, ty)) {
-            if (isTileInRanchReservedArea(tx, ty)) {
+          } else if (isTileInNorthernRanchZone(tx, ty) || isTileInWestRanchExpansionZone(tx, ty)) {
+            if (isTileInAnyRanchArea(tx, ty)) {
               col = Math.abs(tx + ty) % 2 === 0 ? '#8eb844' : '#82aa3d';
             } else {
               col = Math.abs(tx + ty) % 2 === 0 ? '#6f9c3a' : '#638e33';
@@ -189,6 +191,13 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
       cyOf(NORTHERN_RANCH_BOUNDS.minY),
       (NORTHERN_RANCH_BOUNDS.maxX - NORTHERN_RANCH_BOUNDS.minX + 1) * scale,
       (NORTHERN_RANCH_BOUNDS.maxY - NORTHERN_RANCH_BOUNDS.minY + 1) * scale
+    );
+    ctx.strokeStyle = 'rgba(132, 204, 22, 0.56)';
+    ctx.strokeRect(
+      cxOf(RANCH_EXPANSION_WEST_BOUNDS.minX),
+      cyOf(RANCH_EXPANSION_WEST_BOUNDS.minY),
+      (RANCH_EXPANSION_WEST_BOUNDS.maxX - RANCH_EXPANSION_WEST_BOUNDS.minX + 1) * scale,
+      (RANCH_EXPANSION_WEST_BOUNDS.maxY - RANCH_EXPANSION_WEST_BOUNDS.minY + 1) * scale
     );
     ctx.setLineDash([]);
     for (const plot of RANCH_PLOTS) {

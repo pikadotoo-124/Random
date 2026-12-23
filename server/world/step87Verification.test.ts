@@ -374,7 +374,7 @@ async function main() {
   // -------------------------------------------------------------------------
   assert.equal(CURRENT_SAVE_VERSION, 2);
   assert.equal(MAP_CONFIG.MIN_Y, -68);
-  assert.equal(RANCH_PLOTS.length, 7);
+  assert.ok(RANCH_PLOTS.length >= 22);
 
   const doStorage = new MockStorage();
   await doStorage.put('playerGoldBalances', { uid1: 10000 });

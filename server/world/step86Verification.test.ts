@@ -8,7 +8,11 @@ import WebSocket from 'ws';
 import { createServer } from '../../server';
 import { MAP_CONFIG } from '../../src/game/constants';
 import { getLandParcelById } from '../../src/game/data/HomesteadParcels';
-import { NORTHERN_RANCH_BOUNDS } from '../../src/game/data/NorthernRanchConfig';
+import {
+  NORTHERN_RANCH_BOUNDS,
+  RANCH_EXPANSION_WEST_BOUNDS,
+  RANCH_RESERVED_AREAS,
+} from '../../src/game/data/NorthernRanchConfig';
 import {
   getRanchPlotById,
   getRanchPlotOrganicBoundaryPoints,
@@ -76,7 +80,11 @@ function runCatalogAndMapIntegrityChecks() {
   assert.equal(CURRENT_SAVE_VERSION, 2, 'CURRENT_SAVE_VERSION must stay 2');
   assert.equal(MAP_CONFIG.MIN_Y, -68, 'Step 85.1 MIN_Y must remain untouched');
   assert.equal(MAP_CONFIG.HEIGHT, 253, 'Step 85.1 HEIGHT must remain untouched');
-  assert.equal(RANCH_PLOTS.length, 7, 'Must expose all 7 configured Ranch plots from Step 85.1');
+  assert.ok(RANCH_PLOTS.length >= 22, 'Must expose all 7 original Ranch plots plus Step 93 multi-player expansion plots');
+  const originalReservedIds = new Set(RANCH_RESERVED_AREAS.map((a) => a.id));
+  for (const id of originalReservedIds) {
+    assert.ok(RANCH_PLOTS.some((p) => p.id === id), `Original Step 85.1 plot preserved: ${id}`);
+  }
 
   const seenIds = new Set<string>();
   const ownerMapCheck = new Map<string, string>();
@@ -86,10 +94,13 @@ function runCatalogAndMapIntegrityChecks() {
     seenIds.add(plot.id);
     assert.ok(plot.purchasePrice > 0, `${plot.id} must have positive Gold price`);
     assert.ok(plot.tileCount > 0, `${plot.id} must have positive organic tileCount`);
-    assert.ok(plot.bounds.minX >= NORTHERN_RANCH_BOUNDS.minX, `${plot.id} minX inside Ranch bounds`);
-    assert.ok(plot.bounds.maxX <= NORTHERN_RANCH_BOUNDS.maxX, `${plot.id} maxX inside Ranch bounds`);
-    assert.ok(plot.bounds.minY >= NORTHERN_RANCH_BOUNDS.minY, `${plot.id} minY inside Ranch bounds`);
-    assert.ok(plot.bounds.maxY <= NORTHERN_RANCH_BOUNDS.maxY, `${plot.id} maxY inside Ranch bounds`);
+    const zoneBounds = originalReservedIds.has(plot.id)
+      ? NORTHERN_RANCH_BOUNDS
+      : RANCH_EXPANSION_WEST_BOUNDS;
+    assert.ok(plot.bounds.minX >= zoneBounds.minX, `${plot.id} minX inside Ranch bounds`);
+    assert.ok(plot.bounds.maxX <= zoneBounds.maxX, `${plot.id} maxX inside Ranch bounds`);
+    assert.ok(plot.bounds.minY >= zoneBounds.minY, `${plot.id} minY inside Ranch bounds`);
+    assert.ok(plot.bounds.maxY <= zoneBounds.maxY, `${plot.id} maxY inside Ranch bounds`);
 
     // Signboard tile must be walkable dry grass/dirt, never water/cliff/bridge
     const signTile = map.getTile(plot.signTile.x, plot.signTile.y);

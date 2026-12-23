@@ -12,6 +12,8 @@ import {
   NATURE_PARK_REST_PLATFORMS,
 } from '../data/NatureParkConfig';
 import {
+  isTileInAnyRanchArea,
+  isTileInAnyRanchZone,
   isTileInForestTransitionZone,
   isTileInNorthernRanchZone,
   isTileInOuterMountainZone,
@@ -671,7 +673,7 @@ export class WorldComposition {
         const isWildMeadows = tx >= -58 && tx <= 36 && ty >= 5 && ty <= 36;
         const isWesternCommons = tx >= -60 && tx <= 9 && ty >= 36 && ty <= 148;
         const isSouthFrontier = ty >= 115 && ty <= mapSystem.maxY - 4;
-        const isNorthernRanch = isTileInNorthernRanchZone(tx, ty);
+        const isNorthernRanch = isTileInAnyRanchZone(tx, ty);
         const isOuterRockyHighlands = isTileInOuterMountainZone(tx, ty) || nearCliff;
         const isNorthernHighlands = isTileInForestTransitionZone(tx, ty);
         const isQuarryNorth = isOuterRockyHighlands;
@@ -727,7 +729,7 @@ export class WorldComposition {
           }
         } else if (isNorthernRanch) {
           // Soft sunlit pasture meadow details (zero clutter inside reserved open lots)
-          const insideReserved = isTileInRanchReservedArea(tx, ty);
+          const insideReserved = isTileInAnyRanchArea(tx, ty);
           const nearTree = isNearResource(tx, ty, 1);
           if (!insideReserved && !nearRoad && nearTree && h % 100 < 10) {
             usedLandProps.add(coordKey);

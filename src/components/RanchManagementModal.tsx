@@ -22,7 +22,6 @@ import {
   Package,
   Plus,
   ShieldCheck,
-  ShoppingBag,
   Sparkles,
   Trash2,
   TrendingUp,
@@ -36,7 +35,6 @@ import {
   getFeedItemForAnimal,
   isAnimalReadyForBreeding,
   LIVESTOCK_BREEDING_RUNTIME_CONFIG,
-  LIVESTOCK_FEED_ITEM_IDS,
   resolveTargetGrowthDays,
 } from '../game/data/LivestockBreedingConfig';
 import { LIVESTOCK_ECONOMY_CONFIG } from '../game/data/LivestockEconomy';
@@ -106,10 +104,6 @@ interface RanchManagementModalProps {
     animalId: string,
     buildingId: string | null
   ) => Promise<{ ok: boolean; message: string; animal?: RanchAnimalRecord }>;
-  onBuyFeed: (
-    itemId: LivestockFeedItemId,
-    quantity: number
-  ) => Promise<{ ok: boolean; message: string }>;
   onFeedAnimals: (params: {
     animalIds?: string[];
     ranchPlotId?: string;
@@ -141,7 +135,7 @@ interface RanchManagementModalProps {
   onClose: () => void;
 }
 
-type RanchModalTab = 'shelter' | 'care' | 'feed_shop' | 'breeding' | 'products' | 'economy';
+type RanchModalTab = 'shelter' | 'care' | 'breeding' | 'products' | 'economy';
 
 const TX_TYPE_LABEL_MY: Record<RanchEconomyTransactionType, string> = {
   product_produced: 'ထွက်ကုန် ထွက်ရှိ',
@@ -162,12 +156,6 @@ const FEED_EMOJI: Record<LivestockFeedItemId, string> = {
   chicken_feed: '🌾',
   pig_feed: '🥔',
   cow_feed: '🌿',
-};
-
-const FEED_DESC_MY: Record<LivestockFeedItemId, string> = {
-  chicken_feed: 'ကြက်များ နေ့စဉ် ကြီးထွားကျန်းမာစေရန် အသုံးပြုသည်',
-  pig_feed: 'ဝက်များ နေ့စဉ် ကြီးထွားကျန်းမာစေရန် အသုံးပြုသည်',
-  cow_feed: 'နွားများ နေ့စဉ် ကြီးထွားကျန်းမာစေရန် အသုံးပြုသည်',
 };
 
 const JOB_STATUS_MY: Record<string, { label: string; cls: string }> = {
@@ -214,7 +202,6 @@ export const RanchManagementModal: React.FC<RanchManagementModalProps> = ({
   onMoveBuilding,
   onRemoveBuilding,
   onAssignAnimal,
-  onBuyFeed,
   onFeedAnimals,
   onStartBreeding,
   onCollectProducts,
@@ -247,11 +234,6 @@ export const RanchManagementModal: React.FC<RanchManagementModalProps> = ({
   const [feedback, setFeedback] = useState<{ type: 'error' | 'success'; message: string } | null>(
     null
   );
-  const [shopQty, setShopQty] = useState<Record<LivestockFeedItemId, number>>({
-    chicken_feed: 5,
-    pig_feed: 5,
-    cow_feed: 5,
-  });
   const [selectedMaleId, setSelectedMaleId] = useState<string>('');
   const [selectedFemaleId, setSelectedFemaleId] = useState<string>('');
   const [sellProductQty, setSellProductQty] = useState<Record<RanchProductItemId, number>>({
@@ -480,7 +462,6 @@ export const RanchManagementModal: React.FC<RanchManagementModalProps> = ({
   const tabs: Array<{ id: RanchModalTab; label: string; icon: React.ReactNode }> = [
     { id: 'shelter', label: 'ခြံ', icon: <Hammer size={13} /> },
     { id: 'care', label: 'အစာ & ကြီးထွား', icon: <Wheat size={13} /> },
-    { id: 'feed_shop', label: 'အစာဆိုင်', icon: <ShoppingBag size={13} /> },
     { id: 'breeding', label: 'မျိုးပွား', icon: <Heart size={13} /> },
     { id: 'products', label: 'ထွက်ကုန် & ရောင်း', icon: <Package size={13} /> },
     { id: 'economy', label: 'စီးပွားရေး', icon: <BarChart3 size={13} /> },
@@ -984,6 +965,9 @@ export const RanchManagementModal: React.FC<RanchManagementModalProps> = ({
                     Inventory ထဲရှိ အစာကိုသာ သုံးပါသည်။ (Gold အလိုအလျောက် မဖြတ်ပါ • အစာမကျွေးလျှင်လည်း တိရစ္ဆာန် မသေဆုံးပါ)
                   </span>
                 </div>
+                <div className="text-[10px] text-amber-200/90 pt-0.5">
+                  အစာလိုအပ်ပါက Central Livestock Market ရှိ ဦးဘထွေး (ဝက်စာ)၊ ဒေါ်ခင်မြ (နွားစာ)၊ ကိုဖြိုး (ကြက်စာ) ထံမှ တိုက်ရိုက်ဝယ်ယူနိုင်ပါသည်။
+                </div>
               </div>
 
               {plotAnimals.length === 0 ? (
@@ -1149,100 +1133,7 @@ export const RanchManagementModal: React.FC<RanchManagementModalProps> = ({
             </div>
           )}
 
-          {/* TAB 3: FEED SHOP */}
-          {activeTab === 'feed_shop' && (
-            <div className="space-y-3">
-              <div className="rounded-xl border border-[#8c6842]/50 bg-[#140e09]/85 px-3.5 py-2.5 flex items-center justify-between gap-2">
-                <div className="text-xs font-bold text-[#fde68a] flex items-center gap-1.5">
-                  <ShoppingBag size={14} className="text-amber-400" />
-                  <span>တိရစ္ဆာန်အစာဆိုင်</span>
-                </div>
-                <span className={`${UI_THEME.goldBadge} text-[11px]`}>
-                  <Coins size={12} />
-                  <span>{playerCoins.toLocaleString()} Gold</span>
-                </span>
-              </div>
-
-              <div className="space-y-2.5">
-                {LIVESTOCK_FEED_ITEM_IDS.map((feedId) => {
-                  const qty = shopQty[feedId] ?? 1;
-                  const kind =
-                    feedId === 'chicken_feed' ? 'chicken' : feedId === 'pig_feed' ? 'pig' : 'cow';
-                  const unitPrice = LIVESTOCK_BREEDING_RUNTIME_CONFIG[kind].feedPrice;
-                  const totalCost = unitPrice * qty;
-                  const ownedQty = feedCounts[feedId];
-                  const affordable = playerCoins >= totalCost;
-                  const isBusy = busyKey === `buy_${feedId}`;
-
-                  return (
-                    <div
-                      key={feedId}
-                      className="rounded-xl border border-[#6e5032]/70 bg-[#20160f] p-3 space-y-2.5"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="text-xs sm:text-sm font-bold text-[#fef3c7] flex items-center gap-1.5">
-                            <span className="text-base">{FEED_EMOJI[feedId]}</span>
-                            <span>{FEED_LABEL_MY[feedId]}</span>
-                            <span className="text-[11px] font-mono text-amber-300">
-                              🪙 {unitPrice} / ထုပ်
-                            </span>
-                          </div>
-                          <p className="text-[11px] text-[#c7b398] mt-0.5">{FEED_DESC_MY[feedId]}</p>
-                        </div>
-                        <span className="px-2 py-0.5 rounded-md bg-[#2f2217] border border-[#6e5032]/60 text-[11px] font-mono text-[#fef3c7] shrink-0">
-                          လက်ရှိ {ownedQty}
-                        </span>
-                      </div>
-
-                      <div className="flex items-center justify-between gap-2 flex-wrap">
-                        <div className="flex items-center gap-1">
-                          {[1, 5, 10].map((n) => (
-                            <button
-                              key={n}
-                              type="button"
-                              onClick={() =>
-                                setShopQty((prev) => ({ ...prev, [feedId]: n }))
-                              }
-                              className={`px-2.5 py-1 rounded-md text-[11px] font-bold border transition cursor-pointer ${
-                                qty === n
-                                  ? 'bg-amber-500/30 border-amber-400/70 text-[#fef3c7]'
-                                  : 'bg-[#1a120b] hover:bg-[#2c1f14] border-[#5e4429]/60 text-[#cbb495]'
-                              }`}
-                            >
-                              ×{n}
-                            </button>
-                          ))}
-                        </div>
-
-                        <button
-                          type="button"
-                          disabled={!isOnline || !affordable || isBusy}
-                          onClick={() =>
-                            void runAction(`buy_${feedId}`, () => onBuyFeed(feedId, qty))
-                          }
-                          className={`px-3.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 ${
-                            isOnline && affordable && !isBusy
-                              ? UI_THEME.primaryAmberBtn
-                              : UI_THEME.disabledBtn
-                          }`}
-                        >
-                          {isBusy ? (
-                            <Loader2 size={12} className="animate-spin" />
-                          ) : (
-                            <Coins size={12} />
-                          )}
-                          <span>ဝယ်မည် ({totalCost.toLocaleString()}G)</span>
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* TAB 4: BREEDING */}
+          {/* TAB 3: BREEDING */}
           {activeTab === 'breeding' && (
             <div className="space-y-3">
               {breedingConfig && animalConfig && (

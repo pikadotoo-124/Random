@@ -14,15 +14,23 @@ import {
   MapPin,
   Store,
   TrendingUp,
+  Wheat,
   X,
 } from 'lucide-react';
 import {
   calculateLivestockEconomics,
   getLivestockConfig,
 } from '../game/data/LivestockEconomy';
+import {
+  FEED_LABEL_MY,
+  getFeedItemForAnimal,
+  LIVESTOCK_BREEDING_RUNTIME_CONFIG,
+} from '../game/data/LivestockBreedingConfig';
 import { getRanchPlotById, RANCH_PLOTS } from '../game/data/RanchPlots';
 import type { ConnectionStatus } from '../game/multiplayer/types';
 import type {
+  InventorySlot,
+  LivestockFeedItemId,
   LivestockGender,
   LivestockKind,
   LivestockMerchantDef,
@@ -33,10 +41,31 @@ import type {
 import { SoundSynth } from '../game/utils/SoundSynth';
 import { UI_THEME } from './uiTheme';
 
+const FEED_EMOJI: Record<LivestockFeedItemId, string> = {
+  chicken_feed: '🌾',
+  pig_feed: '🥔',
+  cow_feed: '🌿',
+};
+
+const FEED_DESC_MY: Record<LivestockFeedItemId, string> = {
+  chicken_feed: 'ကြက်များ နေ့စဉ် ကြီးထွားကျန်းမာပြီး ကြက်ဥထွက်ရှိစေရန် အသုံးပြုသည်',
+  pig_feed: 'ဝက်များ နေ့စဉ် ကြီးထွားကျန်းမာစေရန် အသုံးပြုသည်',
+  cow_feed: 'နွားများ နေ့စဉ် ကြီးထွားကျန်းမာပြီး နွားနို့ထွက်ရှိစေရန် အသုံးပြုသည်',
+};
+
+function countFeedInInventory(slots: InventorySlot[], itemId: LivestockFeedItemId): number {
+  let total = 0;
+  for (const s of slots) {
+    if (s && s.item === itemId && s.quantity > 0) total += s.quantity;
+  }
+  return total;
+}
+
 interface LivestockShopModalProps {
   merchant: LivestockMerchantDef;
   ranchPlots: RanchPlotsMap;
   ranchAnimals: RanchAnimalsMap;
+  inventorySlots: InventorySlot[];
   currentUserId?: string;
   playerCoins: number;
   connectionStatus: ConnectionStatus;
@@ -51,6 +80,10 @@ interface LivestockShopModalProps {
     animal?: RanchAnimalRecord;
     remainingGold?: number;
   }>;
+  onBuyFeed: (
+    itemId: LivestockFeedItemId,
+    quantity: number
+  ) => Promise<{ ok: boolean; message: string }>;
   onClose: () => void;
 }
 
@@ -58,13 +91,21 @@ export const LivestockShopModal: React.FC<LivestockShopModalProps> = ({
   merchant,
   ranchPlots,
   ranchAnimals,
+  inventorySlots,
   currentUserId,
   playerCoins,
   connectionStatus,
   onPurchase,
+  onBuyFeed,
   onClose,
 }) => {
   const cfg = getLivestockConfig(merchant.animalType);
+  const feedItemId = getFeedItemForAnimal(merchant.animalType);
+  const feedUnitPrice = LIVESTOCK_BREEDING_RUNTIME_CONFIG[merchant.animalType].feedPrice;
+  const ownedFeedQty = useMemo(
+    () => countFeedInInventory(inventorySlots, feedItemId),
+    [inventorySlots, feedItemId]
+  );
   const econSingle = useMemo(() => calculateLivestockEconomics(merchant.animalType, 1), [merchant.animalType]);
   const sampleBatchCount = merchant.animalType === 'chicken' ? 5 : merchant.animalType === 'cow' ? 3 : 2;
   const econBatch = useMemo(
@@ -87,6 +128,8 @@ export const LivestockShopModal: React.FC<LivestockShopModalProps> = ({
     [cfg.recommendedPlotId]
   );
 
+  const [shopTab, setShopTab] = useState<'animals' | 'feed'>('animals');
+  const [feedQty, setFeedQty] = useState<number>(5);
   const [selectedPlotId, setSelectedPlotId] = useState<string>(
     compatibleOwnedPlots[0]?.id || ''
   );
@@ -98,6 +141,10 @@ export const LivestockShopModal: React.FC<LivestockShopModalProps> = ({
   );
   const activeTxIdRef = useRef<string | null>(null);
   const submittingRef = useRef(false);
+
+  const totalFeedCost = feedUnitPrice * feedQty;
+  const canAffordFeed = playerCoins >= totalFeedCost;
+  const missingFeedGold = Math.max(0, totalFeedCost - playerCoins);
 
   const effectivePlotId = useMemo(() => {
     if (compatibleOwnedPlots.some((p) => p.id === selectedPlotId)) {
@@ -222,6 +269,42 @@ export const LivestockShopModal: React.FC<LivestockShopModalProps> = ({
     }
   };
 
+  const handleBuyFeed = async () => {
+    if (submittingRef.current || isPurchasing) return;
+    if (!isOnline) {
+      SoundSynth.playRustle();
+      setFeedback({
+        type: 'error',
+        message: 'အွန်လိုင်းဆာဗာနှင့် ချိတ်ဆက်ပြီးမှသာ အစာဝယ်ယူနိုင်ပါသည်',
+      });
+      return;
+    }
+    if (!canAffordFeed) {
+      SoundSynth.playRustle();
+      setFeedback({
+        type: 'error',
+        message: `ရွှေဒင်္ဂါး မလုံလောက်ပါ — နောက်ထပ် 🪙 ${missingFeedGold.toLocaleString()} ရွှေ လိုအပ်ပါသည်`,
+      });
+      return;
+    }
+    submittingRef.current = true;
+    setIsPurchasing(true);
+    setFeedback(null);
+    try {
+      const res = await onBuyFeed(feedItemId, feedQty);
+      if (res.ok) {
+        SoundSynth.playCoin();
+        setFeedback({ type: 'success', message: res.message });
+      } else {
+        SoundSynth.playRustle();
+        setFeedback({ type: 'error', message: res.message });
+      }
+    } finally {
+      submittingRef.current = false;
+      setIsPurchasing(false);
+    }
+  };
+
   return (
     <div
       className={UI_THEME.backdrop}
@@ -273,6 +356,44 @@ export const LivestockShopModal: React.FC<LivestockShopModalProps> = ({
           </div>
         </div>
 
+        {/* Step 93: Clean Merchant Mode Tabs — Buy Animals vs Buy Matching Feed */}
+        <div className="px-3.5 sm:px-5 pt-2.5 pb-2 border-b border-[#6e5032]/50 bg-[#22180f]/95 flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            disabled={isPurchasing}
+            onClick={() => {
+              setShopTab('animals');
+              setStep('shop');
+              setFeedback(null);
+            }}
+            className={`flex-1 min-h-[40px] px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+              shopTab === 'animals'
+                ? 'bg-amber-600/85 border-amber-400/80 text-[#fffbeb]'
+                : 'bg-[#1a130d] border-[#6e5032]/65 text-[#d6be9c] hover:bg-[#312316]'
+            }`}
+          >
+            <span>{cfg.emoji}</span>
+            <span>တိရစ္ဆာန်ဝယ်ရန်</span>
+          </button>
+          <button
+            type="button"
+            disabled={isPurchasing}
+            onClick={() => {
+              setShopTab('feed');
+              setStep('shop');
+              setFeedback(null);
+            }}
+            className={`flex-1 min-h-[40px] px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+              shopTab === 'feed'
+                ? 'bg-emerald-700/85 border-emerald-400/75 text-[#fefce8]'
+                : 'bg-[#1a130d] border-[#6e5032]/65 text-[#d6be9c] hover:bg-[#312316]'
+            }`}
+          >
+            <Wheat size={14} className="shrink-0" />
+            <span>{FEED_LABEL_MY[feedItemId]}</span>
+          </button>
+        </div>
+
         {/* Scrollable Body */}
         <div className="flex-1 overflow-y-auto px-3.5 sm:px-5 py-3 space-y-2.5 overscroll-contain">
           {/* Compact Merchant Greeting */}
@@ -280,7 +401,88 @@ export const LivestockShopModal: React.FC<LivestockShopModalProps> = ({
             {merchant.greeting}
           </p>
 
-          {step === 'shop' ? (
+          {shopTab === 'feed' ? (
+            <div className="space-y-2.5">
+              <div className="rounded-xl border border-[#735434]/65 bg-[#261c13]/90 p-3.5 space-y-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-base font-bold text-[#fef3c7] flex items-center gap-1.5 flex-wrap">
+                      <span className="text-lg">{FEED_EMOJI[feedItemId]}</span>
+                      <span>{FEED_LABEL_MY[feedItemId]}</span>
+                    </div>
+                    <p className="text-xs text-[#d6be9c] mt-0.5 leading-snug">
+                      {FEED_DESC_MY[feedItemId]}
+                    </p>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <div className="text-[10px] uppercase tracking-wide text-[#c5a983] font-semibold">
+                      တစ်ထုပ်ဈေး
+                    </div>
+                    <div className="text-base font-extrabold text-amber-300 tabular-nums flex items-center justify-end gap-1">
+                      <span>🪙</span>
+                      <span>{feedUnitPrice.toLocaleString()}</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Inventory Stock & Quantity Picker */}
+                <div className="rounded-lg border border-[#6e5032]/55 bg-[#1a130d]/85 p-2.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="text-[#d6be9c] font-semibold">အိတ်ထဲရှိ လက်ရှိအရေအတွက်</span>
+                    <span className="px-2 py-0.5 rounded bg-[#2f2217] border border-[#6e5032]/60 font-mono font-bold text-[#fef3c7]">
+                      {ownedFeedQty} ထုပ်
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs text-[#f5e7cf] font-semibold">ဝယ်ယူမည့် အရေအတွက်</span>
+                    <div className="flex items-center gap-1.5">
+                      {[1, 5, 10].map((n) => (
+                        <button
+                          key={n}
+                          type="button"
+                          disabled={isPurchasing}
+                          onClick={() => {
+                            setFeedQty(n);
+                            setFeedback(null);
+                          }}
+                          className={`min-h-[38px] min-w-[46px] px-2.5 py-1 rounded-lg border text-xs font-bold transition-colors cursor-pointer ${
+                            feedQty === n
+                              ? 'bg-amber-600/90 border-amber-400 text-[#fffbeb]'
+                              : 'bg-[#251a11] border-[#6e5032]/70 text-[#d6be9c] hover:bg-[#362618]'
+                          }`}
+                        >
+                          ×{n}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="pt-2 border-t border-[#5e4429]/50 space-y-1 text-xs">
+                    <div className="flex justify-between text-[#f5e7cf]">
+                      <span>စုစုပေါင်း ကျသင့်ငွေ</span>
+                      <span className="font-extrabold text-amber-300 font-mono tabular-nums">
+                        🪙 {totalFeedCost.toLocaleString()} Gold
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-[#cbb495] text-[11px]">
+                      <span>ဝယ်ပြီးကျန်မည့် ရွှေ</span>
+                      <span className="font-mono tabular-nums">
+                        🪙 {Math.max(0, playerCoins - totalFeedCost).toLocaleString()} Gold
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-start gap-2 rounded-lg border border-sky-500/35 bg-sky-950/35 px-2.5 py-2 text-[11px] text-sky-100/95">
+                  <Info size={14} className="text-sky-300 shrink-0 mt-0.5" />
+                  <span>
+                    ဝယ်ယူထားသော အစာသည် Inventory ထဲသို့ (Slot 48 / Stack 99 အထိ) တိုက်ရိုက်ရောက်ရှိပါမည်။ အလိုအလျောက် အစာမကျွေး၊ Gold မဖြတ်ပါ — Ranch Management မှ ကိုယ်တိုင်ကျွေးနိုင်ပါသည်။
+                  </span>
+                </div>
+              </div>
+            </div>
+          ) : step === 'shop' ? (
             <>
               {/* Main Animal Offer Card */}
               <div className="rounded-xl border border-[#735434]/65 bg-[#261c13]/90 p-3 space-y-2.5">
@@ -566,7 +768,32 @@ export const LivestockShopModal: React.FC<LivestockShopModalProps> = ({
             {step === 'confirm' ? 'နောက်သို့' : 'ပိတ်ရန်'}
           </button>
 
-          {step === 'shop' ? (
+          {shopTab === 'feed' ? (
+            <button
+              type="button"
+              disabled={!isOnline || !canAffordFeed || isPurchasing}
+              onClick={handleBuyFeed}
+              className="min-h-[42px] flex-1 sm:flex-none justify-center px-4 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-all disabled:opacity-45 disabled:cursor-not-allowed bg-emerald-700 hover:bg-emerald-600 border-emerald-500/70 text-[#fefce8] whitespace-nowrap cursor-pointer"
+            >
+              {isPurchasing ? (
+                <>
+                  <Loader2 size={14} className="animate-spin" />
+                  <span>လုပ်ဆောင်နေသည်...</span>
+                </>
+              ) : (
+                <>
+                  <Coins size={14} className="shrink-0" />
+                  <span className="truncate">
+                    {!isOnline
+                      ? 'ဆာဗာ ချိတ်ဆက်ရန်လိုသည်'
+                      : !canAffordFeed
+                      ? `ရွှေ ${missingFeedGold.toLocaleString()} လိုသေးသည်`
+                      : `${FEED_LABEL_MY[feedItemId]} ×${feedQty} ဝယ်မည် (${totalFeedCost.toLocaleString()}G)`}
+                  </span>
+                </>
+              )}
+            </button>
+          ) : step === 'shop' ? (
             <button
               type="button"
               disabled={!canStartPurchase}

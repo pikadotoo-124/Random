@@ -3010,9 +3010,6 @@ function GamePlay() {
           onAssignAnimal={(animalId, buildingId) =>
             gameManagerRef.current!.assignRanchAnimal(animalId, buildingId)
           }
-          onBuyFeed={(itemId, quantity) =>
-            gameManagerRef.current!.buyRanchFeed(itemId, quantity)
-          }
           onFeedAnimals={(params) =>
             gameManagerRef.current!.feedRanchAnimals(params)
           }
@@ -3038,11 +3035,15 @@ function GamePlay() {
           merchant={selectedLivestockMerchant}
           ranchPlots={ranchPlots}
           ranchAnimals={ranchAnimals}
+          inventorySlots={gameManagerRef.current.inventorySystem.slots}
           currentUserId={user?.uid}
           playerCoins={coins}
           connectionStatus={connectionStatus}
           onPurchase={(animalType, ranchPlotId, gender, txId) =>
             gameManagerRef.current!.buyRanchAnimal(animalType, ranchPlotId, gender, txId)
+          }
+          onBuyFeed={(itemId, quantity) =>
+            gameManagerRef.current!.buyRanchFeed(itemId, quantity)
           }
           onClose={() => setSelectedLivestockMerchant(null)}
         />

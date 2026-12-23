@@ -14,8 +14,8 @@
  */
 
 import {
+  ALL_RANCH_AREAS,
   isTileInRanchAreaFootprint,
-  RANCH_RESERVED_AREAS,
   type RanchReservedAreaDef,
   type RanchReservedAreaKind,
 } from './NorthernRanchConfig';
@@ -107,14 +107,56 @@ function computeOrganicTileCount(area: RanchReservedAreaDef): number {
   return count;
 }
 
+function getDefaultMetaForKind(area: RanchReservedAreaDef): RanchPlotCatalogMeta {
+  const numMatch = area.id.match(/_(\d+)$/);
+  const plotNo = numMatch ? ` #${numMatch[1]}` : '';
+  if (area.kind === 'cow_pasture') {
+    return {
+      plotTypeLabel: `နွားမွေးမြူရေး မြက်ခင်းပြင်${plotNo}`,
+      description:
+        'အနောက်ဘက် မွေးမြူရေး တိုးချဲ့ချိုင့်ဝှမ်းရှိ နွားတင်းကုပ်နှင့် နွားမွေးမြူရေးအတွက် သင့်တော်သော မြက်ခင်းပြင်မြေကွက်ဖြစ်ပါသည်။',
+      purchasePrice: 3500,
+      allowedFutureStructures: ['cow_barn', 'animal_feeding_area', 'water_trough'],
+      signOffset: [2, 0],
+    };
+  }
+  if (area.kind === 'pig_pen') {
+    return {
+      plotTypeLabel: `ဝက်မွေးမြူရေး မြေကွက်${plotNo}`,
+      description:
+        'အနောက်ဘက် မွေးမြူရေး တိုးချဲ့ချိုင့်ဝှမ်းရှိ ဝက်ခြံတည်ဆောက်ရန် ကျယ်ဝန်းသင့်လျော်သော မြေကွက်ဖြစ်ပါသည်။',
+      purchasePrice: 2000,
+      allowedFutureStructures: ['pig_pen', 'animal_feeding_area', 'mud_wallow'],
+      signOffset: [2, 0],
+    };
+  }
+  if (area.kind === 'chicken_coop') {
+    return {
+      plotTypeLabel: `ကြက်မွေးမြူရေး မြေကွက်${plotNo}`,
+      description:
+        'အနောက်ဘက် မွေးမြူရေး တိုးချဲ့ချိုင့်ဝှမ်းရှိ နေရောင်ခြည်ကောင်းမွန်သော ကြက်ခြံတည်ဆောက်ရန် မြေကွက်ဖြစ်ပါသည်။',
+      purchasePrice: 1800,
+      allowedFutureStructures: ['chicken_coop', 'animal_feeding_area', 'nesting_box'],
+      signOffset: [2, 0],
+    };
+  }
+  return {
+    plotTypeLabel: area.shortLabel,
+    description: 'မြောက်ဘက် မွေးမြူရေးဇုန်အတွင်းရှိ ဝယ်ယူပိုင်ဆိုင်နိုင်သော မြေကွက်ဖြစ်ပါသည်။',
+    purchasePrice: 1500,
+    allowedFutureStructures: ['future_expansion'],
+    signOffset: [2, 0],
+  };
+}
+
 function buildRanchPlotFromReservedArea(area: RanchReservedAreaDef): RanchPlotDefinition {
-  const meta = RANCH_PLOT_META_BY_ID[area.id];
-  const minX = meta?.boundsOverride?.minX ?? area.minX;
-  const minY = meta?.boundsOverride?.minY ?? area.minY;
-  const maxX = meta?.boundsOverride?.maxX ?? area.maxX;
-  const maxY = meta?.boundsOverride?.maxY ?? area.maxY;
-  const entryX = meta?.entryTileOverride?.[0] ?? area.entryTile[0];
-  const entryY = meta?.entryTileOverride?.[1] ?? area.entryTile[1];
+  const meta = RANCH_PLOT_META_BY_ID[area.id] ?? getDefaultMetaForKind(area);
+  const minX = meta.boundsOverride?.minX ?? area.minX;
+  const minY = meta.boundsOverride?.minY ?? area.minY;
+  const maxX = meta.boundsOverride?.maxX ?? area.maxX;
+  const maxY = meta.boundsOverride?.maxY ?? area.maxY;
+  const entryX = meta.entryTileOverride?.[0] ?? area.entryTile[0];
+  const entryY = meta.entryTileOverride?.[1] ?? area.entryTile[1];
   const effectiveArea: RanchReservedAreaDef = {
     ...area,
     minX,
@@ -126,18 +168,18 @@ function buildRanchPlotFromReservedArea(area: RanchReservedAreaDef): RanchPlotDe
 
   const widthTiles = maxX - minX + 1;
   const heightTiles = maxY - minY + 1;
-  const signX = Math.max(minX + 1, Math.min(maxX - 1, entryX + (meta?.signOffset[0] ?? 2)));
-  const signY = Math.max(minY, Math.min(maxY, entryY + (meta?.signOffset[1] ?? 0)));
+  const signX = Math.max(minX + 1, Math.min(maxX - 1, entryX + (meta.signOffset[0] ?? 2)));
+  const signY = Math.max(minY, Math.min(maxY, entryY + (meta.signOffset[1] ?? 0)));
 
   return {
     id: area.id,
     zoneId: 'northern_ranch',
     plotType: area.kind as RanchPlotType,
-    plotTypeLabel: meta?.plotTypeLabel || area.shortLabel,
+    plotTypeLabel: meta.plotTypeLabel || area.shortLabel,
     name: area.name,
     shortLabel: area.shortLabel,
     description:
-      meta?.description || 'မြောက်ဘက် မွေးမြူရေးဇုန်အတွင်းရှိ ဝယ်ယူပိုင်ဆိုင်နိုင်သော မြေကွက်ဖြစ်ပါသည်။',
+      meta.description || 'မြောက်ဘက် မွေးမြူရေးဇုန်အတွင်းရှိ ဝယ်ယူပိုင်ဆိုင်နိုင်သော မြေကွက်ဖြစ်ပါသည်။',
     bounds: {
       minX,
       minY,
@@ -156,13 +198,13 @@ function buildRanchPlotFromReservedArea(area: RanchReservedAreaDef): RanchPlotDe
     widthTiles,
     heightTiles,
     tileCount: computeOrganicTileCount(effectiveArea),
-    purchasePrice: meta?.purchasePrice ?? 1500,
-    allowedFutureStructures: meta?.allowedFutureStructures ?? ['future_expansion'],
+    purchasePrice: meta.purchasePrice ?? 1500,
+    allowedFutureStructures: meta.allowedFutureStructures ?? ['future_expansion'],
     mapStrokeColor: area.mapStrokeColor,
   };
 }
 
-export const RANCH_PLOTS: readonly RanchPlotDefinition[] = RANCH_RESERVED_AREAS.map(
+export const RANCH_PLOTS: readonly RanchPlotDefinition[] = ALL_RANCH_AREAS.map(
   buildRanchPlotFromReservedArea
 );
 

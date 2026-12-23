@@ -3977,7 +3977,7 @@ export class FarmPlotServerLedger {
           return {
             ok: false,
             code: 'INSUFFICIENT_FEED',
-            reason: `Inventory ထဲတွင် လိုအပ်သော အစာ (${qty} ထုပ်) မလုံလောက်ပါ — Feed Shop မှ ဝယ်ယူပါ`,
+            reason: `Inventory ထဲတွင် လိုအပ်သော အစာ (${qty} ထုပ်) မလုံလောက်ပါ — Central Livestock Market ရှိ Livestock Merchant ထံမှ ဝယ်ယူပါ`,
             inventorySlots: cloneSlots(prevInv),
           };
         }

@@ -23,8 +23,10 @@ import {
   getRanchEastPassRoadCenterX,
   getRanchMainRoadCenterY,
   getRanchWestPassRoadCenterX,
+  isTileInAnyRanchArea,
   isTileInRanchReservedArea,
   OUTER_MOUNTAIN_BOUNDS,
+  RANCH_EXPANSION_AREAS,
 } from '../data/NorthernRanchConfig';
 import { TileType, ZoneDefinition } from '../types';
 
@@ -1363,6 +1365,68 @@ export class MapSystem {
       const cx = Math.round(104 - Math.sin((y + 24) * 0.14) * 1.4);
       if (!isTileInRanchReservedArea(cx, y)) carveRanchRoad(cx, y, 'trail');
       if (!isTileInRanchReservedArea(cx + 1, y)) carveRanchRoad(cx + 1, y, 'trail');
+    }
+
+    // H. Step 93: Multi-Player West Ranch Expansion Valley Road Network & Plot Entry Spurs
+    // Connects all 15 new organic plots cleanly to Grand Ranch Main Road (y=-11..-9),
+    // Outer Forest Trail (y~-39), and the existing Town West Trail (y=16).
+    // 1. Grand Ranch Main Road West Extension (tx: -28..20, ty: -11..-9, 3 tiles wide 'main')
+    for (let x = -28; x <= 20; x++) {
+      const cy = x >= 16 ? getRanchMainRoadCenterY(x) : -10;
+      if (!isTileInAnyRanchArea(x, cy - 1)) carveRanchRoad(x, cy - 1, 'main');
+      if (!isTileInAnyRanchArea(x, cy)) carveRanchRoad(x, cy, 'main');
+      if (!isTileInAnyRanchArea(x, cy + 1)) carveRanchRoad(x, cy + 1, 'main');
+    }
+    // 2. Upper West Meadow Lane (between Row 1 & Row 2: ty -23..-22, tx: -28..16)
+    for (let x = -28; x <= 16; x++) {
+      if (!isTileInAnyRanchArea(x, -23)) carveRanchRoad(x, -23, 'trail');
+      if (!isTileInAnyRanchArea(x, -22)) carveRanchRoad(x, -22, 'trail');
+    }
+    // 3. South West Meadow Lane (between Row 3 & Row 4: ty 2..3, tx: -28..14)
+    for (let x = -28; x <= 14; x++) {
+      if (!isTileInAnyRanchArea(x, 2)) carveRanchRoad(x, 2, 'trail');
+      if (!isTileInAnyRanchArea(x, 3)) carveRanchRoad(x, 3, 'trail');
+    }
+    // 4. Town West Poultry Village Connector (tx: -28..9, ty: 15..16)
+    for (let x = -28; x <= 9; x++) {
+      if (!isTileInAnyRanchArea(x, 15)) carveRanchRoad(x, 15, 'trail');
+      if (!isTileInAnyRanchArea(x, 16)) carveRanchRoad(x, 16, 'trail');
+    }
+    // 5. North-South Scenic Lanes strictly inside inter-plot corridors (zero plot cuts)
+    for (let y = -38; y <= -8; y++) {
+      if (!isTileInAnyRanchArea(-13, y)) carveRanchRoad(-13, y, 'trail');
+      if (!isTileInAnyRanchArea(-12, y)) carveRanchRoad(-12, y, 'trail');
+      if (!isTileInAnyRanchArea(3, y)) carveRanchRoad(3, y, 'trail');
+      if (!isTileInAnyRanchArea(4, y)) carveRanchRoad(4, y, 'trail');
+    }
+    for (let y = -8; y <= 3; y++) {
+      if (!isTileInAnyRanchArea(-13, y)) carveRanchRoad(-13, y, 'trail');
+      if (!isTileInAnyRanchArea(-12, y)) carveRanchRoad(-12, y, 'trail');
+      if (!isTileInAnyRanchArea(1, y)) carveRanchRoad(1, y, 'trail');
+      if (!isTileInAnyRanchArea(2, y)) carveRanchRoad(2, y, 'trail');
+    }
+    for (let y = 2; y <= 16; y++) {
+      if (!isTileInAnyRanchArea(-16, y)) carveRanchRoad(-16, y, 'trail');
+      if (!isTileInAnyRanchArea(-15, y)) carveRanchRoad(-15, y, 'trail');
+      if (!isTileInAnyRanchArea(-2, y)) carveRanchRoad(-2, y, 'trail');
+      if (!isTileInAnyRanchArea(-1, y)) carveRanchRoad(-1, y, 'trail');
+    }
+    for (let y = 16; y <= 26; y++) {
+      if (!isTileInAnyRanchArea(-19, y)) carveRanchRoad(-19, y, 'trail');
+      if (!isTileInAnyRanchArea(-18, y)) carveRanchRoad(-18, y, 'trail');
+      if (!isTileInAnyRanchArea(-5, y)) carveRanchRoad(-5, y, 'trail');
+      if (!isTileInAnyRanchArea(-4, y)) carveRanchRoad(-4, y, 'trail');
+    }
+    // 6. Clean entry spurs from every new expansion plot entryTile to the nearest lane/road
+    for (const area of RANCH_EXPANSION_AREAS) {
+      const [ex, ey] = area.entryTile;
+      const targetY =
+        ey <= -24 ? -22 : ey <= -13 ? -10 : ey <= -7 ? -10 : ey <= 4 ? 3 : 16;
+      const step = targetY >= ey ? 1 : -1;
+      for (let y = ey; step > 0 ? y <= targetY : y >= targetY; y += step) {
+        if (!isTileInAnyRanchArea(ex, y) || y === ey) carveRanchRoad(ex, y, 'trail');
+        if (!isTileInAnyRanchArea(ex + 1, y)) carveRanchRoad(ex + 1, y, 'trail');
+      }
     }
   }
 

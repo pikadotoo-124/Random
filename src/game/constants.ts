@@ -20,7 +20,11 @@ import {
 } from './types';
 import { CROP_CATALOG_LIST } from './farming/cropCatalog';
 import { NATURE_PARK_BOUNDS } from './data/NatureParkConfig';
-import { NORTHERN_HIGHLANDS_BOUNDS, NORTHERN_RANCH_BOUNDS } from './data/NorthernRanchConfig';
+import {
+  NORTHERN_HIGHLANDS_BOUNDS,
+  NORTHERN_RANCH_BOUNDS,
+  RANCH_EXPANSION_WEST_BOUNDS,
+} from './data/NorthernRanchConfig';
 import { INTERIOR_FURNITURE_CATALOG, INTERIOR_FURNITURE_TYPES } from './data/HouseInteriorCatalog';
 
 export const MAP_CONFIG = {
@@ -1990,6 +1994,16 @@ export const ZONES: ZoneDefinition[] = [
     minY: NORTHERN_RANCH_BOUNDS.minY,
     maxX: NORTHERN_RANCH_BOUNDS.maxX,
     maxY: NORTHERN_RANCH_BOUNDS.maxY,
+    color: '#84cc16',
+  },
+  {
+    id: 'west_ranch_expansion',
+    name: RANCH_EXPANSION_WEST_BOUNDS.name,
+    description: 'Player အများအပြား သီးခြားဝယ်ယူပိုင်ဆိုင်နိုင်သော အနောက်ဘက် နွား၊ ဝက်၊ ကြက် မွေးမြူရေး တိုးချဲ့မြေကွက်များ။',
+    minX: RANCH_EXPANSION_WEST_BOUNDS.minX,
+    minY: RANCH_EXPANSION_WEST_BOUNDS.minY,
+    maxX: RANCH_EXPANSION_WEST_BOUNDS.maxX,
+    maxY: RANCH_EXPANSION_WEST_BOUNDS.maxY,
     color: '#84cc16',
   },
   {

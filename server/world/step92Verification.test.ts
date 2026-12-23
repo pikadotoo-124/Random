@@ -162,8 +162,8 @@ function main() {
     !modalSrc.includes('MARKET_DISPLAY_ANIMALS') && !modalSrc.includes('display_market_'),
     'RanchManagementModal must never show decorative Market Display Animals'
   );
-  // Ensure existing Ranch plots remain intact
-  assert.equal(RANCH_PLOTS.length, 7, 'All 7 Ranch plots must remain intact');
+  // Ensure existing Ranch plots remain intact alongside Step 93 expansion
+  assert.ok(RANCH_PLOTS.length >= 22, 'All 7 original Ranch plots plus Step 93 expansion must remain intact');
   console.log('✓ Test 5: Isometric artwork metrics, layered market pens & strict UI/network isolation verified');
 
   console.log('\nALL 5 STEP 92 VERIFICATION TESTS PASSED');

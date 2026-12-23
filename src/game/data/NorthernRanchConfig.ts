@@ -250,6 +250,255 @@ export function isTileInRanchReservedArea(tx: number, ty: number, pad = 0): bool
 }
 
 /**
+ * Step 93: Multi-Player West Ranch Expansion Valley
+ * Expands Ranch capacity to 6 Cow, 6 Pig, and 6 Chicken plots (18 species plots + 4 original = 22 total)
+ * inside verified dry, flat grass strictly west of NORTHERN_RANCH_BOUNDS & TOWN_PROTECTED_BOUNDS.
+ * ZERO water tiles, ZERO cliffs, ZERO changes to the 7 original RANCH_RESERVED_AREAS or MAP_CONFIG origin.
+ */
+export const RANCH_EXPANSION_WEST_BOUNDS = {
+  id: 'west_ranch_expansion',
+  name: 'အနောက်ဘက် မွေးမြူရေး တိုးချဲ့မြေကွက်များ (West Ranch Expansion)',
+  minX: -32,
+  minY: -32,
+  maxX: 15,
+  maxY: 27,
+} as const;
+
+export const RANCH_EXPANSION_AREAS: readonly RanchReservedAreaDef[] = [
+  // Row 1 (North Meadow, ty: -32..-24) — connects to Upper West Lane (ty: -23..-22)
+  {
+    id: 'ranch_cow_pasture_2',
+    kind: 'cow_pasture',
+    name: 'နွားမွေးမြူရေး မြက်ခင်းပြင် #2 (Cow Ranch Pasture #2)',
+    shortLabel: 'နွားစားကျက် #2',
+    minX: -28,
+    minY: -32,
+    maxX: -14,
+    maxY: -24,
+    entryTile: [-21, -24],
+    mapStrokeColor: 'rgba(132, 204, 22, 0.78)',
+    cornerRoundness: 0.16,
+  },
+  {
+    id: 'ranch_cow_pasture_3',
+    kind: 'cow_pasture',
+    name: 'နွားမွေးမြူရေး မြက်ခင်းပြင် #3 (Cow Ranch Pasture #3)',
+    shortLabel: 'နွားစားကျက် #3',
+    minX: -11,
+    minY: -32,
+    maxX: 2,
+    maxY: -24,
+    entryTile: [-4, -24],
+    mapStrokeColor: 'rgba(132, 204, 22, 0.78)',
+    cornerRoundness: 0.16,
+  },
+  {
+    id: 'ranch_chicken_area_2',
+    kind: 'chicken_coop',
+    name: 'ကြက်မွေးမြူရေး မြေကွက် #2 (Chicken Ranch Area #2)',
+    shortLabel: 'ကြက်ခြံနေရာ #2',
+    minX: 5,
+    minY: -32,
+    maxX: 14,
+    maxY: -24,
+    entryTile: [9, -24],
+    mapStrokeColor: 'rgba(250, 204, 21, 0.74)',
+    cornerRoundness: 0.18,
+  },
+  // Row 2 (North-Main Meadow, ty: -21..-13) — connects to Grand Ranch Main Road West (ty: -11..-9)
+  {
+    id: 'ranch_cow_pasture_4',
+    kind: 'cow_pasture',
+    name: 'နွားမွေးမြူရေး မြက်ခင်းပြင် #4 (Cow Ranch Pasture #4)',
+    shortLabel: 'နွားစားကျက် #4',
+    minX: -28,
+    minY: -21,
+    maxX: -14,
+    maxY: -13,
+    entryTile: [-21, -13],
+    mapStrokeColor: 'rgba(132, 204, 22, 0.78)',
+    cornerRoundness: 0.16,
+  },
+  {
+    id: 'ranch_cow_pasture_5',
+    kind: 'cow_pasture',
+    name: 'နွားမွေးမြူရေး မြက်ခင်းပြင် #5 (Cow Ranch Pasture #5)',
+    shortLabel: 'နွားစားကျက် #5',
+    minX: -11,
+    minY: -21,
+    maxX: 2,
+    maxY: -13,
+    entryTile: [-4, -13],
+    mapStrokeColor: 'rgba(132, 204, 22, 0.78)',
+    cornerRoundness: 0.16,
+  },
+  {
+    id: 'ranch_chicken_area_3',
+    kind: 'chicken_coop',
+    name: 'ကြက်မွေးမြူရေး မြေကွက် #3 (Chicken Ranch Area #3)',
+    shortLabel: 'ကြက်ခြံနေရာ #3',
+    minX: 5,
+    minY: -21,
+    maxX: 14,
+    maxY: -13,
+    entryTile: [9, -13],
+    mapStrokeColor: 'rgba(250, 204, 21, 0.74)',
+    cornerRoundness: 0.18,
+  },
+  // Row 3 (South-Main Meadow, ty: -7..1) — connects to Grand Ranch Main Road West (ty: -11..-9)
+  {
+    id: 'ranch_cow_pasture_6',
+    kind: 'cow_pasture',
+    name: 'နွားမွေးမြူရေး မြက်ခင်းပြင် #6 (Cow Ranch Pasture #6)',
+    shortLabel: 'နွားစားကျက် #6',
+    minX: -28,
+    minY: -7,
+    maxX: -14,
+    maxY: 1,
+    entryTile: [-21, -7],
+    mapStrokeColor: 'rgba(132, 204, 22, 0.78)',
+    cornerRoundness: 0.16,
+  },
+  {
+    id: 'ranch_pig_area_2',
+    kind: 'pig_pen',
+    name: 'ဝက်မွေးမြူရေး မြေကွက် #2 (Pig Ranch Area #2)',
+    shortLabel: 'ဝက်ခြံနေရာ #2',
+    minX: -11,
+    minY: -7,
+    maxX: 0,
+    maxY: 1,
+    entryTile: [-5, -7],
+    mapStrokeColor: 'rgba(251, 146, 60, 0.74)',
+    cornerRoundness: 0.16,
+  },
+  {
+    id: 'ranch_chicken_area_4',
+    kind: 'chicken_coop',
+    name: 'ကြက်မွေးမြူရေး မြေကွက် #4 (Chicken Ranch Area #4)',
+    shortLabel: 'ကြက်ခြံနေရာ #4',
+    minX: 3,
+    minY: -7,
+    maxX: 13,
+    maxY: 1,
+    entryTile: [8, -7],
+    mapStrokeColor: 'rgba(250, 204, 21, 0.74)',
+    cornerRoundness: 0.18,
+  },
+  // Row 4 (Mid-South Meadow, ty: 4..12) — connects to South West Lane (ty: 2..3)
+  {
+    id: 'ranch_pig_area_3',
+    kind: 'pig_pen',
+    name: 'ဝက်မွေးမြူရေး မြေကွက် #3 (Pig Ranch Area #3)',
+    shortLabel: 'ဝက်ခြံနေရာ #3',
+    minX: -28,
+    minY: 4,
+    maxX: -17,
+    maxY: 12,
+    entryTile: [-22, 4],
+    mapStrokeColor: 'rgba(251, 146, 60, 0.74)',
+    cornerRoundness: 0.16,
+  },
+  {
+    id: 'ranch_pig_area_4',
+    kind: 'pig_pen',
+    name: 'ဝက်မွေးမြူရေး မြေကွက် #4 (Pig Ranch Area #4)',
+    shortLabel: 'ဝက်ခြံနေရာ #4',
+    minX: -14,
+    minY: 4,
+    maxX: -3,
+    maxY: 12,
+    entryTile: [-8, 4],
+    mapStrokeColor: 'rgba(251, 146, 60, 0.74)',
+    cornerRoundness: 0.16,
+  },
+  {
+    id: 'ranch_chicken_area_5',
+    kind: 'chicken_coop',
+    name: 'ကြက်မွေးမြူရေး မြေကွက် #5 (Chicken Ranch Area #5)',
+    shortLabel: 'ကြက်ခြံနေရာ #5',
+    minX: 0,
+    minY: 4,
+    maxX: 9,
+    maxY: 12,
+    entryTile: [4, 4],
+    mapStrokeColor: 'rgba(250, 204, 21, 0.74)',
+    cornerRoundness: 0.18,
+  },
+  // Row 5 (South Poultry & Swine Village, ty: 18..26) — right off existing Town West Trail (ty: 16)
+  {
+    id: 'ranch_pig_area_5',
+    kind: 'pig_pen',
+    name: 'ဝက်မွေးမြူရေး မြေကွက် #5 (Pig Ranch Area #5)',
+    shortLabel: 'ဝက်ခြံနေရာ #5',
+    minX: -31,
+    minY: 18,
+    maxX: -20,
+    maxY: 26,
+    entryTile: [-25, 18],
+    mapStrokeColor: 'rgba(251, 146, 60, 0.74)',
+    cornerRoundness: 0.16,
+  },
+  {
+    id: 'ranch_pig_area_6',
+    kind: 'pig_pen',
+    name: 'ဝက်မွေးမြူရေး မြေကွက် #6 (Pig Ranch Area #6)',
+    shortLabel: 'ဝက်ခြံနေရာ #6',
+    minX: -17,
+    minY: 18,
+    maxX: -6,
+    maxY: 26,
+    entryTile: [-11, 18],
+    mapStrokeColor: 'rgba(251, 146, 60, 0.74)',
+    cornerRoundness: 0.16,
+  },
+  {
+    id: 'ranch_chicken_area_6',
+    kind: 'chicken_coop',
+    name: 'ကြက်မွေးမြူရေး မြေကွက် #6 (Chicken Ranch Area #6)',
+    shortLabel: 'ကြက်ခြံနေရာ #6',
+    minX: -3,
+    minY: 18,
+    maxX: 7,
+    maxY: 26,
+    entryTile: [2, 18],
+    mapStrokeColor: 'rgba(250, 204, 21, 0.74)',
+    cornerRoundness: 0.18,
+  },
+] as const;
+
+export const ALL_RANCH_AREAS: readonly RanchReservedAreaDef[] = [
+  ...RANCH_RESERVED_AREAS,
+  ...RANCH_EXPANSION_AREAS,
+];
+
+export function isTileInWestRanchExpansionZone(tx: number, ty: number): boolean {
+  return (
+    tx >= RANCH_EXPANSION_WEST_BOUNDS.minX &&
+    tx <= RANCH_EXPANSION_WEST_BOUNDS.maxX &&
+    ty >= RANCH_EXPANSION_WEST_BOUNDS.minY &&
+    ty <= RANCH_EXPANSION_WEST_BOUNDS.maxY
+  );
+}
+
+export function isTileInAnyRanchZone(tx: number, ty: number): boolean {
+  return isTileInNorthernRanchZone(tx, ty) || isTileInWestRanchExpansionZone(tx, ty);
+}
+
+export function isTileInRanchExpansionArea(tx: number, ty: number, pad = 0): boolean {
+  for (const area of RANCH_EXPANSION_AREAS) {
+    if (isTileInRanchAreaFootprint(area, tx, ty, pad)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function isTileInAnyRanchArea(tx: number, ty: number, pad = 0): boolean {
+  return isTileInRanchReservedArea(tx, ty, pad) || isTileInRanchExpansionArea(tx, ty, pad);
+}
+
+/**
  * Centerline Y for the Grand 3-tile-wide Ranch Main Road sweeping gently across the sunlit Ranch Grassland.
  * Oscillates cleanly between y=-11 and y=-9 (3 tiles wide => ty: -12..-8), clear of all 7 reserved sites.
  */
