@@ -1126,6 +1126,9 @@ export class GameManager {
     this.houseInteriorScene.onSelectRemotePlayer = (peer) => {
       this.worldScene?.onSelectRemotePlayer?.(peer);
     };
+    this.houseInteriorScene.onSelectPet = (petId) => {
+      this.worldScene?.onSelectPet?.(petId);
+    };
     this.houseInteriorScene.onRequestExitHouse = () => {
       this.exitHouse();
     };

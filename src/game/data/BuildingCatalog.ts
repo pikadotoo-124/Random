@@ -1148,6 +1148,25 @@ export const MODULAR_BUILDING_CATALOG: Record<BuildingType, ModularBuildingSpec>
     craftIngredients: [],
     shopHint: 'ဘားနဘီဆိုင်တွင် 25 🪙 ဖြင့် ဝယ်နိုင်သည်',
   },
+  dog_house: {
+    type: 'dog_house',
+    title: 'သစ်သားခွေးအိမ် (Dog House)',
+    shortName: 'ခွေးအိမ်',
+    sizeLabel: '၁×၁ ကွက်',
+    icon: '🐕',
+    category: 'outdoor_furniture',
+    description: 'ခွေးမွေးမြူရန် လိုအပ်သော နွေးထွေးသည့် သစ်သားခွေးအိမ်။ မိမိခြံအတွင်းသာ ထားရှိနိုင်သည်။',
+    footprint: { width: 1, height: 1 },
+    supportsRotation: false,
+    isFencingConnectable: false,
+    isNonSolid: false,
+    priceCoins: 800,
+    craftIngredients: [
+      { itemId: 'wood', count: 12, name: 'သစ်သား', icon: '🪵' },
+      { itemId: 'fiber', count: 6, name: 'အမျှင်', icon: '🌾' },
+    ],
+    shopHint: 'ဘားနဘီဆိုင်တွင် 800 🪙 ဖြင့် ဝယ်နိုင်သည် သို့မဟုတ် လက်မှုဖန်တီးနိုင်သည်',
+  },
 
   // Strictly hidden from Build Menu UI — existing placed chests remain 100% interactive & persistent.
   storage_box: {
@@ -1209,6 +1228,15 @@ export const SHOP_DIRECTORY_MERCHANTS: readonly ShopDirectoryMerchant[] = [
     specialty: 'ကင်ပြီးသား အစားအစာ၊ ငါး၊ အသားနှင့် သယံဇာတများ ရောင်းချ/ဝယ်ယူရန်',
     icon: '🥬',
     accentColor: 'emerald',
+  },
+  {
+    id: 'myat_noe_pet_shop',
+    name: 'အိမ်မွေးတိရစ္ဆာန်ဆိုင် (Pet Shop)',
+    npcName: 'မမြတ်နိုး (Pet Shop)',
+    coords: { x: 20, y: 35 },
+    specialty: 'ခွေး ၅ မျိုး၊ ကြောင် ၅ မျိုး၊ ခွေးစာနှင့် ကြောင်စာများ ဝယ်ယူရန်',
+    icon: '🐾',
+    accentColor: 'amber',
   },
   {
     id: 'aria_market',

@@ -68,6 +68,7 @@ import {
 import { EconomyPersistPayload, FarmPlotServerLedger } from './server/farm/farmPlotService';
 import { LandParcelService } from './server/land/landParcelService';
 import { RanchLandService } from './server/ranch/ranchLandService';
+import { PetService } from './server/pets/petService';
 import { LivestockService } from './server/ranch/livestockService';
 import { LivestockCareService } from './server/ranch/livestockCareService';
 import {
@@ -264,6 +265,7 @@ export async function createServer(options?: {
   const ranchEconomyService = new RanchEconomyService();
   const ranchBuildingService = new RanchBuildingService();
   const ranchAnimalSimulation = new RanchAnimalSimulation();
+  const petService = new PetService();
   let lastRanchAnimalTickAt = 0;
   let lastRanchAnimalBroadcastAt = 0;
   let lastRanchAnimalPersistAt = 0;
@@ -307,6 +309,19 @@ export async function createServer(options?: {
   if (persistedRanchBuildings && typeof persistedRanchBuildings === 'object') {
     ranchBuildingService.hydrateFromStorage(persistedRanchBuildings);
   }
+  const [persistedPets, persistedPetStates, persistedPetCare, persistedPetAssignments] =
+    await Promise.all([
+      localSaveStorage.get('playerPets'),
+      localSaveStorage.get('petStates'),
+      localSaveStorage.get('petCareState'),
+      localSaveStorage.get('petFurnitureAssignments'),
+    ]);
+  petService.hydrateFromStorage({
+    playerPets: persistedPets,
+    petStates: persistedPetStates,
+    petCareState: persistedPetCare,
+    petFurnitureAssignments: persistedPetAssignments,
+  });
   const persistedRanchAnimalStates = await localSaveStorage.get('ranchAnimalStates');
   if (persistedRanchAnimalStates && typeof persistedRanchAnimalStates === 'object') {
     ranchAnimalSimulation.hydrateFromStorage(persistedRanchAnimalStates);
@@ -1176,6 +1191,7 @@ export async function createServer(options?: {
               ranchCareState: livestockCareService.serializeCareState(),
               ranchProductStorage: ranchEconomyService.serializeProductStorage(),
               ranchEconomyLedger: ranchEconomyService.getPlayerLedger(verifiedUid),
+              ...petService.serializeBundle(),
               farmPlotWaterState: { ...farmPlotWaterState },
               farmCropTiles: reconcileAllCropsWithClock({ crops: farmCropTiles, clock: joinClock }).nextCrops,
               playerWater: (() => {
@@ -2135,6 +2151,170 @@ export async function createServer(options?: {
                   ranchPlots: ranchLandService.serializePlots(),
                 },
               });
+            }
+            break;
+          }
+
+          case 'c:buy_pet': {
+            const playerId = sockets.get(ws);
+            if (!playerId) return;
+            const player = players.get(playerId);
+            const result = await petService.buyPetAtomic({
+              txId: msg.payload?.txId,
+              buyerUid: playerId,
+              buyerName: player?.playerName || 'Settler',
+              breedId: msg.payload?.breedId,
+              customName: msg.payload?.name,
+              placedBuildings,
+              houseInteriors,
+              farmLedger,
+              persist: async (bundle, goldBalances) => {
+                await Promise.all([
+                  localSaveStorage.put('playerPets', bundle.playerPets),
+                  localSaveStorage.put('petStates', bundle.petStates),
+                  localSaveStorage.put('petCareState', bundle.petCareState),
+                  localSaveStorage.put('petFurnitureAssignments', bundle.petFurnitureAssignments),
+                  localSaveStorage.put('playerGoldBalances', goldBalances),
+                ]);
+              },
+            });
+            ws.send(JSON.stringify({ type: 's:pet_purchase_result', payload: result }));
+            if (result.ok) {
+              broadcast({ type: 's:pets_updated', payload: petService.serializeBundle() });
+            }
+            break;
+          }
+
+          case 'c:buy_pet_food': {
+            const playerId = sockets.get(ws);
+            if (!playerId) return;
+            const result = await petService.buyPetFoodAtomic({
+              txId: msg.payload?.txId,
+              buyerUid: playerId,
+              itemId: msg.payload?.itemId,
+              quantity: msg.payload?.quantity,
+              farmLedger,
+              persist: async (economy) => {
+                await Promise.all([
+                  localSaveStorage.put('playerGoldBalances', economy.goldBalances),
+                  localSaveStorage.put('playerInventories', economy.inventories),
+                ]);
+              },
+            });
+            ws.send(JSON.stringify({ type: 's:pet_food_result', payload: result }));
+            break;
+          }
+
+          case 'c:feed_pet': {
+            const playerId = sockets.get(ws);
+            if (!playerId) return;
+            const result = await petService.feedPetAtomic({
+              txId: msg.payload?.txId,
+              actorUid: playerId,
+              petId: msg.payload?.petId,
+              foodItemId: msg.payload?.foodItemId,
+              farmLedger,
+              persist: async (economy, bundle) => {
+                await Promise.all([
+                  localSaveStorage.put('playerInventories', economy.inventories),
+                  localSaveStorage.put('petCareState', bundle.petCareState),
+                  localSaveStorage.put('petStates', bundle.petStates),
+                ]);
+              },
+            });
+            ws.send(JSON.stringify({ type: 's:pet_action_result', payload: result }));
+            if (result.ok) {
+              broadcast({ type: 's:pets_updated', payload: petService.serializeBundle() });
+            }
+            break;
+          }
+
+          case 'c:rename_pet': {
+            const playerId = sockets.get(ws);
+            if (!playerId) return;
+            const result = petService.renamePet({
+              actorUid: playerId,
+              petId: msg.payload?.petId,
+              newName: msg.payload?.name,
+            });
+            ws.send(JSON.stringify({ type: 's:pet_action_result', payload: result }));
+            if (result.ok) {
+              void localSaveStorage.put('playerPets', petService.serializePets());
+              broadcast({ type: 's:pets_updated', payload: { playerPets: petService.serializePets() } });
+            }
+            break;
+          }
+
+          case 'c:set_pet_mode': {
+            const playerId = sockets.get(ws);
+            if (!playerId) return;
+            const result = petService.setPetMode({
+              actorUid: playerId,
+              petId: msg.payload?.petId,
+              mode: msg.payload?.mode,
+              locationScope: msg.payload?.locationScope,
+              tileX: msg.payload?.tileX,
+              tileY: msg.payload?.tileY,
+            });
+            ws.send(JSON.stringify({ type: 's:pet_action_result', payload: result }));
+            if (result.ok) {
+              void localSaveStorage.put('petStates', petService.serializeStates());
+              broadcast({ type: 's:pets_updated', payload: { petStates: petService.serializeStates() } });
+            }
+            break;
+          }
+
+          case 'c:set_pet_carry': {
+            const playerId = sockets.get(ws);
+            if (!playerId) return;
+            const result = petService.setPetCarry({
+              actorUid: playerId,
+              petId: msg.payload?.petId,
+              carry: Boolean(msg.payload?.carry),
+              dropTileX: msg.payload?.dropTileX,
+              dropTileY: msg.payload?.dropTileY,
+              locationScope: msg.payload?.locationScope,
+            });
+            ws.send(JSON.stringify({ type: 's:pet_action_result', payload: result }));
+            if (result.ok) {
+              void localSaveStorage.put('petStates', petService.serializeStates());
+              broadcast({ type: 's:pets_updated', payload: { petStates: petService.serializeStates() } });
+            }
+            break;
+          }
+
+          case 'c:play_pet': {
+            const playerId = sockets.get(ws);
+            if (!playerId) return;
+            const result = petService.interactPetPlay({
+              actorUid: playerId,
+              petId: msg.payload?.petId,
+            });
+            ws.send(JSON.stringify({ type: 's:pet_action_result', payload: result }));
+            if (result.ok) {
+              void localSaveStorage.put('petCareState', petService.serializeCare());
+              broadcast({
+                type: 's:pets_updated',
+                payload: { petCareState: petService.serializeCare(), petStates: petService.serializeStates() },
+              });
+            }
+            break;
+          }
+
+          case 'c:sync_pet_pos': {
+            const playerId = sockets.get(ws);
+            if (!playerId) return;
+            const updated = petService.syncPetPosition({
+              actorUid: playerId,
+              petId: msg.payload?.petId,
+              tileX: msg.payload?.tileX,
+              tileY: msg.payload?.tileY,
+              facing: msg.payload?.facing,
+              animation: msg.payload?.animation,
+              locationScope: msg.payload?.locationScope,
+            });
+            if (updated) {
+              broadcast({ type: 's:pet_pos_updated', payload: { petState: updated } });
             }
             break;
           }
@@ -4512,6 +4692,11 @@ export async function createServer(options?: {
       lastJumpAt.delete(playerId);
       fishingTracker.clearPlayer(playerId);
       releasePlayerBenchSeat(playerId, true);
+      const settledPets = petService.onPlayerDisconnect(playerId);
+      if (settledPets.length > 0) {
+        void localSaveStorage.put('petStates', petService.serializeStates());
+        broadcast({ type: 's:pets_updated', payload: { petStates: petService.serializeStates() } });
+      }
       deliverVoiceMessages(voiceSignaling.handlePlayerDisconnect(playerId));
       players.delete(playerId);
       markKnownPlayerDisconnected(knownPlayers, playerId, prevPlayer, Date.now());

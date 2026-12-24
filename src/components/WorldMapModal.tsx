@@ -19,6 +19,7 @@ import {
 } from '../game/data/NorthernRanchConfig';
 import { RANCH_PLOTS, getRanchPlotOrganicBoundaryPoints } from '../game/data/RanchPlots';
 import { LIVESTOCK_MERCHANTS } from '../game/data/LivestockEconomy';
+import { PET_SHOP_CONFIG } from '../game/data/PetCatalog';
 import { isFenceBuildingType } from '../game/systems/FenceTopology';
 import { isDecorativePathType } from '../game/systems/PathTopology';
 import { MapSystem } from '../game/systems/MapSystem';
@@ -241,6 +242,19 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
       ctx.fill();
       ctx.strokeStyle = '#fef3c7';
       ctx.lineWidth = 1.0;
+      ctx.stroke();
+    }
+
+    // Step 95: Town Center Premium Pet Shop marker
+    {
+      const px = cxOf(PET_SHOP_CONFIG.merchant.tileX);
+      const py = cyOf(PET_SHOP_CONFIG.merchant.tileY - 1);
+      ctx.beginPath();
+      ctx.arc(px, py, 3.8, 0, Math.PI * 2);
+      ctx.fillStyle = '#f59e0b';
+      ctx.fill();
+      ctx.strokeStyle = '#fffbeb';
+      ctx.lineWidth = 1.1;
       ctx.stroke();
     }
 

@@ -85,8 +85,8 @@ async function main() {
   assert.equal(MAP_CONFIG.MIN_X, -64, 'MAP_CONFIG.MIN_X must remain unchanged');
   assert.equal(MAP_CONFIG.MIN_Y, -68, 'MAP_CONFIG.MIN_Y must remain unchanged');
   assert.equal(RANCH_RESERVED_AREAS.length, 7, 'Original 7 reserved areas must stay unchanged');
-  assert.equal(RANCH_EXPANSION_AREAS.length, 15, 'Must define 15 new expansion areas');
-  assert.equal(RANCH_PLOTS.length, 22, 'Total RANCH_PLOTS must be 22 (7 original + 15 expansion)');
+  assert.equal(RANCH_EXPANSION_AREAS.length, 16, 'Must define 16 expansion areas (including Step 94 ranch_cow_pasture_7)');
+  assert.equal(RANCH_PLOTS.length, 23, 'Total RANCH_PLOTS must be 23 (7 original + 16 expansion)');
 
   const cowPlots = RANCH_PLOTS.filter((p) => p.plotType === 'cow_pasture');
   const pigPlots = RANCH_PLOTS.filter((p) => p.plotType === 'pig_pen');
@@ -191,7 +191,7 @@ async function main() {
       assert.ok(canFit2, `${plot.id} (${plot.widthTiles}x${plot.heightTiles}) must fit 2 ${bType} buildings`);
     }
   }
-  console.log('✓ Test 2: Zero overlap, zero obstacles, BFS reachability & 2-building fit passed for all 22 plots');
+  console.log('✓ Test 2: Zero overlap, zero obstacles, BFS reachability & 2-building fit passed for all 23 plots');
 
   // -------------------------------------------------------------------------
   // 3. 6-Player Simultaneous Independent Ownership + Race Lock + Non-Owner Security

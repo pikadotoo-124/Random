@@ -188,6 +188,22 @@ export const INTERIOR_FURNITURE_CATALOG: Record<InteriorFurnitureType, InteriorF
     ],
     originY: 0.78,
   },
+  furn_cat_bed: {
+    type: 'furn_cat_bed',
+    title: 'ကြောင်အိပ်ယာခြင်း (Cat Sleeping Basket)',
+    shortName: 'ကြောင်အိပ်ယာ',
+    icon: '🧺',
+    description: 'ကြောင်မွေးမြူရန် လိုအပ်သော သက်တောင့်သက်သာ ကြိမ်ယက်ကြောင်အိပ်ယာ။ (တစ်ခုလျှင် ကြောင် ၁ ကောင်)',
+    isSolid: true,
+    supportsRotation: false,
+    buyPrice: 600,
+    sellPrice: 250,
+    craftIngredients: [
+      { itemId: 'wood', quantity: 5 },
+      { itemId: 'fiber', quantity: 8 },
+    ],
+    originY: 0.68,
+  },
 };
 
 export const INTERIOR_FURNITURE_TYPES = Object.keys(

@@ -11,6 +11,7 @@ import {
   ZONE_SIGNPOSTS,
 } from '../constants';
 import { isTileInNaturePark } from '../data/NatureParkConfig';
+import { isTileInCentralLivestockMarket } from '../data/CentralLivestockMarket';
 import {
   isTileInAnyRanchArea,
   isTileInForestTransitionZone,
@@ -63,8 +64,8 @@ export class ResourceSystem {
       if (isTileInNaturePark(tx, ty)) {
         return false;
       }
-      // Step 85/93: Keep all 22 Ranch pasture/building clearings open and obstacle-free
-      if (isTileInAnyRanchArea(tx, ty)) {
+      // Step 85/93/94: Keep all 23 Ranch plots AND Central Livestock Market display pens obstacle-free
+      if (isTileInAnyRanchArea(tx, ty) || isTileInCentralLivestockMarket(tx, ty, 1)) {
         return false;
       }
       const tile = mapSystem.getTile(tx, ty);
@@ -163,8 +164,8 @@ export class ResourceSystem {
         if (!canSpawnAt(tx, ty) || mapSystem.getTile(tx, ty) !== 'grass') continue;
         // Skip area south of y=14 east of x=40 (already richly populated by Whispering Forest loop above)
         if (tx >= 40 && ty >= 15) continue;
-        // Keep all 22 Ranch Sites & 1-tile soft breathing margin completely free of blocking trees
-        if (isTileInAnyRanchArea(tx, ty, 1)) continue;
+        // Keep all 23 Ranch Sites & Central Livestock Market pens completely free of blocking trees
+        if (isTileInAnyRanchArea(tx, ty, 1) || isTileInCentralLivestockMarket(tx, ty, 1)) continue;
         // Keep roads & road shoulders clear so players walk effortlessly along all forest routes
         let nearRoad = false;
         for (let dy = -1; dy <= 1 && !nearRoad; dy++) {

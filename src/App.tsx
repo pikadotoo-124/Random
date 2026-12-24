@@ -23,6 +23,8 @@ import { LandParcelModal } from './components/LandParcelModal';
 import { RanchPlotModal } from './components/RanchPlotModal';
 import { RanchManagementModal } from './components/RanchManagementModal';
 import { LivestockShopModal } from './components/LivestockShopModal';
+import { PetShopModal } from './components/PetShopModal';
+import { PetInteractionModal } from './components/PetInteractionModal';
 import { RANCH_PLOTS } from './game/data/RanchPlots';
 import { LoginScreen } from './components/LoginScreen';
 import { MailboxModal } from './components/MailboxModal';
@@ -119,6 +121,10 @@ import {
   PublicPlayerProfile,
   ShopCategoryId,
   TitleDefinition,
+  PlayerPetsMap,
+  PetStatesMap,
+  PetCareStateMap,
+  PetFurnitureAssignmentsMap,
 } from './game/types';
 import { computeWorldClockSnapshot } from './game/systems/WorldClockShared';
 
@@ -263,6 +269,15 @@ function GamePlay() {
   const [ranchBreedingJobs, setRanchBreedingJobs] = useState<RanchBreedingJobsMap>({});
   const [ranchProductStorage, setRanchProductStorage] = useState<RanchProductStorageMap>({});
   const [ranchEconomyLedger, setRanchEconomyLedger] = useState<RanchEconomyPlayerLedger | null>(null);
+  // Step 95: Premium Pet System state
+  const [petShopOpen, setPetShopOpen] = useState(false);
+  const [selectedPetId, setSelectedPetId] = useState<string | null>(null);
+  const [playerPets, setPlayerPets] = useState<PlayerPetsMap>({});
+  const [petStates, setPetStates] = useState<PetStatesMap>({});
+  const [petCareState, setPetCareState] = useState<PetCareStateMap>({});
+  const [petFurnitureAssignments, setPetFurnitureAssignments] = useState<PetFurnitureAssignmentsMap>({});
+  const [petShopNotice, setPetShopNotice] = useState<{ text: string; tone: 'success' | 'error' | 'info' } | null>(null);
+  const [knownOwnHouseHasCatBed, setKnownOwnHouseHasCatBed] = useState<boolean | null>(null);
   const [currentGameDay, setCurrentGameDay] = useState<number>(
     () => computeWorldClockSnapshot(Date.now()).dayNumber
   );
@@ -624,6 +639,10 @@ function GamePlay() {
       setIsHouseInteriorOwner(isOwner);
       if (interior) {
         setSelectedManageBuilding(null);
+        if (isOwner) {
+          const hasCatBed = interior.furniture.some((f) => f.type === 'furn_cat_bed');
+          setKnownOwnHouseHasCatBed(hasCatBed);
+        }
       } else {
         setInteriorBuildStatus(null);
         setSelectedInteriorFurniture(null);
@@ -807,6 +826,18 @@ function GamePlay() {
         if (syncState?.ranchEconomyLedger !== undefined) {
           setRanchEconomyLedger(syncState.ranchEconomyLedger ?? null);
         }
+        if (syncState?.playerPets) {
+          setPlayerPets({ ...syncState.playerPets });
+        }
+        if (syncState?.petStates) {
+          setPetStates({ ...syncState.petStates });
+        }
+        if (syncState?.petCareState) {
+          setPetCareState({ ...syncState.petCareState });
+        }
+        if (syncState?.petFurnitureAssignments) {
+          setPetFurnitureAssignments({ ...syncState.petFurnitureAssignments });
+        }
         if (syncState?.worldClock?.dayNumber) {
           setCurrentGameDay(syncState.worldClock.dayNumber);
         }
@@ -927,6 +958,62 @@ function GamePlay() {
         if (gm.networkSystem.ranchEconomyLedger) {
           setRanchEconomyLedger(gm.networkSystem.ranchEconomyLedger);
         }
+      }),
+      // Step 95: Pet System real-time sync handlers
+      gm.networkSystem.on('pet_purchase_result', (evt) => {
+        const p = evt.payload;
+        setPlayerPets({ ...gm.networkSystem.playerPets });
+        setPetStates({ ...gm.networkSystem.petStates });
+        setPetCareState({ ...gm.networkSystem.petCareState });
+        setPetFurnitureAssignments({ ...gm.networkSystem.petFurnitureAssignments });
+        if (p?.ok && typeof p.remainingGold === 'number') {
+          gm.inventorySystem.coins = p.remainingGold;
+          setCoins(p.remainingGold);
+        }
+        if (p?.message) {
+          setPetShopNotice({ text: p.message, tone: p.ok ? 'success' : 'error' });
+          pushToastNotice(p.message, p.ok ? 'success' : 'warning', 3600);
+        }
+      }),
+      gm.networkSystem.on('pet_food_result', (evt) => {
+        const p = evt.payload;
+        if (p?.ok) {
+          if (typeof p.remainingGold === 'number') {
+            gm.inventorySystem.coins = p.remainingGold;
+            setCoins(p.remainingGold);
+          }
+          if (Array.isArray(p.inventorySlots)) {
+            gm.inventorySystem.slots = p.inventorySlots.map((s: any) => (s ? { ...s } : null));
+            setInventoryVersion((v) => v + 1);
+          }
+        }
+        if (p?.message) {
+          setPetShopNotice({ text: p.message, tone: p.ok ? 'success' : 'error' });
+          pushToastNotice(p.message, p.ok ? 'success' : 'warning', 3200);
+        }
+      }),
+      gm.networkSystem.on('pet_action_result', (evt) => {
+        const p = evt.payload;
+        setPlayerPets({ ...gm.networkSystem.playerPets });
+        setPetStates({ ...gm.networkSystem.petStates });
+        setPetCareState({ ...gm.networkSystem.petCareState });
+        if (p?.ok && Array.isArray(p.inventorySlots)) {
+          gm.inventorySystem.slots = p.inventorySlots.map((s: any) => (s ? { ...s } : null));
+          setInventoryVersion((v) => v + 1);
+        }
+        if (p?.message) {
+          setPetShopNotice({ text: p.message, tone: p.ok ? 'success' : 'error' });
+          pushToastNotice(p.message, p.ok ? 'success' : 'warning', 2800);
+        }
+      }),
+      gm.networkSystem.on('pets_updated', () => {
+        setPlayerPets({ ...gm.networkSystem.playerPets });
+        setPetStates({ ...gm.networkSystem.petStates });
+        setPetCareState({ ...gm.networkSystem.petCareState });
+        setPetFurnitureAssignments({ ...gm.networkSystem.petFurnitureAssignments });
+      }),
+      gm.networkSystem.on('pet_pos_updated', () => {
+        setPetStates({ ...gm.networkSystem.petStates });
       }),
       gm.networkSystem.on('world_clock', (evt) => {
         if (evt.payload?.dayNumber) {
@@ -1149,6 +1236,12 @@ function GamePlay() {
     if (Object.keys(gm.networkSystem.ranchAnimals || {}).length > 0) {
       setRanchAnimals({ ...gm.networkSystem.ranchAnimals });
     }
+    if (Object.keys(gm.networkSystem.playerPets || {}).length > 0) {
+      setPlayerPets({ ...gm.networkSystem.playerPets });
+      setPetStates({ ...gm.networkSystem.petStates });
+      setPetCareState({ ...gm.networkSystem.petCareState });
+      setPetFurnitureAssignments({ ...gm.networkSystem.petFurnitureAssignments });
+    }
     gm.onRanchBuildingsChanged = (nextRanchBuildings) => {
       setRanchBuildings({ ...nextRanchBuildings });
     };
@@ -1280,6 +1373,15 @@ function GamePlay() {
 
       gm.worldScene.onSelectLivestockMerchant = (merchant) => {
         setSelectedLivestockMerchant(merchant);
+      };
+
+      gm.worldScene.onOpenPetShop = () => {
+        setPetShopNotice(null);
+        setPetShopOpen(true);
+      };
+
+      gm.worldScene.onSelectPet = (petId) => {
+        setSelectedPetId(petId);
       };
 
       gm.worldScene.onSelectRemotePlayer = (peer) => {
@@ -1497,6 +1599,8 @@ function GamePlay() {
         selectedRanchPlot ||
         managingRanchPlot ||
         selectedLivestockMerchant ||
+        petShopOpen ||
+        selectedPetId ||
         isWaterConfirmOpen ||
         roomFullNotice ||
         kickedNotice
@@ -1513,6 +1617,8 @@ function GamePlay() {
     selectedRanchPlot,
     managingRanchPlot,
     selectedLivestockMerchant,
+    petShopOpen,
+    selectedPetId,
     isWaterConfirmOpen,
     roomFullNotice,
     kickedNotice,
@@ -1550,6 +1656,8 @@ function GamePlay() {
           selectedRanchPlot ||
           managingRanchPlot ||
           selectedLivestockMerchant ||
+          petShopOpen ||
+          selectedPetId ||
           isWaterConfirmOpen ||
           roomFullNotice ||
           kickedNotice
@@ -1574,6 +1682,8 @@ function GamePlay() {
           !selectedRanchPlot &&
           !managingRanchPlot &&
           !selectedLivestockMerchant &&
+          !petShopOpen &&
+          !selectedPetId &&
           !isWaterConfirmOpen &&
           !roomFullNotice
         ) {
@@ -1584,6 +1694,10 @@ function GamePlay() {
         if (isWaterConfirmOpen) {
           setIsWaterConfirmOpen(false);
           setWaterBatchFeedback(null);
+        } else if (selectedPetId) {
+          setSelectedPetId(null);
+        } else if (petShopOpen) {
+          setPetShopOpen(false);
         } else if (selectedLivestockMerchant) {
           setSelectedLivestockMerchant(null);
         } else if (managingRanchPlot) {
@@ -1657,6 +1771,8 @@ function GamePlay() {
       selectedRanchPlot ||
       managingRanchPlot ||
       selectedLivestockMerchant ||
+      petShopOpen ||
+      selectedPetId ||
       isWaterConfirmOpen ||
       roomFullNotice ||
       kickedNotice
@@ -3048,6 +3164,130 @@ function GamePlay() {
           onClose={() => setSelectedLivestockMerchant(null)}
         />
       )}
+
+      {/* 18. Step 95: Town Center Premium Pet Shop Modal */}
+      {petShopOpen && gameManagerRef.current && (() => {
+        const gm = gameManagerRef.current!;
+        const uid = user?.uid;
+        const hasAvailableDogHouse = gm.buildingSystem.buildings.some(
+          (b) =>
+            b.type === 'dog_house' &&
+            b.ownerId === uid &&
+            !petFurnitureAssignments[b.id]
+        );
+        const ownCatBedAssigned = Object.values(petFurnitureAssignments).some(
+          (a) => a.ownerId === uid && a.furnitureType === 'furn_cat_bed'
+        );
+        const hasAvailableCatBed =
+          knownOwnHouseHasCatBed === null
+            ? null
+            : knownOwnHouseHasCatBed && !ownCatBedAssigned;
+        return (
+          <PetShopModal
+            playerPets={playerPets}
+            petStates={petStates}
+            petCareState={petCareState}
+            inventorySlots={gm.inventorySystem.slots}
+            currentUserId={uid}
+            playerCoins={coins}
+            connectionStatus={connectionStatus}
+            hasAvailableDogHouse={hasAvailableDogHouse}
+            hasAvailableCatBed={hasAvailableCatBed}
+            statusNotice={petShopNotice}
+            onBuyPet={(breedId, customName) =>
+              gm.networkSystem.sendBuyPet(breedId, customName)
+            }
+            onBuyFood={(itemId, quantity) =>
+              gm.networkSystem.sendBuyPetFood(itemId, quantity)
+            }
+            onFeedPet={(petId, foodItemId) =>
+              gm.networkSystem.sendFeedPet(petId, foodItemId)
+            }
+            onRenamePet={(petId, name) =>
+              gm.networkSystem.sendRenamePet(petId, name)
+            }
+            onSetPetMode={(petId, mode) =>
+              gm.networkSystem.sendSetPetMode(
+                petId,
+                mode,
+                mode === 'roam_outdoor' && gm.worldScene
+                  ? {
+                      locationScope: 'world',
+                      tileX: Math.round(gm.worldScene.playerTileX || 32),
+                      tileY: Math.round((gm.worldScene.playerTileY || 24) + 1),
+                    }
+                  : undefined
+              )
+            }
+            onSetPetCarry={(petId, carry) =>
+              gm.networkSystem.sendSetPetCarry(
+                petId,
+                carry,
+                !carry && gm.worldScene
+                  ? {
+                      dropTileX: Math.round(gm.worldScene.playerTileX || 32),
+                      dropTileY: Math.round((gm.worldScene.playerTileY || 24) + 1),
+                      locationScope: activeHouseInterior ? 'interior' : 'world',
+                    }
+                  : undefined
+              )
+            }
+            onPlayPet={(petId) => gm.networkSystem.sendPlayPet(petId)}
+            onClose={() => {
+              setPetShopOpen(false);
+              setPetShopNotice(null);
+            }}
+          />
+        );
+      })()}
+
+      {/* 19. Step 95: Contextual Dog/Cat Interaction Modal */}
+      {selectedPetId && playerPets[selectedPetId] && gameManagerRef.current && (() => {
+        const gm = gameManagerRef.current!;
+        const pet = playerPets[selectedPetId];
+        return (
+          <PetInteractionModal
+            pet={pet}
+            petState={petStates[selectedPetId]}
+            careState={petCareState[selectedPetId]}
+            inventorySlots={gm.inventorySystem.slots}
+            currentUserId={user?.uid}
+            onSetMode={(petId, mode) =>
+              gm.networkSystem.sendSetPetMode(
+                petId,
+                mode,
+                mode === 'roam_outdoor' && gm.worldScene
+                  ? {
+                      locationScope: 'world',
+                      tileX: Math.round(gm.worldScene.playerTileX || 32),
+                      tileY: Math.round((gm.worldScene.playerTileY || 24) + 1),
+                    }
+                  : undefined
+              )
+            }
+            onSetCarry={(petId, carry) =>
+              gm.networkSystem.sendSetPetCarry(
+                petId,
+                carry,
+                !carry && gm.worldScene
+                  ? {
+                      dropTileX: Math.round(gm.worldScene.playerTileX || 32),
+                      dropTileY: Math.round((gm.worldScene.playerTileY || 24) + 1),
+                      locationScope: activeHouseInterior ? 'interior' : 'world',
+                    }
+                  : undefined
+              )
+            }
+            onFeed={(petId, foodItemId) => gm.networkSystem.sendFeedPet(petId, foodItemId)}
+            onPlay={(petId) => gm.networkSystem.sendPlayPet(petId)}
+            onOpenPetShop={() => {
+              setPetShopNotice(null);
+              setPetShopOpen(true);
+            }}
+            onClose={() => setSelectedPetId(null)}
+          />
+        );
+      })()}
     </div>
   );
 }

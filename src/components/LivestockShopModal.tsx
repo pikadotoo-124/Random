@@ -329,7 +329,9 @@ export const LivestockShopModal: React.FC<LivestockShopModalProps> = ({
               <div className="flex items-center gap-1.5">
                 <Store size={14} className="text-amber-300 shrink-0" />
                 <h2 className="text-sm sm:text-base font-bold text-[#fef3c7] tracking-tight truncate">
-                  {merchant.shortName} — {merchant.name}
+                  {merchant.nameMy && merchant.shortLabelMy
+                    ? `${merchant.nameMy} • ${merchant.shortLabelMy}`
+                    : `${merchant.shortName} — ${merchant.name}`}
                 </h2>
               </div>
               <p className="text-[11px] text-[#d6be9c] truncate">

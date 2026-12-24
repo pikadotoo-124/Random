@@ -31,19 +31,19 @@ export const NORTHERN_RANCH_BOUNDS = {
 export const FOREST_TRANSITION_BOUNDS = {
   id: 'northern_forest_transition',
   name: 'မြောက်ဘက် သစ်တောနယ်နိမိတ် (Outer Forest Transition)',
-  minX: -36,
-  minY: -46,
+  minX: -52,
+  minY: -58,
   maxX: 112,
   maxY: -33,
 } as const;
 
 export const OUTER_MOUNTAIN_BOUNDS = {
   id: 'northern_outer_mountains',
-  name: 'မြောက်ဘက် တောင်တန်းကြီး (Outer Mountains & Rocky Highlands)',
+  name: 'မြောက်ဘက် တောင်တန်းကြီး (Outer Mountain Ridge)',
   minX: -64,
   minY: -68,
   maxX: 119,
-  maxY: -47,
+  maxY: -59,
 } as const;
 
 export const NORTHERN_HIGHLANDS_BOUNDS = {
@@ -97,11 +97,11 @@ export const RANCH_RESERVED_AREAS: readonly RanchReservedAreaDef[] = [
     shortLabel: 'နွားစားကျက်',
     minX: 43,
     minY: -31,
-    maxX: 75,
-    maxY: -14,
-    entryTile: [59, -14],
+    maxX: 58,
+    maxY: -16,
+    entryTile: [57, -16],
     mapStrokeColor: 'rgba(132, 204, 22, 0.78)',
-    cornerRoundness: 0.36,
+    cornerRoundness: 0.24,
   },
   {
     id: 'ranch_pig_area',
@@ -195,8 +195,8 @@ export function isTileInNorthernRanchZone(tx: number, ty: number): boolean {
 export function isTileInOuterMountainZone(tx: number, ty: number): boolean {
   return (
     ty <= OUTER_MOUNTAIN_BOUNDS.maxY ||
-    (tx <= -30 && ty <= -6) ||
-    (tx >= 112 && ty <= 6)
+    (tx <= -56 && ty <= -4) ||
+    (tx >= 114 && ty <= 6)
   );
 }
 
@@ -257,15 +257,15 @@ export function isTileInRanchReservedArea(tx: number, ty: number, pad = 0): bool
  */
 export const RANCH_EXPANSION_WEST_BOUNDS = {
   id: 'west_ranch_expansion',
-  name: 'အနောက်ဘက် မွေးမြူရေး တိုးချဲ့မြေကွက်များ (West Ranch Expansion)',
+  name: 'အနောက်နှင့် မြောက်ဘက် မွေးမြူရေး တိုးချဲ့မြေကွက်များ (Ranch Expansion Valley)',
   minX: -32,
-  minY: -32,
-  maxX: 15,
-  maxY: 27,
+  minY: -54,
+  maxX: 76,
+  maxY: 2,
 } as const;
 
 export const RANCH_EXPANSION_AREAS: readonly RanchReservedAreaDef[] = [
-  // Row 1 (North Meadow, ty: -32..-24) — connects to Upper West Lane (ty: -23..-22)
+  // Row 1 (West Meadow North, ty: -32..-24) — connects to Upper West Lane (ty: -23..-22)
   {
     id: 'ranch_cow_pasture_2',
     kind: 'cow_pasture',
@@ -305,7 +305,7 @@ export const RANCH_EXPANSION_AREAS: readonly RanchReservedAreaDef[] = [
     mapStrokeColor: 'rgba(250, 204, 21, 0.74)',
     cornerRoundness: 0.18,
   },
-  // Row 2 (North-Main Meadow, ty: -21..-13) — connects to Grand Ranch Main Road West (ty: -11..-9)
+  // Row 2 (West Meadow Mid-North, ty: -21..-13) — connects to Grand Ranch Main Road West (ty: -11..-9)
   {
     id: 'ranch_cow_pasture_4',
     kind: 'cow_pasture',
@@ -345,7 +345,7 @@ export const RANCH_EXPANSION_AREAS: readonly RanchReservedAreaDef[] = [
     mapStrokeColor: 'rgba(250, 204, 21, 0.74)',
     cornerRoundness: 0.18,
   },
-  // Row 3 (South-Main Meadow, ty: -7..1) — connects to Grand Ranch Main Road West (ty: -11..-9)
+  // Row 3 (West Meadow South-Main, ty: -7..1 — well north of Town Center at ty>=20)
   {
     id: 'ranch_cow_pasture_6',
     kind: 'cow_pasture',
@@ -385,17 +385,18 @@ export const RANCH_EXPANSION_AREAS: readonly RanchReservedAreaDef[] = [
     mapStrokeColor: 'rgba(250, 204, 21, 0.74)',
     cornerRoundness: 0.18,
   },
-  // Row 4 (Mid-South Meadow, ty: 4..12) — connects to South West Lane (ty: 2..3)
+  // Step 94 Outer North Ridge Meadow (ty: -51..-43) — Relocated well away from Town Center!
+  // Uses the sleek mountain-ridge margin opened up by tightening OUTER_MOUNTAIN_BOUNDS.maxY to -59.
   {
     id: 'ranch_pig_area_3',
     kind: 'pig_pen',
     name: 'ဝက်မွေးမြူရေး မြေကွက် #3 (Pig Ranch Area #3)',
     shortLabel: 'ဝက်ခြံနေရာ #3',
     minX: -28,
-    minY: 4,
+    minY: -51,
     maxX: -17,
-    maxY: 12,
-    entryTile: [-22, 4],
+    maxY: -43,
+    entryTile: [-22, -43],
     mapStrokeColor: 'rgba(251, 146, 60, 0.74)',
     cornerRoundness: 0.16,
   },
@@ -405,37 +406,23 @@ export const RANCH_EXPANSION_AREAS: readonly RanchReservedAreaDef[] = [
     name: 'ဝက်မွေးမြူရေး မြေကွက် #4 (Pig Ranch Area #4)',
     shortLabel: 'ဝက်ခြံနေရာ #4',
     minX: -14,
-    minY: 4,
+    minY: -51,
     maxX: -3,
-    maxY: 12,
-    entryTile: [-8, 4],
+    maxY: -43,
+    entryTile: [-8, -43],
     mapStrokeColor: 'rgba(251, 146, 60, 0.74)',
     cornerRoundness: 0.16,
   },
-  {
-    id: 'ranch_chicken_area_5',
-    kind: 'chicken_coop',
-    name: 'ကြက်မွေးမြူရေး မြေကွက် #5 (Chicken Ranch Area #5)',
-    shortLabel: 'ကြက်ခြံနေရာ #5',
-    minX: 0,
-    minY: 4,
-    maxX: 9,
-    maxY: 12,
-    entryTile: [4, 4],
-    mapStrokeColor: 'rgba(250, 204, 21, 0.74)',
-    cornerRoundness: 0.18,
-  },
-  // Row 5 (South Poultry & Swine Village, ty: 18..26) — right off existing Town West Trail (ty: 16)
   {
     id: 'ranch_pig_area_5',
     kind: 'pig_pen',
     name: 'ဝက်မွေးမြူရေး မြေကွက် #5 (Pig Ranch Area #5)',
     shortLabel: 'ဝက်ခြံနေရာ #5',
-    minX: -31,
-    minY: 18,
-    maxX: -20,
-    maxY: 26,
-    entryTile: [-25, 18],
+    minX: 0,
+    minY: -51,
+    maxX: 11,
+    maxY: -43,
+    entryTile: [6, -43],
     mapStrokeColor: 'rgba(251, 146, 60, 0.74)',
     cornerRoundness: 0.16,
   },
@@ -444,26 +431,53 @@ export const RANCH_EXPANSION_AREAS: readonly RanchReservedAreaDef[] = [
     kind: 'pig_pen',
     name: 'ဝက်မွေးမြူရေး မြေကွက် #6 (Pig Ranch Area #6)',
     shortLabel: 'ဝက်ခြံနေရာ #6',
-    minX: -17,
-    minY: 18,
-    maxX: -6,
-    maxY: 26,
-    entryTile: [-11, 18],
+    minX: 14,
+    minY: -51,
+    maxX: 25,
+    maxY: -43,
+    entryTile: [20, -43],
     mapStrokeColor: 'rgba(251, 146, 60, 0.74)',
     cornerRoundness: 0.16,
+  },
+  {
+    id: 'ranch_chicken_area_5',
+    kind: 'chicken_coop',
+    name: 'ကြက်မွေးမြူရေး မြေကွက် #5 (Chicken Ranch Area #5)',
+    shortLabel: 'ကြက်ခြံနေရာ #5',
+    minX: 28,
+    minY: -51,
+    maxX: 38,
+    maxY: -43,
+    entryTile: [33, -43],
+    mapStrokeColor: 'rgba(250, 204, 21, 0.74)',
+    cornerRoundness: 0.18,
   },
   {
     id: 'ranch_chicken_area_6',
     kind: 'chicken_coop',
     name: 'ကြက်မွေးမြူရေး မြေကွက် #6 (Chicken Ranch Area #6)',
     shortLabel: 'ကြက်ခြံနေရာ #6',
-    minX: -3,
-    minY: 18,
-    maxX: 7,
-    maxY: 26,
-    entryTile: [2, 18],
+    minX: 41,
+    minY: -51,
+    maxX: 51,
+    maxY: -43,
+    entryTile: [46, -43],
     mapStrokeColor: 'rgba(250, 204, 21, 0.74)',
     cornerRoundness: 0.18,
+  },
+  // Step 94: Right half of the split oversized cow pasture near Build Zone central entrance
+  {
+    id: 'ranch_cow_pasture_7',
+    kind: 'cow_pasture',
+    name: 'နွားမွေးမြူရေး မြက်ခင်းပြင် #7 (Cow Ranch Pasture #7)',
+    shortLabel: 'နွားစားကျက် #7',
+    minX: 61,
+    minY: -31,
+    maxX: 75,
+    maxY: -14,
+    entryTile: [68, -14],
+    mapStrokeColor: 'rgba(132, 204, 22, 0.78)',
+    cornerRoundness: 0.24,
   },
 ] as const;
 

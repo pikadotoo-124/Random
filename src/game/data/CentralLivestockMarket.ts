@@ -159,8 +159,8 @@ export const CENTRAL_MARKET_DECOR_PROPS: readonly MarketPropPlacement[] = [
   { id: 'mkt_sign_center', tx: 47, ty: -11, tex: 'ranch_prop_market_sign', scale: 0.96, originY: 0.88 },
   { id: 'mkt_milk_c', tx: 48, ty: -12, tex: 'ranch_prop_milk_cans', scale: 0.9, originY: 0.84 },
   { id: 'mkt_hay_c', tx: 52, ty: -12, tex: 'ranch_prop_hay_bale', scale: 0.88, originY: 0.8 },
-  { id: 'mkt_barrel_e', tx: 54, ty: -12, tex: 'obj_barrel', scale: 0.82, originY: 0.82 },
-  { id: 'mkt_eggs_e', tx: 56, ty: -11, tex: 'ranch_prop_egg_basket', scale: 0.9, originY: 0.82 },
+  { id: 'mkt_barrel_e', tx: 53.6, ty: -12.3, tex: 'obj_barrel', scale: 0.8, originY: 0.82 },
+  { id: 'mkt_eggs_e', tx: 56.3, ty: -11.3, tex: 'ranch_prop_egg_basket', scale: 0.88, originY: 0.82 },
   { id: 'mkt_flower_1', tx: 46, ty: -11, tex: 'obj_flower_bed', scale: 0.72, originY: 0.78 },
   { id: 'mkt_flower_2', tx: 53, ty: -11, tex: 'obj_flower_bed', scale: 0.72, originY: 0.78 },
 ];
@@ -433,6 +433,33 @@ export function isTileInMarketDisplayPen(tx: number, ty: number): boolean {
   for (const stall of CENTRAL_MARKET_STALLS) {
     const b = stall.penBounds;
     if (tx >= b.minX + 0.15 && tx <= b.maxX - 0.15 && ty >= b.minY + 0.15 && ty <= b.maxY - 0.15) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Step 94: Strict exclusion helper ensuring ZERO trees, rocks, bushes, or clutter spawn
+ * anywhere inside the Central Livestock Market or its 3 species display pens.
+ */
+export function isTileInCentralLivestockMarket(tx: number, ty: number, pad = 0): boolean {
+  if (
+    tx >= CENTRAL_LIVESTOCK_MARKET_BOUNDS.minX - pad &&
+    tx <= CENTRAL_LIVESTOCK_MARKET_BOUNDS.maxX + pad &&
+    ty >= CENTRAL_LIVESTOCK_MARKET_BOUNDS.minY - pad &&
+    ty <= CENTRAL_LIVESTOCK_MARKET_BOUNDS.maxY + pad
+  ) {
+    return true;
+  }
+  for (const stall of CENTRAL_MARKET_STALLS) {
+    const b = stall.penBounds;
+    if (
+      tx >= Math.floor(b.minX) - pad &&
+      tx <= Math.ceil(b.maxX) + pad &&
+      ty >= Math.floor(b.minY) - pad &&
+      ty <= Math.ceil(b.maxY) + pad
+    ) {
       return true;
     }
   }

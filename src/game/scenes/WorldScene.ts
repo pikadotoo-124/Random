@@ -73,6 +73,11 @@ import {
   RANCH_BUILDING_SPRITE_METRICS,
   resolveAnimalFrameIndex,
 } from '../textures/RanchArtRenderer';
+import {
+  getPetBreedDef,
+  PET_HUNGRY_THRESHOLD,
+  PET_SHOP_CONFIG,
+} from '../data/PetCatalog';
 import type {
   LivestockKind,
   LivestockMerchantDef,
@@ -80,6 +85,9 @@ import type {
   RanchAnimalMotionState,
   RanchBuildingRecord,
   LivestockGrowthStage,
+  PetCareState,
+  PetMotionState,
+  PlayerPetRecord,
 } from '../types';
 import { BuildingSystem } from '../systems/BuildingSystem';
 import { ClothingSystem } from '../systems/ClothingSystem';
@@ -539,6 +547,8 @@ export class WorldScene extends Phaser.Scene {
     phase: number;
     cyclePeriodMs: number;
     offsetMs: number;
+    stationaryIdle?: boolean;
+    labelOffsetY?: number;
   }> = [];
 
   public static readonly MOVE_SPEED_TILES_PER_SEC = MOVEMENT_SPEEDS[DEFAULT_MOVEMENT_MODE];
@@ -1171,6 +1181,8 @@ export class WorldScene extends Phaser.Scene {
   public onSelectRanchPlot?: (plot: RanchPlotDefinition) => void;
   public onSelectRanchBuilding?: (building: RanchBuildingRecord) => void;
   public onSelectLivestockMerchant?: (merchant: LivestockMerchantDef) => void;
+  public onOpenPetShop?: () => void;
+  public onSelectPet?: (petId: string) => void;
   public onSelectRemotePlayer?: (player: RemotePlayer) => void;
   public isSceneReady = false;
   public onSceneReady?: () => void;
@@ -1220,6 +1232,22 @@ export class WorldScene extends Phaser.Scene {
   public nearbyRanchPlot: RanchPlotDefinition | null = null;
   public nearbyRanchBuilding: RanchBuildingRecord | null = null;
   public nearbyLivestockMerchant: LivestockMerchantDef | null = null;
+  public nearbyPetShopMerchant = false;
+  public nearbyPetId: string | null = null;
+  private petDisplaySprites: Array<{ sprite: Phaser.GameObjects.Sprite; baseY: number; phase: number }> = [];
+  private worldPetVisuals = new Map<
+    string,
+    {
+      sprite: Phaser.GameObjects.Sprite;
+      nameText: Phaser.GameObjects.Text;
+      hungerText: Phaser.GameObjects.Text;
+      tileX: number;
+      tileY: number;
+      facing: 'down' | 'left' | 'right' | 'up';
+      phase: number;
+      lastBurstAt: number;
+    }
+  >();
 
   constructor() {
     super({ key: 'WorldScene' });
@@ -2855,6 +2883,8 @@ export class WorldScene extends Phaser.Scene {
         return { tex: 'obj_house_sign', originY: 46 / 52 };
       case 'wooden_mailbox':
         return { tex: 'obj_wooden_mailbox', originY: 48 / 56 };
+      case 'dog_house':
+        return { tex: 'obj_dog_house', originY: 0.86 };
       case 'decor_bench':
         return { tex: 'obj_bench', originY: 0.83 };
       case 'decor_stone_bench':
@@ -3056,7 +3086,13 @@ export class WorldScene extends Phaser.Scene {
       defaultDir: 'down' | 'left' | 'right' | 'up',
       role: 'merchant' | 'blacksmith' | 'baker' | 'grocer' | 'florist' | 'elder' | 'settler' | 'farmer',
       offsetX = 0,
-      offsetY = 0
+      offsetY = 0,
+      options?: {
+        stationaryIdle?: boolean;
+        labelDepth?: number;
+        labelOffsetY?: number;
+        labelBg?: string;
+      }
     ) => {
       const pos = MapSystem.tileToWorld(tileX, tileY);
       const sx = pos.x + offsetX;
@@ -3074,11 +3110,14 @@ export class WorldScene extends Phaser.Scene {
       this.mapSystem.setProtectedProp(tileX, tileY, true);
       this.mapSystem.setCollision(tileX, tileY, true);
 
-      const nameText = createCrispWorldText(this, sx, sy - 44, label, 'npc', {
+      const labelOffsetY = options?.labelOffsetY ?? -44;
+      const labelDepth = options?.labelDepth ?? 25048;
+      const nameText = createCrispWorldText(this, sx, sy + labelOffsetY, label, 'npc', {
         color: labelColor,
+        ...(options?.labelBg ? { backgroundColor: options.labelBg } : {}),
       })
         .setOrigin(0.5)
-        .setDepth(25048);
+        .setDepth(labelDepth);
 
       const idx = this.townNpcs.length;
       this.townNpcs.push({
@@ -3094,6 +3133,8 @@ export class WorldScene extends Phaser.Scene {
         phase: (tileX * 1.3 + tileY * 0.7) % (Math.PI * 2),
         cyclePeriodMs: 4600 + idx * 670,
         offsetMs: idx * 1130,
+        stationaryIdle: Boolean(options?.stationaryIdle),
+        labelOffsetY,
       });
     };
 
@@ -3246,6 +3287,68 @@ export class WorldScene extends Phaser.Scene {
     placeTownProp(28, 35, 'obj_flower_stand', 0.84, true, [0.95, 0.65]);
     placeTownProp(26, 37, 'obj_flower_pot', 0.85, true, [0.75, 0.52]);
     spawnTownNpc(28, 36, 'npc_florist', 'ဒေစီ (ပန်းသည်မလေး)', '#f472b6', 'down', 'florist', 2, 0);
+
+    // === 4B. STEP 95: TOWN CENTER PREMIUM PET SHOP BOUTIQUE (tx: 19..21, ty: 33..34) ===
+    placeTownBuilding(
+      PET_SHOP_CONFIG.bounds.minX,
+      PET_SHOP_CONFIG.bounds.minY,
+      3,
+      2,
+      PET_SHOP_CONFIG.buildingTex,
+      122 / 144,
+      PET_SHOP_CONFIG.displayLabel,
+      '#fde68a',
+      138
+    );
+    placeTownProp(19, 35, 'obj_flower_pot', 0.85, true, [0.75, 0.52]);
+    placeTownProp(21, 35, 'obj_flower_pot', 0.85, true, [0.75, 0.52]);
+    spawnTownNpc(
+      PET_SHOP_CONFIG.merchant.tileX,
+      PET_SHOP_CONFIG.merchant.tileY,
+      PET_SHOP_CONFIG.merchant.npcKey,
+      PET_SHOP_CONFIG.merchant.labelMy,
+      '#fff8eb',
+      PET_SHOP_CONFIG.merchant.facing,
+      'merchant',
+      0,
+      0,
+      {
+        stationaryIdle: true,
+        labelDepth: 25090,
+        labelOffsetY: -49,
+        labelBg: 'rgba(18, 22, 28, 0.88)',
+      }
+    );
+    const petShopLanternPos = MapSystem.tileToWorld(20, 34);
+    const petShopGlow = this.add
+      .image(petShopLanternPos.x, petShopLanternPos.y - 14, 'fx_glow_warm')
+      .setOrigin(0.5)
+      .setDepth(24512)
+      .setBlendMode(Phaser.BlendModes.ADD)
+      .setScale(1.1)
+      .setAlpha(0);
+    this.townLights.push({
+      sprite: petShopGlow,
+      baseAlpha: 0.65,
+      baseScale: 1.1,
+      flicker: true,
+      alwaysWarmMin: 0,
+      phase: 2.1,
+    });
+    // Animated Pet Boutique display companions outside window (purely decorative)
+    this.petDisplaySprites = [];
+    for (const dp of PET_SHOP_CONFIG.displayPets) {
+      const bDef = getPetBreedDef(dp.breedId);
+      if (!bDef || !this.textures.exists(bDef.spriteKey)) continue;
+      const wp = MapSystem.tileToWorld(dp.tileX, dp.tileY);
+      const sp = this.add
+        .sprite(wp.x, wp.y + 16, bDef.spriteKey, 2)
+        .setOrigin(0.5, 0.88)
+        .setScale(bDef.scale * 0.92)
+        .setDepth((dp.tileX + dp.tileY) * 100 + 50);
+      if (dp.species === 'cat') sp.setFlipX(true);
+      this.petDisplaySprites.push({ sprite: sp, baseY: wp.y + 16, phase: dp.tileX * 1.3 });
+    }
 
     // === 5. SOUTH-EAST QUARTER: OUTDOOR MARKET & POCKET PARK ===
     // Outdoor Market Stalls & Goods
@@ -3463,18 +3566,28 @@ export class WorldScene extends Phaser.Scene {
     // Step 92: Central Livestock Market Pavilion, Stalls, Layered Display Pens & Props
     this.buildCentralLivestockMarket();
 
-    // Step 87/92: Consolidated Livestock Merchants under their dedicated Central Market stalls
+    // Step 87/92/94: Consolidated Livestock Merchants with Burmese names above stalls & safe stationary idle
     for (const merchant of LIVESTOCK_MERCHANTS) {
+      const displayLabel =
+        merchant.nameMy && merchant.shortLabelMy
+          ? `${merchant.nameMy} • ${merchant.shortLabelMy}`
+          : merchant.shortName;
       spawnTownNpc(
         merchant.tileX,
         merchant.tileY,
         merchant.npcKey,
-        merchant.shortName,
-        merchant.accentColor,
+        displayLabel,
+        '#fff8eb',
         merchant.facing,
         merchant.npcKey.replace('npc_', '') as any,
         0,
-        0
+        0,
+        {
+          stationaryIdle: true,
+          labelDepth: 25090,
+          labelOffsetY: -49,
+          labelBg: 'rgba(18, 22, 28, 0.88)',
+        }
       );
     }
 
@@ -3844,34 +3957,23 @@ export class WorldScene extends Phaser.Scene {
 
         let animalScale = 1;
         if (node.type === 'tree') {
-          // 8-variant organic tree distribution across Alpine Pines, Emerald Glade Blossoms/Birches, and Woodland Oaks
+          // Step 94: Natural rounded Broadleaf trees across Ranch, outer ridge transition, and roadsides (zero spiky pine sprites)
           const treeHash = hash2D(node.tileX, node.tileY, 613);
           const pick = treeHash % 100;
-          const isNorthernAlpine =
-            node.tileY <= -33 ||
-            (node.tileX <= -28 && node.tileY <= 4) ||
-            (node.tileX >= 111 && node.tileY <= 6);
           const isGladeZone = node.tileX >= 70 && node.tileX <= 104 && node.tileY >= 12 && node.tileY <= 34;
 
-          if (isNorthernAlpine) {
-            if (pick < 42) tex = 'obj_tree_pine';
-            else if (pick < 78) tex = 'obj_tree_pine_1';
-            else if (pick < 90) tex = 'obj_tree';
-            else tex = 'obj_tree_oak_1';
-          } else if (isGladeZone) {
+          if (isGladeZone) {
             if (pick < 24) tex = 'obj_tree_blossom';
             else if (pick < 44) tex = 'obj_tree_blossom_1';
             else if (pick < 64) tex = 'obj_tree_birch';
             else if (pick < 80) tex = 'obj_tree_birch_1';
             else tex = 'obj_tree_oak_1';
           } else {
-            if (pick < 20) tex = 'obj_tree';
-            else if (pick < 38) tex = 'obj_tree_oak_1';
-            else if (pick < 54) tex = 'obj_tree_birch';
-            else if (pick < 68) tex = 'obj_tree_birch_1';
-            else if (pick < 80) tex = 'obj_tree_pine';
-            else if (pick < 89) tex = 'obj_tree_pine_1';
-            else if (pick < 95) tex = 'obj_tree_blossom';
+            if (pick < 28) tex = 'obj_tree';
+            else if (pick < 52) tex = 'obj_tree_oak_1';
+            else if (pick < 68) tex = 'obj_tree_birch';
+            else if (pick < 82) tex = 'obj_tree_birch_1';
+            else if (pick < 91) tex = 'obj_tree_blossom';
             else tex = 'obj_tree_blossom_1';
           }
 
@@ -8492,6 +8594,18 @@ export class WorldScene extends Phaser.Scene {
       return;
     }
 
+    // 5C. Step 95: Town Center Pet Shop & Living Pet Interaction
+    if (this.nearbyPetShopMerchant && this.onOpenPetShop) {
+      SoundSynth.playRustle();
+      this.onOpenPetShop();
+      return;
+    }
+    if (this.nearbyPetId && this.onSelectPet) {
+      SoundSynth.playRustle();
+      this.onSelectPet(this.nearbyPetId);
+      return;
+    }
+
     // 6. Friendly Village NPC conversation check (Baker, Florist, Elder, Farmer)
     if (this.nearbyVillageNpc) {
       SoundSynth.playRustle();
@@ -10308,45 +10422,68 @@ export class WorldScene extends Phaser.Scene {
       let facing: 'down' | 'left' | 'right' | 'up' = npc.defaultDir;
       let step = 0;
 
-      // Micro-walk travel span (~6px within tile footprint so NPCs never clip neighbors)
-      const strideRadiusX = npc.role === 'elder' || npc.role === 'farmer' || npc.role === 'settler' ? 6.5 : 5.0;
-      const strideRadiusY = npc.role === 'blacksmith' ? -3.0 : 1.5;
+      const isLivestockMerchantStationary =
+        Boolean(npc.stationaryIdle) ||
+        npc.role === ('ranch_pig_merchant' as any) ||
+        npc.role === ('ranch_cow_merchant' as any) ||
+        npc.role === ('ranch_chicken_merchant' as any);
 
-      if (tNorm < 0.48) {
-        // Calm idle breathing facing stall/plaza (boots firmly planted)
-        facing = npc.defaultDir;
-        step = Math.floor((localMs + npc.phase * 250) / 920) % 2 === 0 ? 0 : 3;
-      } else if (tNorm < 0.66) {
-        // Short walk out to tend goods / patrol post
-        const p = (tNorm - 0.48) / 0.18;
-        const ease = p * p * (3 - 2 * p);
-        ox = strideRadiusX * ease;
-        oy = strideRadiusY * ease;
-        facing = Math.abs(strideRadiusY) > Math.abs(strideRadiusX) ? (strideRadiusY < 0 ? 'up' : 'down') : 'right';
-        step = WorldScene.WALK_FRAME_SEQUENCE[Math.floor(localMs / 150) % 4];
-      } else if (tNorm < 0.82) {
-        // Brief pause & inspect stall / stretch
-        ox = strideRadiusX;
-        oy = strideRadiusY;
-        facing = npc.role === 'blacksmith' ? 'up' : 'down';
-        step = Math.floor(localMs / 860) % 2 === 0 ? 0 : 3;
+      if (isLivestockMerchantStationary) {
+        // Step 94: Calm, collision-safe in-place idle breathing & gentle facing glances (never clips stall/pen fences)
+        ox = 0;
+        oy = 0;
+        if (tNorm < 0.56) {
+          facing = npc.defaultDir;
+        } else if (tNorm < 0.74) {
+          facing = 'left';
+        } else if (tNorm < 0.88) {
+          facing = npc.defaultDir;
+        } else {
+          facing = 'right';
+        }
+        step = Math.floor((localMs + npc.phase * 250) / 960) % 2 === 0 ? 0 : 3;
       } else {
-        // Walk smoothly back to resting spot
-        const p = (tNorm - 0.82) / 0.18;
-        const ease = 1 - p * p * (3 - 2 * p);
-        ox = strideRadiusX * ease;
-        oy = strideRadiusY * ease;
-        facing = Math.abs(strideRadiusY) > Math.abs(strideRadiusX) ? (strideRadiusY < 0 ? 'down' : 'up') : 'left';
-        step = WorldScene.WALK_FRAME_SEQUENCE[Math.floor(localMs / 150) % 4];
+        // Micro-walk travel span (~6px within tile footprint so NPCs never clip neighbors)
+        const strideRadiusX = npc.role === 'elder' || npc.role === 'farmer' || npc.role === 'settler' ? 6.5 : 5.0;
+        const strideRadiusY = npc.role === 'blacksmith' ? -3.0 : 1.5;
+
+        if (tNorm < 0.48) {
+          // Calm idle breathing facing stall/plaza (boots firmly planted)
+          facing = npc.defaultDir;
+          step = Math.floor((localMs + npc.phase * 250) / 920) % 2 === 0 ? 0 : 3;
+        } else if (tNorm < 0.66) {
+          // Short walk out to tend goods / patrol post
+          const p = (tNorm - 0.48) / 0.18;
+          const ease = p * p * (3 - 2 * p);
+          ox = strideRadiusX * ease;
+          oy = strideRadiusY * ease;
+          facing = Math.abs(strideRadiusY) > Math.abs(strideRadiusX) ? (strideRadiusY < 0 ? 'up' : 'down') : 'right';
+          step = WorldScene.WALK_FRAME_SEQUENCE[Math.floor(localMs / 150) % 4];
+        } else if (tNorm < 0.82) {
+          // Brief pause & inspect stall / stretch
+          ox = strideRadiusX;
+          oy = strideRadiusY;
+          facing = npc.role === 'blacksmith' ? 'up' : 'down';
+          step = Math.floor(localMs / 860) % 2 === 0 ? 0 : 3;
+        } else {
+          // Walk smoothly back to resting spot
+          const p = (tNorm - 0.82) / 0.18;
+          const ease = 1 - p * p * (3 - 2 * p);
+          ox = strideRadiusX * ease;
+          oy = strideRadiusY * ease;
+          facing = Math.abs(strideRadiusY) > Math.abs(strideRadiusX) ? (strideRadiusY < 0 ? 'down' : 'up') : 'left';
+          step = WorldScene.WALK_FRAME_SEQUENCE[Math.floor(localMs / 150) % 4];
+        }
       }
 
       const nx = npc.baseX + ox;
       const ny = npc.baseY + oy;
       const npcDepthSum = npc.tileX + npc.tileY + oy / 16;
+      const labelOffsetY = npc.labelOffsetY ?? -44;
       npc.sprite.setPosition(nx, ny);
       npc.sprite.setDepth(npcDepthSum * 100 + 52);
       npc.sprite.setFrame(this.getDirectionRowOffset(facing) + step);
-      npc.nameText.setPosition(Math.round(nx), Math.round(ny - 44));
+      npc.nameText.setPosition(Math.round(nx), Math.round(ny + labelOffsetY));
 
       const isNpcStride = step === 1 || step === 2;
       npc.shadow.setPosition(nx + 1.5, ny + 0.5);
@@ -10354,6 +10491,9 @@ export class WorldScene extends Phaser.Scene {
       npc.shadow.setScale(isNpcStride ? 0.86 : 0.92, isNpcStride ? 0.64 : 0.68);
       npc.shadow.setAlpha(isNpcStride ? 0.41 : 0.46);
     }
+
+    // 3.9 Step 95: Living Pet Companions & Pet Shop Display Animals
+    this.updatePetCompanions(time, delta, camView, hasCamView, entityCullPad);
 
     // 4. Update Interaction Proximity Detection & Merchant Compass Guide
     this.checkNearbyInteractions();
@@ -10660,6 +10800,26 @@ export class WorldScene extends Phaser.Scene {
       if (d <= bestMerchantDist) {
         bestMerchantDist = d;
         this.nearbyLivestockMerchant = merchant;
+      }
+    }
+    const pmDist = Math.hypot(
+      ptx - PET_SHOP_CONFIG.merchant.tileX,
+      pty - PET_SHOP_CONFIG.merchant.tileY
+    );
+    this.nearbyPetShopMerchant = pmDist <= 2.6;
+
+    this.nearbyPetId = null;
+    const localUid = this.networkSystem?.localPlayerId || '';
+    let bestPetDist = 2.25;
+    if (localUid) {
+      for (const [petId, vis] of this.worldPetVisuals.entries()) {
+        const rec = this.networkSystem?.playerPets?.[petId] as PlayerPetRecord | undefined;
+        if (!rec || rec.ownerId !== localUid) continue;
+        const d = Math.hypot(ptx - vis.tileX, pty - vis.tileY);
+        if (d <= bestPetDist) {
+          bestPetDist = d;
+          this.nearbyPetId = petId;
+        }
       }
     }
     this.updateNearbyWaterPrompt();
@@ -11058,13 +11218,33 @@ export class WorldScene extends Phaser.Scene {
         targetId: 'campfire_cook',
       });
     } else if (this.nearbyLivestockMerchant) {
+      const m = this.nearbyLivestockMerchant;
       this.emitInteractionPrompt({
         type: 'livestock_merchant',
-        title: `${this.nearbyLivestockMerchant.shortName} • ${this.nearbyLivestockMerchant.name}`,
-        subtitle: `${this.nearbyLivestockMerchant.categoryLabel} ဆိုင်ဖွင့်ရန်`,
+        title: m.nameMy && m.shortLabelMy ? `${m.nameMy} • ${m.shortLabelMy}` : `${m.shortName} • ${m.name}`,
+        subtitle: `${m.categoryLabel} ဆိုင်ဖွင့်ရန်`,
         actionKey: 'E',
-        targetId: `livestock_merchant_${this.nearbyLivestockMerchant.id}`,
+        targetId: `livestock_merchant_${m.id}`,
       });
+    } else if (this.nearbyPetShopMerchant) {
+      this.emitInteractionPrompt({
+        type: 'npc',
+        title: PET_SHOP_CONFIG.merchant.labelMy,
+        subtitle: 'ခွေး၊ ကြောင်နှင့် အစာဆိုင်ဖွင့်ရန်',
+        actionKey: 'E',
+        targetId: 'town_pet_shop',
+      });
+    } else if (this.nearbyPetId) {
+      const pRec = this.networkSystem?.playerPets?.[this.nearbyPetId] as PlayerPetRecord | undefined;
+      if (pRec) {
+        this.emitInteractionPrompt({
+          type: 'npc',
+          title: `${pRec.species === 'dog' ? '🐕' : '🐈'} ${pRec.name}`,
+          subtitle: 'အစာကျွေး / ချီယူ / ကစားရန်',
+          actionKey: 'E',
+          targetId: `pet_${pRec.petId}`,
+        });
+      }
     } else if (this.nearbyVillageNpc) {
       this.emitInteractionPrompt({
         type: 'npc',
@@ -13313,5 +13493,203 @@ export class WorldScene extends Phaser.Scene {
 
   public getZoom(): number {
     return this.cameras.main ? this.cameras.main.zoom : this.camTargetZoom;
+  }
+
+  /**
+   * Step 95: Viewport-culled, collision-safe living Pet Companion simulation & rendering.
+   * Free-plan friendly: local smooth AI + low-frequency throttled owner position sync.
+   */
+  private updatePetCompanions(
+    time: number,
+    delta: number,
+    camView: Phaser.Geom.Rectangle | null,
+    hasCamView: boolean,
+    cullPad: number
+  ): void {
+    for (const dp of this.petDisplaySprites) {
+      if (!dp.sprite.active) continue;
+      const breath = Math.sin(time * 0.0032 + dp.phase) * 0.03;
+      const baseScale = Math.abs(dp.sprite.scaleX) || 0.9;
+      dp.sprite.setScale(dp.sprite.scaleX < 0 ? -baseScale : baseScale, baseScale * (1 + breath));
+    }
+
+    if (!this.networkSystem) return;
+    const pets = (this.networkSystem.playerPets || {}) as Record<string, PlayerPetRecord>;
+    const states = (this.networkSystem.petStates || {}) as Record<string, PetMotionState>;
+    const careMap = (this.networkSystem.petCareState || {}) as Record<string, PetCareState>;
+    const localUid = this.networkSystem.localPlayerId || '';
+    const dt = Math.min(delta / 1000, 0.05);
+
+    const activeIds = new Set<string>();
+    for (const [petId, rec] of Object.entries(pets)) {
+      const st = states[petId];
+      if (!st || st.locationScope !== 'world') continue;
+      const breed = getPetBreedDef(rec.breedId);
+      if (!breed || !this.textures.exists(breed.spriteKey)) continue;
+      activeIds.add(petId);
+
+      let vis = this.worldPetVisuals.get(petId);
+      if (!vis) {
+        const wp = MapSystem.tileToWorld(st.tileX, st.tileY);
+        const sprite = this.add
+          .sprite(wp.x, wp.y + 16, breed.spriteKey, 0)
+          .setOrigin(0.5, 0.88)
+          .setScale(breed.scale)
+          .setInteractive({ useHandCursor: true });
+        sprite.on('pointerdown', () => {
+          if (this.onSelectPet) this.onSelectPet(petId);
+        });
+        const nameText = createCrispWorldText(this, wp.x, wp.y - 24, rec.name, 'npc', {
+          color: '#fef3c7',
+          backgroundColor: 'rgba(18, 22, 28, 0.78)',
+        })
+          .setOrigin(0.5)
+          .setDepth(25052);
+        const hungerText = this.add
+          .text(wp.x, wp.y - 38, rec.species === 'dog' ? '🍖' : '🐟', {
+            fontSize: '12px',
+          })
+          .setOrigin(0.5)
+          .setDepth(25053)
+          .setVisible(false);
+        vis = {
+          sprite,
+          nameText,
+          hungerText,
+          tileX: st.tileX,
+          tileY: st.tileY,
+          facing: st.facing || 'down',
+          phase: (petId.length * 1.7) % 6.28,
+          lastBurstAt: 0,
+        };
+        this.worldPetVisuals.set(petId, vis);
+      }
+
+      if (vis.nameText.text !== rec.name) vis.nameText.setText(rec.name);
+
+      const isMine = Boolean(localUid && rec.ownerId === localUid);
+      let animPose = 0;
+      let isMovingNow = false;
+
+      if (st.mode === 'carried' && st.carriedByUid) {
+        if (st.carriedByUid === localUid) {
+          vis.tileX = this.playerTileX;
+          vis.tileY = this.playerTileY + 0.08;
+        } else {
+          const remote = this.networkSystem.remotePlayers.get(st.carriedByUid);
+          if (remote) {
+            vis.tileX = remote.tileX;
+            vis.tileY = remote.tileY + 0.08;
+          }
+        }
+        animPose = 2;
+      } else if (isMine && st.mode === 'follow' && rec.species === 'dog') {
+        const targetX = this.playerTileX - (this.playerDirection === 'right' ? 1.05 : -1.05);
+        const targetY = this.playerTileY + 0.35;
+        const dx = targetX - vis.tileX;
+        const dy = targetY - vis.tileY;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 10.5) {
+          if (this.mapSystem.isWalkable(targetX, targetY)) {
+            vis.tileX = targetX;
+            vis.tileY = targetY;
+          }
+        } else if (dist > 0.35) {
+          const speed = dist > 2.8 ? 4.4 : 2.9;
+          const nx = vis.tileX + (dx / dist) * speed * dt;
+          const ny = vis.tileY + (dy / dist) * speed * dt;
+          if (this.mapSystem.isWalkable(nx, vis.tileY)) vis.tileX = nx;
+          if (this.mapSystem.isWalkable(vis.tileX, ny)) vis.tileY = ny;
+          vis.facing = dx < -0.05 ? 'left' : dx > 0.05 ? 'right' : vis.facing;
+          isMovingNow = true;
+          animPose = Math.floor(time / 160) % 2 === 0 ? 0 : 1;
+          this.networkSystem.sendSyncPetPos(
+            petId,
+            Number(vis.tileX.toFixed(2)),
+            Number(vis.tileY.toFixed(2)),
+            vis.facing,
+            dist > 2.8 ? 'run' : 'walk',
+            'world'
+          );
+        } else {
+          animPose = Math.floor(time / 1400) % 3 === 0 ? 2 : 0;
+        }
+      } else if (isMine && st.mode === 'home') {
+        const dx = st.homeTileX - vis.tileX;
+        const dy = st.homeTileY - vis.tileY;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 0.28) {
+          const speed = 2.4;
+          const nx = vis.tileX + (dx / dist) * speed * dt;
+          const ny = vis.tileY + (dy / dist) * speed * dt;
+          if (this.mapSystem.isWalkable(nx, ny)) {
+            vis.tileX = nx;
+            vis.tileY = ny;
+          } else {
+            vis.tileX = st.homeTileX;
+            vis.tileY = st.homeTileY;
+          }
+          vis.facing = dx < -0.05 ? 'left' : 'right';
+          isMovingNow = true;
+          animPose = Math.floor(time / 180) % 2 === 0 ? 0 : 1;
+        } else {
+          animPose = Math.floor((time + vis.phase * 1000) / 5000) % 2 === 0 ? 2 : 3;
+        }
+      } else {
+        const lerp = 1 - Math.exp(-8 * dt);
+        vis.tileX += (st.tileX - vis.tileX) * lerp;
+        vis.tileY += (st.tileY - vis.tileY) * lerp;
+        isMovingNow = Math.hypot(st.tileX - vis.tileX, st.tileY - vis.tileY) > 0.1;
+        animPose =
+          st.animation === 'sleep'
+            ? 3
+            : st.animation === 'sit'
+            ? 2
+            : isMovingNow
+            ? Math.floor(time / 170) % 2
+            : 0;
+      }
+
+      const wp = MapSystem.tileToWorld(vis.tileX, vis.tileY);
+      const carriedLiftY = st.mode === 'carried' ? -22 : 0;
+      const inView =
+        !hasCamView ||
+        !camView ||
+        WorldScene.isPointInPaddedView(wp.x, wp.y + 16, camView.x, camView.y, camView.right, camView.bottom, cullPad);
+      vis.sprite.setVisible(inView);
+      vis.nameText.setVisible(inView && this.contextualHudVisible);
+      const care = careMap[petId];
+      const isHungry = Boolean(care && care.hunger < PET_HUNGRY_THRESHOLD);
+      vis.hungerText.setVisible(inView && isHungry);
+
+      if (!inView) continue;
+
+      const hop = st.animation === 'happy' && !isMovingNow ? Math.abs(Math.sin(time * 0.012)) * -4 : 0;
+      vis.sprite.setPosition(wp.x, wp.y + 16 + carriedLiftY + hop);
+      vis.sprite.setFrame(animPose);
+      vis.sprite.setFlipX(vis.facing === 'right');
+      vis.sprite.setDepth((vis.tileX + vis.tileY) * 100 + (st.mode === 'carried' ? 60 : 48));
+      vis.nameText.setPosition(Math.round(wp.x), Math.round(wp.y - 24 + carriedLiftY));
+      vis.hungerText.setPosition(
+        Math.round(wp.x),
+        Math.round(wp.y - 38 + carriedLiftY + Math.sin(time * 0.006) * 2)
+      );
+
+      if (care && care.lastSparkleAt > vis.lastBurstAt) {
+        vis.lastBurstAt = care.lastSparkleAt;
+        if (time > 1000 && Date.now() - care.lastSparkleAt < 5000) {
+          this.spawnFloatingText(Math.round(vis.tileX), Math.round(vis.tileY) - 1, '✨❤️', '#fde047');
+        }
+      }
+    }
+
+    for (const [petId, vis] of Array.from(this.worldPetVisuals.entries())) {
+      if (!activeIds.has(petId)) {
+        vis.sprite.destroy();
+        vis.nameText.destroy();
+        vis.hungerText.destroy();
+        this.worldPetVisuals.delete(petId);
+      }
+    }
   }
 }

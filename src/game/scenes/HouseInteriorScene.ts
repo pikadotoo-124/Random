@@ -18,6 +18,8 @@ import {
   normalizeFurnitureRotation,
   validateInteriorFurniturePlacement,
 } from '../data/HouseInteriorCatalog';
+import { getPetBreedDef, PET_HUNGRY_THRESHOLD } from '../data/PetCatalog';
+import type { PetCareState, PetMotionState, PlayerPetRecord } from '../types';
 import type { PlayerScreenAnchor } from '../farming/waterPromptPosition';
 import {
   JUMP_COOLDOWN_MS,
@@ -119,6 +121,21 @@ export class HouseInteriorScene extends Phaser.Scene {
   public onCommitRemoveFurniture?: (houseId: string, furnitureId: string) => void;
   public onNotice?: (message: string, tone?: 'info' | 'warning' | 'error') => void;
   public onSelectRemotePlayer?: (player: RemotePlayer) => void;
+  public onSelectPet?: (petId: string) => void;
+  private indoorPetVisuals = new Map<
+    string,
+    {
+      sprite: Phaser.GameObjects.Sprite;
+      label: Phaser.GameObjects.Text;
+      tileX: number;
+      tileY: number;
+      targetX: number;
+      targetY: number;
+      nextThinkAt: number;
+      pose: 0 | 1 | 2 | 3;
+      flipX: boolean;
+    }
+  >();
 
   private isSceneCreated = false;
   private isMoving = false;
@@ -1864,6 +1881,7 @@ export class HouseInteriorScene extends Phaser.Scene {
     const nowMs = Date.now();
     this.syncLocalPlayerTransform(nowMs);
     this.updateRemotePeersInside(dt, delta, time);
+    this.updateIndoorPets(dt, time);
     this.checkNearbyInteractions();
     this.emitScreenAnchors();
 
@@ -1872,6 +1890,128 @@ export class HouseInteriorScene extends Phaser.Scene {
       const pulse = 0.13 + Math.sin(time * 0.006) * 0.025;
       for (const glow of this.furnitureGlowObjects) {
         (glow as Phaser.GameObjects.Arc).setAlpha(pulse);
+      }
+    }
+  }
+
+  private updateIndoorPets(dt: number, time: number): void {
+    if (!this.activeInterior || !this.networkSystem) return;
+    const houseId = this.activeInterior.houseId;
+    const t = getHouseInteriorTemplate(this.activeInterior.houseType);
+    const pets = (this.networkSystem.playerPets || {}) as Record<string, PlayerPetRecord>;
+    const states = (this.networkSystem.petStates || {}) as Record<string, PetMotionState>;
+    const careMap = (this.networkSystem.petCareState || {}) as Record<string, PetCareState>;
+    const localUid = this.networkSystem.localPlayerId || '';
+    const active = new Set<string>();
+
+    for (const [petId, rec] of Object.entries(pets)) {
+      const st = states[petId];
+      if (!st || rec.species !== 'cat' || st.locationScope !== 'interior' || st.houseId !== houseId) continue;
+      const breed = getPetBreedDef(rec.breedId);
+      if (!breed || !this.textures.exists(breed.spriteKey)) continue;
+      active.add(petId);
+
+      let vis = this.indoorPetVisuals.get(petId);
+      if (!vis) {
+        const wp = MapSystem.tileToWorld(st.tileX, st.tileY);
+        const sprite = this.add
+          .sprite(wp.x, wp.y + 16, breed.spriteKey, 2)
+          .setOrigin(0.5, 0.88)
+          .setScale(breed.scale)
+          .setInteractive({ useHandCursor: true });
+        sprite.on('pointerdown', () => {
+          if (this.onSelectPet) this.onSelectPet(petId);
+        });
+        const label = this.add
+          .text(wp.x, wp.y - 24, rec.name, {
+            fontSize: '11px',
+            color: '#fef3c7',
+            backgroundColor: 'rgba(18, 22, 28, 0.78)',
+            padding: { x: 4, y: 2 },
+          })
+          .setOrigin(0.5)
+          .setDepth(25052);
+        vis = {
+          sprite,
+          label,
+          tileX: st.tileX,
+          tileY: st.tileY,
+          targetX: st.tileX,
+          targetY: st.tileY,
+          nextThinkAt: time + 1800,
+          pose: 2,
+          flipX: false,
+        };
+        this.indoorPetVisuals.set(petId, vis);
+      }
+
+      const care = careMap[petId];
+      const isHungry = Boolean(care && care.hunger < PET_HUNGRY_THRESHOLD);
+
+      if (st.mode === 'carried' && st.carriedByUid) {
+        if (st.carriedByUid === localUid) {
+          vis.tileX = this.playerTileX;
+          vis.tileY = this.playerTileY + 0.08;
+        }
+        vis.pose = 2;
+      } else {
+        if (time >= vis.nextThinkAt) {
+          vis.nextThinkAt = time + 2600 + Math.random() * 2600;
+          if (isHungry && rec.ownerId === localUid) {
+            // Hungry cat approaches owner gently with a subtle meow cue
+            vis.targetX = this.playerTileX + (Math.random() - 0.5) * 0.8;
+            vis.targetY = this.playerTileY + 0.45;
+          } else if (st.mode === 'home' || Math.random() < 0.35) {
+            vis.targetX = st.homeTileX;
+            vis.targetY = st.homeTileY;
+          } else {
+            // Pick a cozy indoor roaming spot avoiding furniture walls
+            const rx = Math.max(0.8, Math.min(t.width - 1.8, Math.random() * (t.width - 2)));
+            const ry = Math.max(1.2, Math.min(t.height - 1.4, Math.random() * (t.height - 2)));
+            if (isInteriorTileWalkable(this.activeInterior.houseType, this.activeInterior.furniture, rx, ry)) {
+              vis.targetX = rx;
+              vis.targetY = ry;
+            }
+          }
+        }
+        const dx = vis.targetX - vis.tileX;
+        const dy = vis.targetY - vis.tileY;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 0.22) {
+          const speed = isHungry ? 1.9 : 1.35;
+          const nx = vis.tileX + (dx / dist) * speed * dt;
+          const ny = vis.tileY + (dy / dist) * speed * dt;
+          if (isInteriorTileWalkable(this.activeInterior.houseType, this.activeInterior.furniture, nx, ny)) {
+            vis.tileX = nx;
+            vis.tileY = ny;
+          } else {
+            vis.targetX = vis.tileX;
+            vis.targetY = vis.tileY;
+          }
+          vis.flipX = dx > 0.03;
+          vis.pose = Math.floor(time / 190) % 2 === 0 ? 0 : 1;
+        } else {
+          const nearBed = Math.hypot(vis.tileX - st.homeTileX, vis.tileY - st.homeTileY) < 0.8;
+          vis.pose = nearBed ? 3 : 2;
+        }
+      }
+
+      const wp = MapSystem.tileToWorld(vis.tileX, vis.tileY);
+      const liftY = st.mode === 'carried' ? -22 : 0;
+      vis.sprite.setPosition(wp.x, wp.y + 16 + liftY);
+      vis.sprite.setFrame(vis.pose);
+      vis.sprite.setFlipX(vis.flipX);
+      vis.sprite.setDepth((vis.tileX + vis.tileY) * 100 + (st.mode === 'carried' ? 60 : 48));
+      vis.label.setText(isHungry ? `Meow! 🐟 ${rec.name}` : rec.name);
+      vis.label.setPosition(Math.round(wp.x), Math.round(wp.y - 24 + liftY));
+      vis.label.setVisible(this.contextualHudVisible || isHungry);
+    }
+
+    for (const [petId, vis] of Array.from(this.indoorPetVisuals.entries())) {
+      if (!active.has(petId)) {
+        vis.sprite.destroy();
+        vis.label.destroy();
+        this.indoorPetVisuals.delete(petId);
       }
     }
   }

@@ -26,6 +26,7 @@ import {
 import { ClothingRenderer } from './ClothingRenderer';
 import { CropSpriteGenerator } from './CropSpriteGenerator';
 import { registerRanchStep88Textures } from './RanchArtRenderer';
+import { registerPetTextures } from './PetTextures';
 
 /**
  * Modern Stylized 2D Texture Generator
@@ -117,6 +118,7 @@ export class PixelArtGenerator {
     this.createStep71WaterfrontAndBridgeSprites(textures);
     this.createInteriorAndFurnitureSprites(textures);
     registerRanchStep88Textures(textures);
+    registerPetTextures(textures);
   }
 
   // Draw smooth seamless isometric diamond without perimeter outline or skirt seams

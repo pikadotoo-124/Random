@@ -42,10 +42,10 @@ interface RanchPlotCatalogMeta {
 const RANCH_PLOT_META_BY_ID: Readonly<Record<string, RanchPlotCatalogMeta>> = {
   ranch_cow_pasture: {
     plotTypeLabel: 'နွားမွေးမြူရေး မြက်ခင်းပြင်',
-    description: 'မြောက်ဘက် မွေးမြူရေးဇုန်၏ အကျယ်ဝန်းဆုံး မြက်ခင်းပြင်မြေကွက်ဖြစ်ပြီး အနာဂတ်တွင် နွားတင်းကုပ်နှင့် အစာကျွေးနေရာများအတွက် သင့်တော်ပါသည်။',
+    description: 'မြောက်ဘက် မွေးမြူရေးဇုန်၏ သင့်တင့်ကျယ်ဝန်းသော မြက်ခင်းပြင်မြေကွက်ဖြစ်ပြီး နွားတင်းကုပ်နှင့် အစာကျွေးနေရာများအတွက် သင့်တော်ပါသည်။',
     purchasePrice: 3500,
     allowedFutureStructures: ['cow_barn', 'animal_feeding_area', 'water_trough'],
-    signOffset: [2, 0],
+    signOffset: [-2, 0],
   },
   ranch_pig_area: {
     plotTypeLabel: 'ဝက်မွေးမြူရေး မြေကွက်',

@@ -116,6 +116,11 @@ export type NetworkEventType =
   | 'ranch_plots_updated'
   | 'ranch_plot_purchase_result'
   | 'ranch_animals_updated'
+  | 'pet_purchase_result'
+  | 'pet_food_result'
+  | 'pet_action_result'
+  | 'pets_updated'
+  | 'pet_pos_updated'
   | 'ranch_animal_purchase_result'
   | 'ranch_buildings_updated'
   | 'ranch_building_result'
@@ -213,6 +218,10 @@ export class NetworkSystem {
   public ranchCareState: RanchCareStateRecord | null = null;
   public ranchProductStorage: RanchProductStorageMap = {};
   public ranchEconomyLedger: RanchEconomyPlayerLedger | null = null;
+  public playerPets: Record<string, any> = {};
+  public petStates: Record<string, any> = {};
+  public petCareState: Record<string, any> = {};
+  public petFurnitureAssignments: Record<string, any> = {};
   public farmPlotWaterState: FarmPlotWaterStateMap = {};
   public farmCropTiles: FarmCropTilesMap = {};
   public playerWaterUnits = 0;
@@ -439,6 +448,12 @@ export class NetworkSystem {
         this.ranchCareState = state.ranchCareState ? { ...state.ranchCareState } : null;
         this.ranchProductStorage = state.ranchProductStorage ? { ...state.ranchProductStorage } : {};
         this.ranchEconomyLedger = state.ranchEconomyLedger ?? null;
+        this.playerPets = state.playerPets ? { ...state.playerPets } : {};
+        this.petStates = state.petStates ? { ...state.petStates } : {};
+        this.petCareState = state.petCareState ? { ...state.petCareState } : {};
+        this.petFurnitureAssignments = state.petFurnitureAssignments
+          ? { ...state.petFurnitureAssignments }
+          : {};
         this.farmPlotWaterState = state.farmPlotWaterState ? { ...state.farmPlotWaterState } : {};
         this.farmCropTiles = state.farmCropTiles ? { ...state.farmCropTiles } : {};
         if (state.playerWater) {
@@ -785,6 +800,65 @@ export class NetworkSystem {
           ? { ...this.ranchAnimals, [msg.payload.animal.animalId]: msg.payload.animal }
           : this.ranchAnimals;
         this.emit('ranch_animals_updated', msg.payload);
+        break;
+      }
+
+      case 's:pet_purchase_result': {
+        if (msg.payload?.ok && msg.payload.pet) {
+          this.playerPets = { ...this.playerPets, [msg.payload.pet.petId]: msg.payload.pet };
+          if (msg.payload.petState) {
+            this.petStates = { ...this.petStates, [msg.payload.pet.petId]: msg.payload.petState };
+          }
+          if (msg.payload.careState) {
+            this.petCareState = { ...this.petCareState, [msg.payload.pet.petId]: msg.payload.careState };
+          }
+          if (msg.payload.assignment) {
+            this.petFurnitureAssignments = {
+              ...this.petFurnitureAssignments,
+              [msg.payload.assignment.furnitureId]: msg.payload.assignment,
+            };
+          }
+        }
+        this.emit('pet_purchase_result', msg.payload);
+        break;
+      }
+
+      case 's:pet_food_result': {
+        this.emit('pet_food_result', msg.payload);
+        break;
+      }
+
+      case 's:pet_action_result': {
+        if (msg.payload?.pet) {
+          this.playerPets = { ...this.playerPets, [msg.payload.pet.petId]: msg.payload.pet };
+        }
+        if (msg.payload?.petState) {
+          this.petStates = { ...this.petStates, [msg.payload.petState.petId]: msg.payload.petState };
+        }
+        if (msg.payload?.careState) {
+          this.petCareState = { ...this.petCareState, [msg.payload.careState.petId]: msg.payload.careState };
+        }
+        this.emit('pet_action_result', msg.payload);
+        break;
+      }
+
+      case 's:pets_updated': {
+        if (msg.payload?.playerPets) this.playerPets = { ...msg.payload.playerPets };
+        if (msg.payload?.petStates) this.petStates = { ...msg.payload.petStates };
+        if (msg.payload?.petCareState) this.petCareState = { ...msg.payload.petCareState };
+        if (msg.payload?.petFurnitureAssignments) {
+          this.petFurnitureAssignments = { ...msg.payload.petFurnitureAssignments };
+        }
+        this.emit('pets_updated', msg.payload);
+        break;
+      }
+
+      case 's:pet_pos_updated': {
+        const ps = msg.payload?.petState;
+        if (ps && ps.petId) {
+          this.petStates = { ...this.petStates, [ps.petId]: ps };
+          this.emit('pet_pos_updated', msg.payload);
+        }
         break;
       }
 
@@ -3097,6 +3171,10 @@ export class NetworkSystem {
     this.ranchCareState = null;
     this.ranchProductStorage = {};
     this.ranchEconomyLedger = null;
+    this.playerPets = {};
+    this.petStates = {};
+    this.petCareState = {};
+    this.petFurnitureAssignments = {};
     this.farmPlotWaterState = {};
     this.farmCropTiles = {};
     this.playerWaterUnits = 0;
@@ -3107,5 +3185,105 @@ export class NetworkSystem {
     this.hasSyncedRoomOnce = false;
     this.lastRoomState = null;
     this.ownerPlayerActivity = [];
+  }
+
+  private lastPetPosSyncAt = new Map<string, number>();
+
+  public sendBuyPet(breedId: string, name?: string, txId?: string): void {
+    this.send({
+      type: 'c:buy_pet',
+      payload: {
+        breedId,
+        name,
+        txId: txId || `pet_buy_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      },
+    });
+  }
+
+  public sendBuyPetFood(itemId: string, quantity: 1 | 5 | 10, txId?: string): void {
+    this.send({
+      type: 'c:buy_pet_food',
+      payload: {
+        itemId: itemId as any,
+        quantity,
+        txId: txId || `pet_food_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      },
+    });
+  }
+
+  public sendFeedPet(petId: string, foodItemId: string, txId?: string): void {
+    this.send({
+      type: 'c:feed_pet',
+      payload: {
+        petId,
+        foodItemId: foodItemId as any,
+        txId: txId || `pet_feed_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      },
+    });
+  }
+
+  public sendRenamePet(petId: string, name: string): void {
+    this.send({
+      type: 'c:rename_pet',
+      payload: { petId, name },
+    });
+  }
+
+  public sendSetPetMode(
+    petId: string,
+    mode: 'home' | 'follow' | 'roam_indoor' | 'roam_outdoor' | 'carried',
+    opts?: { locationScope?: 'world' | 'interior'; tileX?: number; tileY?: number }
+  ): void {
+    this.send({
+      type: 'c:set_pet_mode',
+      payload: {
+        petId,
+        mode,
+        ...opts,
+      },
+    });
+  }
+
+  public sendSetPetCarry(
+    petId: string,
+    carry: boolean,
+    opts?: { dropTileX?: number; dropTileY?: number; locationScope?: 'world' | 'interior' }
+  ): void {
+    this.send({
+      type: 'c:set_pet_carry',
+      payload: {
+        petId,
+        carry,
+        ...opts,
+      },
+    });
+  }
+
+  public sendPlayPet(petId: string): void {
+    this.send({
+      type: 'c:play_pet',
+      payload: { petId },
+    });
+  }
+
+  /**
+   * Low-frequency throttled pet position sync (free-plan friendly: max ~2.5Hz per pet).
+   */
+  public sendSyncPetPos(
+    petId: string,
+    tileX: number,
+    tileY: number,
+    facing: 'down' | 'left' | 'right' | 'up',
+    animation: 'idle' | 'walk' | 'run' | 'sit' | 'sleep' | 'eat' | 'happy' | 'groom' | 'meow',
+    locationScope: 'world' | 'interior' = 'world'
+  ): void {
+    const now = Date.now();
+    const last = this.lastPetPosSyncAt.get(petId) || 0;
+    if (now - last < 420) return;
+    this.lastPetPosSyncAt.set(petId, now);
+    this.send({
+      type: 'c:sync_pet_pos',
+      payload: { petId, tileX, tileY, facing, animation, locationScope },
+    });
   }
 }

@@ -36,6 +36,17 @@ import {
   RanchBuildingsMap,
   RanchBuildingType,
   RanchAnimalMotionMap,
+  PetBehaviorMode,
+  PetCareState,
+  PetCareStateMap,
+  PetFoodItemId,
+  PetFurnitureAssignment,
+  PetFurnitureAssignmentsMap,
+  PetLocationScope,
+  PetMotionState,
+  PetStatesMap,
+  PlayerPetRecord,
+  PlayerPetsMap,
   MailboxParcel,
   NightMushroomNodeSnapshot,
   PlacedBuilding,
@@ -119,6 +130,10 @@ export interface WorldSyncState {
   ranchCareState?: RanchCareStateRecord;
   ranchProductStorage?: RanchProductStorageMap;
   ranchEconomyLedger?: RanchEconomyPlayerLedger;
+  playerPets?: PlayerPetsMap;
+  petStates?: PetStatesMap;
+  petCareState?: PetCareStateMap;
+  petFurnitureAssignments?: PetFurnitureAssignmentsMap;
   farmPlotWaterState?: FarmPlotWaterStateMap;
   farmCropTiles?: FarmCropTilesMap;
   playerWater?: { units: number; maxUnits: number };
@@ -287,6 +302,74 @@ export type ClientMessage =
         animalType: LivestockKind;
         ranchPlotId: string;
         gender?: LivestockGender;
+      };
+    }
+  | {
+      type: 'c:buy_pet';
+      payload: {
+        txId?: string;
+        breedId: string;
+        name?: string;
+      };
+    }
+  | {
+      type: 'c:buy_pet_food';
+      payload: {
+        txId?: string;
+        itemId: PetFoodItemId;
+        quantity: number;
+      };
+    }
+  | {
+      type: 'c:feed_pet';
+      payload: {
+        txId?: string;
+        petId: string;
+        foodItemId: PetFoodItemId;
+      };
+    }
+  | {
+      type: 'c:rename_pet';
+      payload: {
+        petId: string;
+        name: string;
+      };
+    }
+  | {
+      type: 'c:set_pet_mode';
+      payload: {
+        petId: string;
+        mode: PetBehaviorMode;
+        locationScope?: PetLocationScope;
+        tileX?: number;
+        tileY?: number;
+      };
+    }
+  | {
+      type: 'c:set_pet_carry';
+      payload: {
+        petId: string;
+        carry: boolean;
+        dropTileX?: number;
+        dropTileY?: number;
+        locationScope?: PetLocationScope;
+      };
+    }
+  | {
+      type: 'c:play_pet';
+      payload: {
+        petId: string;
+      };
+    }
+  | {
+      type: 'c:sync_pet_pos';
+      payload: {
+        petId: string;
+        tileX: number;
+        tileY: number;
+        facing?: 'down' | 'left' | 'right' | 'up';
+        animation?: PetMotionState['animation'];
+        locationScope?: PetLocationScope;
       };
     }
   | {
@@ -988,6 +1071,65 @@ export type ServerMessage =
         ranchProductStorage: RanchProductStorageMap;
         ranchEconomyLedger?: RanchEconomyPlayerLedger;
         currentGameDay?: number;
+      };
+    }
+  | {
+      type: 's:pet_purchase_result';
+      payload: {
+        ok: boolean;
+        txId?: string;
+        code?: string;
+        message: string;
+        pet?: PlayerPetRecord;
+        petState?: PetMotionState;
+        careState?: PetCareState;
+        assignment?: PetFurnitureAssignment;
+        remainingGold?: number;
+        deduplicated?: boolean;
+      };
+    }
+  | {
+      type: 's:pet_food_result';
+      payload: {
+        ok: boolean;
+        txId?: string;
+        code?: string;
+        message: string;
+        itemId?: PetFoodItemId;
+        quantity?: number;
+        totalCost?: number;
+        remainingGold?: number;
+        inventorySlots?: InventorySlot[];
+        deduplicated?: boolean;
+      };
+    }
+  | {
+      type: 's:pet_action_result';
+      payload: {
+        ok: boolean;
+        txId?: string;
+        code?: string;
+        message: string;
+        pet?: PlayerPetRecord;
+        petState?: PetMotionState;
+        careState?: PetCareState;
+        inventorySlots?: InventorySlot[];
+        deduplicated?: boolean;
+      };
+    }
+  | {
+      type: 's:pets_updated';
+      payload: {
+        playerPets?: PlayerPetsMap;
+        petStates?: PetStatesMap;
+        petCareState?: PetCareStateMap;
+        petFurnitureAssignments?: PetFurnitureAssignmentsMap;
+      };
+    }
+  | {
+      type: 's:pet_pos_updated';
+      payload: {
+        petState: PetMotionState;
       };
     }
   | {

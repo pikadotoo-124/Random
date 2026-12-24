@@ -82,8 +82,8 @@ function testCorrectedSpatialOrder(): void {
     }
   }
   assert.ok(
-    outerMountainCliffs >= 1800,
-    `Expected massive outer northern mountain range (>=1800 cliff tiles), got ${outerMountainCliffs}`
+    outerMountainCliffs >= 1100 && outerMountainCliffs <= 1700,
+    `Expected slender continuous outer northern mountain ridge (1100..1700 cliff tiles), got ${outerMountainCliffs}`
   );
 
   console.log(

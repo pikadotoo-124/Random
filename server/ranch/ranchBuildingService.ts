@@ -11,6 +11,7 @@ import {
   isRanchBuildingType,
 } from '../../src/game/data/RanchBuildings';
 import { getRanchPlotById, RANCH_PLOT_BY_ID } from '../../src/game/data/RanchPlots';
+import { ensureBuildingsInsideUpdatedPlots } from '../../src/game/data/RanchPlotMigration';
 import { sanitizeOwnerName } from '../../src/game/systems/FarmPlotOwnershipSystem';
 import type {
   PlacedBuilding,
@@ -103,6 +104,14 @@ export class RanchBuildingService {
         placedAt,
         updatedAt,
       });
+    }
+    // Step 94: Idempotently reposition any existing owner's building if a plot was resized/split/relocated
+    const migrated = ensureBuildingsInsideUpdatedPlots(Array.from(this.buildings.values()));
+    if (migrated.relocatedCount > 0) {
+      this.buildings.clear();
+      for (const rec of migrated.records) {
+        this.buildings.set(rec.buildingId, rec);
+      }
     }
   }
 

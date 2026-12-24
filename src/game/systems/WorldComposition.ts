@@ -11,6 +11,7 @@ import {
   NATURE_PARK_PROPS,
   NATURE_PARK_REST_PLATFORMS,
 } from '../data/NatureParkConfig';
+import { isTileInCentralLivestockMarket } from '../data/CentralLivestockMarket';
 import {
   isTileInAnyRanchArea,
   isTileInAnyRanchZone,
@@ -728,6 +729,8 @@ export class WorldComposition {
             });
           }
         } else if (isNorthernRanch) {
+          // Step 94: Never scatter decorative clutter inside Central Livestock Market display pens
+          if (isTileInCentralLivestockMarket(tx, ty, 0)) continue;
           // Soft sunlit pasture meadow details (zero clutter inside reserved open lots)
           const insideReserved = isTileInAnyRanchArea(tx, ty);
           const nearTree = isNearResource(tx, ty, 1);

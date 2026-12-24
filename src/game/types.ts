@@ -47,7 +47,8 @@ export type InteriorFurnitureType =
   | 'furn_plant_potted'
   | 'furn_rug_warm'
   | 'furn_lamp_warm'
-  | 'furn_cabinet_oak';
+  | 'furn_cabinet_oak'
+  | 'furn_cat_bed';
 
 export type ItemId =
   | 'wood'
@@ -114,6 +115,13 @@ export type ItemId =
   | 'decor_produce_crates'
   | 'house_sign'
   | 'wooden_mailbox'
+  | 'dog_house'
+  | 'dog_food_basic'
+  | 'dog_food_premium'
+  | 'dog_food_luxury'
+  | 'cat_food_basic'
+  | 'cat_food_premium'
+  | 'cat_food_luxury'
   | 'chicken_feed'
   | 'pig_feed'
   | 'cow_feed'
@@ -186,6 +194,7 @@ export type BuildingType =
   | 'decor_produce_crates'
   | 'house_sign'
   | 'wooden_mailbox'
+  | 'dog_house'
   | DecorativePathBuildingType;
 
 export type FenceRotation = 0 | 1 | 2 | 3;
@@ -1012,7 +1021,9 @@ export interface LivestockMerchantDef {
   id: string;
   npcKey: string;
   name: string;
+  nameMy?: string;
   shortName: string;
+  shortLabelMy?: string;
   title: string;
   categoryLabel: string;
   animalType: LivestockKind;
@@ -1074,3 +1085,143 @@ export interface MailboxInboxSummary {
   maxCapacity: number;
   parcels: MailboxParcel[];
 }
+
+// ============================================================================
+// Step 95: Premium Pet System (Dogs & Cats) — Save Version 2 Compatible
+// ============================================================================
+
+export type PetSpecies = 'dog' | 'cat';
+
+export type DogBreedId =
+  | 'shiba_inu'
+  | 'beagle'
+  | 'corgi'
+  | 'golden_retriever'
+  | 'husky';
+
+export type CatBreedId =
+  | 'domestic_shorthair'
+  | 'british_shorthair'
+  | 'persian'
+  | 'maine_coon'
+  | 'bengal';
+
+export type PetBreedId = DogBreedId | CatBreedId;
+
+export type PetFoodItemId =
+  | 'dog_food_basic'
+  | 'dog_food_premium'
+  | 'dog_food_luxury'
+  | 'cat_food_basic'
+  | 'cat_food_premium'
+  | 'cat_food_luxury';
+
+export type PetBehaviorMode =
+  | 'home'
+  | 'follow'
+  | 'roam_indoor'
+  | 'roam_outdoor'
+  | 'carried';
+
+export type PetAnimationState =
+  | 'idle'
+  | 'walk'
+  | 'run'
+  | 'sit'
+  | 'sleep'
+  | 'eat'
+  | 'happy'
+  | 'groom'
+  | 'meow';
+
+export type PetLocationScope = 'world' | 'interior';
+
+export type PetQualityTier = 'standard' | 'fine' | 'deluxe' | 'premium' | 'signature';
+
+export interface PetBreedDef {
+  id: PetBreedId;
+  species: PetSpecies;
+  nameEn: string;
+  nameMy: string;
+  qualityTier: PetQualityTier;
+  qualityLabelMy: string;
+  priceGold: number;
+  descriptionMy: string;
+  spriteKey: string;
+  scale: number;
+  coatPrimary: string;
+  coatSecondary: string;
+  accentColor: string;
+  eyeColor: string;
+}
+
+export interface PetFoodDef {
+  id: PetFoodItemId;
+  species: PetSpecies;
+  tier: 'basic' | 'premium' | 'luxury';
+  nameEn: string;
+  nameMy: string;
+  priceGold: number;
+  hungerRestore: number;
+  happinessBonus: number;
+  sparkleBurst: boolean;
+  icon: string;
+  descriptionMy: string;
+}
+
+export interface PlayerPetRecord {
+  petId: string;
+  ownerId: string;
+  ownerName: string;
+  species: PetSpecies;
+  breedId: PetBreedId;
+  name: string;
+  coatVariant: number; // 0..2 subtle marking/tint variation
+  homeFurnitureId: string; // Dog House placedBuilding.id or Cat Bed furniture.id
+  homeHouseId?: string; // For cats: house building ID containing the Cat Bed
+  purchasedAt: number;
+  purchasePriceGold: number;
+}
+
+export interface PetMotionState {
+  petId: string;
+  ownerId: string;
+  locationScope: PetLocationScope;
+  houseId?: string;
+  tileX: number;
+  tileY: number;
+  homeTileX: number;
+  homeTileY: number;
+  facing: 'down' | 'left' | 'right' | 'up';
+  mode: PetBehaviorMode;
+  animation: PetAnimationState;
+  carriedByUid: string | null;
+  updatedAt: number;
+}
+
+export interface PetCareState {
+  petId: string;
+  ownerId: string;
+  hunger: number; // 0..100 (0 = very hungry; pets NEVER die)
+  happiness: number; // 0..100
+  lastFedAt: number;
+  lastFedTier: 'basic' | 'premium' | 'luxury' | null;
+  lastPettedAt: number;
+  lastSparkleAt: number;
+  updatedAt: number;
+}
+
+export interface PetFurnitureAssignment {
+  furnitureId: string;
+  furnitureType: 'dog_house' | 'furn_cat_bed';
+  houseId?: string;
+  ownerId: string;
+  petId: string;
+  assignedAt: number;
+}
+
+export type PlayerPetsMap = Record<string, PlayerPetRecord>;
+export type PetStatesMap = Record<string, PetMotionState>;
+export type PetCareStateMap = Record<string, PetCareState>;
+export type PetFurnitureAssignmentsMap = Record<string, PetFurnitureAssignment>;
+

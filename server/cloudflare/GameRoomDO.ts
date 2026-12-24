@@ -68,6 +68,7 @@ import {
 } from '../ranch/ranchEconomyService';
 import { RanchBuildingService } from '../ranch/ranchBuildingService';
 import { RanchAnimalSimulation } from '../ranch/ranchAnimalSimulation';
+import { PetService } from '../pets/petService';
 import {
   getFeedUnitPrice,
   isLivestockFeedItemId,
@@ -255,6 +256,7 @@ export class GameRoomDO {
   private ranchEconomyService = new RanchEconomyService();
   private ranchBuildingService = new RanchBuildingService();
   private ranchAnimalSimulation = new RanchAnimalSimulation();
+  private petService = new PetService();
   private lastRanchAnimalTickAt = 0;
   private lastRanchAnimalBroadcastAt = 0;
   private lastRanchAnimalPersistAt = 0;
@@ -318,6 +320,10 @@ export class GameRoomDO {
         savedFarmCropTiles,
         savedWaterBalances,
         savedHouseInteriors,
+        savedPlayerPets,
+        savedPetStates,
+        savedPetCareState,
+        savedPetFurnitureAssignments,
       ] = await Promise.all([
         this.state.storage.get<any>('farmPlotOwners'),
         this.state.storage.get<LandParcelsMap>('landParcelOwners'),
@@ -337,8 +343,18 @@ export class GameRoomDO {
         this.state.storage.get<any>('farmCropTiles'),
         this.state.storage.get<Record<string, number>>('playerWaterBalances'),
         this.state.storage.get<Record<string, HouseInteriorRecord>>('houseInteriors'),
+        this.state.storage.get<any>('playerPets'),
+        this.state.storage.get<any>('petStates'),
+        this.state.storage.get<any>('petCareState'),
+        this.state.storage.get<any>('petFurnitureAssignments'),
       ]);
       this.houseInteriors = hydrateHouseInteriorsMap(savedHouseInteriors, this.placedBuildings);
+      this.petService.hydrateFromStorage({
+        playerPets: savedPlayerPets,
+        petStates: savedPetStates,
+        petCareState: savedPetCareState,
+        petFurnitureAssignments: savedPetFurnitureAssignments,
+      });
       this.farmLedger.hydrateFromStorage(
         savedPlotOwners,
         savedGoldBalances,
@@ -2557,6 +2573,7 @@ export class GameRoomDO {
           ranchCareState: this.livestockCareService.serializeCareState(),
           ranchProductStorage: this.ranchEconomyService.serializeProductStorage(),
           ranchEconomyLedger: this.ranchEconomyService.getPlayerLedger(verifiedUid),
+          ...this.petService.serializeBundle(),
           farmPlotWaterState: { ...this.farmPlotWaterState },
           farmCropTiles: reconcileAllCropsWithClock({ crops: this.farmCropTiles, clock: joinClock }).nextCrops,
           playerWater: (() => {
@@ -3610,6 +3627,178 @@ export class GameRoomDO {
               ranchPlots: this.ranchLandService.serializePlots(),
             },
           });
+        }
+        break;
+      }
+
+      case 'c:buy_pet': {
+        const playerId = this.sockets.get(ws);
+        if (!playerId) return;
+        const rate = this.rateLimiter.check(`buy_pet:${playerId}`, 12, 60000);
+        if (!rate.allowed) {
+          ws.send(JSON.stringify({
+            type: 's:pet_purchase_result',
+            payload: { ok: false, code: 'RATE_LIMITED', message: 'ခဏစောင့်ပြီး ထပ်မံကြိုးစားပါ' },
+          }));
+          return;
+        }
+        const player = this.players.get(playerId);
+        const result = await this.petService.buyPetAtomic({
+          txId: msg.payload?.txId,
+          buyerUid: playerId,
+          buyerName: player?.playerName || 'Settler',
+          breedId: msg.payload?.breedId,
+          customName: msg.payload?.name,
+          placedBuildings: this.placedBuildings,
+          houseInteriors: this.houseInteriors,
+          farmLedger: this.farmLedger,
+          persist: async (bundle, goldBalances) => {
+            await Promise.all([
+              this.state.storage.put('playerPets', bundle.playerPets),
+              this.state.storage.put('petStates', bundle.petStates),
+              this.state.storage.put('petCareState', bundle.petCareState),
+              this.state.storage.put('petFurnitureAssignments', bundle.petFurnitureAssignments),
+              this.state.storage.put('playerGoldBalances', goldBalances),
+            ]);
+          },
+        });
+        ws.send(JSON.stringify({ type: 's:pet_purchase_result', payload: result }));
+        if (result.ok) {
+          this.broadcast({ type: 's:pets_updated', payload: this.petService.serializeBundle() });
+        }
+        break;
+      }
+
+      case 'c:buy_pet_food': {
+        const playerId = this.sockets.get(ws);
+        if (!playerId) return;
+        const result = await this.petService.buyPetFoodAtomic({
+          txId: msg.payload?.txId,
+          buyerUid: playerId,
+          itemId: msg.payload?.itemId,
+          quantity: msg.payload?.quantity,
+          farmLedger: this.farmLedger,
+          persist: async (economy) => {
+            await Promise.all([
+              this.state.storage.put('playerGoldBalances', economy.goldBalances),
+              this.state.storage.put('playerInventories', economy.inventories),
+            ]);
+          },
+        });
+        ws.send(JSON.stringify({ type: 's:pet_food_result', payload: result }));
+        break;
+      }
+
+      case 'c:feed_pet': {
+        const playerId = this.sockets.get(ws);
+        if (!playerId) return;
+        const result = await this.petService.feedPetAtomic({
+          txId: msg.payload?.txId,
+          actorUid: playerId,
+          petId: msg.payload?.petId,
+          foodItemId: msg.payload?.foodItemId,
+          farmLedger: this.farmLedger,
+          persist: async (economy, bundle) => {
+            await Promise.all([
+              this.state.storage.put('playerInventories', economy.inventories),
+              this.state.storage.put('petCareState', bundle.petCareState),
+              this.state.storage.put('petStates', bundle.petStates),
+            ]);
+          },
+        });
+        ws.send(JSON.stringify({ type: 's:pet_action_result', payload: result }));
+        if (result.ok) {
+          this.broadcast({ type: 's:pets_updated', payload: this.petService.serializeBundle() });
+        }
+        break;
+      }
+
+      case 'c:rename_pet': {
+        const playerId = this.sockets.get(ws);
+        if (!playerId) return;
+        const result = this.petService.renamePet({
+          actorUid: playerId,
+          petId: msg.payload?.petId,
+          newName: msg.payload?.name,
+        });
+        ws.send(JSON.stringify({ type: 's:pet_action_result', payload: result }));
+        if (result.ok) {
+          void this.state.storage.put('playerPets', this.petService.serializePets());
+          this.broadcast({ type: 's:pets_updated', payload: { playerPets: this.petService.serializePets() } });
+        }
+        break;
+      }
+
+      case 'c:set_pet_mode': {
+        const playerId = this.sockets.get(ws);
+        if (!playerId) return;
+        const result = this.petService.setPetMode({
+          actorUid: playerId,
+          petId: msg.payload?.petId,
+          mode: msg.payload?.mode,
+          locationScope: msg.payload?.locationScope,
+          tileX: msg.payload?.tileX,
+          tileY: msg.payload?.tileY,
+        });
+        ws.send(JSON.stringify({ type: 's:pet_action_result', payload: result }));
+        if (result.ok) {
+          void this.state.storage.put('petStates', this.petService.serializeStates());
+          this.broadcast({ type: 's:pets_updated', payload: { petStates: this.petService.serializeStates() } });
+        }
+        break;
+      }
+
+      case 'c:set_pet_carry': {
+        const playerId = this.sockets.get(ws);
+        if (!playerId) return;
+        const result = this.petService.setPetCarry({
+          actorUid: playerId,
+          petId: msg.payload?.petId,
+          carry: Boolean(msg.payload?.carry),
+          dropTileX: msg.payload?.dropTileX,
+          dropTileY: msg.payload?.dropTileY,
+          locationScope: msg.payload?.locationScope,
+        });
+        ws.send(JSON.stringify({ type: 's:pet_action_result', payload: result }));
+        if (result.ok) {
+          void this.state.storage.put('petStates', this.petService.serializeStates());
+          this.broadcast({ type: 's:pets_updated', payload: { petStates: this.petService.serializeStates() } });
+        }
+        break;
+      }
+
+      case 'c:play_pet': {
+        const playerId = this.sockets.get(ws);
+        if (!playerId) return;
+        const result = this.petService.interactPetPlay({
+          actorUid: playerId,
+          petId: msg.payload?.petId,
+        });
+        ws.send(JSON.stringify({ type: 's:pet_action_result', payload: result }));
+        if (result.ok) {
+          void this.state.storage.put('petCareState', this.petService.serializeCare());
+          this.broadcast({
+            type: 's:pets_updated',
+            payload: { petCareState: this.petService.serializeCare(), petStates: this.petService.serializeStates() },
+          });
+        }
+        break;
+      }
+
+      case 'c:sync_pet_pos': {
+        const playerId = this.sockets.get(ws);
+        if (!playerId) return;
+        const updated = this.petService.syncPetPosition({
+          actorUid: playerId,
+          petId: msg.payload?.petId,
+          tileX: msg.payload?.tileX,
+          tileY: msg.payload?.tileY,
+          facing: msg.payload?.facing,
+          animation: msg.payload?.animation,
+          locationScope: msg.payload?.locationScope,
+        });
+        if (updated) {
+          this.broadcast({ type: 's:pet_pos_updated', payload: { petState: updated } });
         }
         break;
       }
@@ -6226,6 +6415,11 @@ export class GameRoomDO {
     this.lastJumpAt.delete(playerId);
     this.fishingTracker.clearPlayer(playerId);
     this.releasePlayerBenchSeat(playerId, true);
+    const settledPets = this.petService.onPlayerDisconnect(playerId);
+    if (settledPets.length > 0) {
+      void this.state.storage.put('petStates', this.petService.serializeStates());
+      this.broadcast({ type: 's:pets_updated', payload: { petStates: this.petService.serializeStates() } });
+    }
     this.deliverVoiceMessages(this.voiceSignaling.handlePlayerDisconnect(playerId));
     this.players.delete(playerId);
     if (markKnownPlayerDisconnected(this.knownPlayers, playerId, prevPlayer, Date.now())) {
