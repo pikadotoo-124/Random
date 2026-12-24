@@ -116,6 +116,7 @@ export type ItemId =
   | 'house_sign'
   | 'wooden_mailbox'
   | 'dog_house'
+  | 'cat_house'
   | 'dog_food_basic'
   | 'dog_food_premium'
   | 'dog_food_luxury'
@@ -195,6 +196,7 @@ export type BuildingType =
   | 'house_sign'
   | 'wooden_mailbox'
   | 'dog_house'
+  | 'cat_house'
   | DecorativePathBuildingType;
 
 export type FenceRotation = 0 | 1 | 2 | 3;
@@ -1213,7 +1215,7 @@ export interface PetCareState {
 
 export interface PetFurnitureAssignment {
   furnitureId: string;
-  furnitureType: 'dog_house' | 'furn_cat_bed';
+  furnitureType: 'dog_house' | 'cat_house' | 'furn_cat_bed';
   houseId?: string;
   ownerId: string;
   petId: string;

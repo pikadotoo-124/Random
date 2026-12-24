@@ -2885,6 +2885,8 @@ export class WorldScene extends Phaser.Scene {
         return { tex: 'obj_wooden_mailbox', originY: 48 / 56 };
       case 'dog_house':
         return { tex: 'obj_dog_house', originY: 0.86 };
+      case 'cat_house':
+        return { tex: 'obj_cat_house', originY: 0.86 };
       case 'decor_bench':
         return { tex: 'obj_bench', originY: 0.83 };
       case 'decor_stone_bench':
@@ -3342,7 +3344,7 @@ export class WorldScene extends Phaser.Scene {
       if (!bDef || !this.textures.exists(bDef.spriteKey)) continue;
       const wp = MapSystem.tileToWorld(dp.tileX, dp.tileY);
       const sp = this.add
-        .sprite(wp.x, wp.y + 16, bDef.spriteKey, 2)
+        .sprite(wp.x, wp.y + 16, bDef.spriteKey, 3)
         .setOrigin(0.5, 0.88)
         .setScale(bDef.scale * 0.92)
         .setDepth((dp.tileX + dp.tileY) * 100 + 50);
@@ -13582,7 +13584,7 @@ export class WorldScene extends Phaser.Scene {
             vis.tileY = remote.tileY + 0.08;
           }
         }
-        animPose = 2;
+        animPose = 5; // happy when carried
       } else if (isMine && st.mode === 'follow' && rec.species === 'dog') {
         const targetX = this.playerTileX - (this.playerDirection === 'right' ? 1.05 : -1.05);
         const targetY = this.playerTileY + 0.35;
@@ -13595,31 +13597,40 @@ export class WorldScene extends Phaser.Scene {
             vis.tileY = targetY;
           }
         } else if (dist > 0.35) {
-          const speed = dist > 2.8 ? 4.4 : 2.9;
+          const isRunning = dist > 2.6;
+          const speed = isRunning ? 4.6 : 2.9;
           const nx = vis.tileX + (dx / dist) * speed * dt;
           const ny = vis.tileY + (dy / dist) * speed * dt;
           if (this.mapSystem.isWalkable(nx, vis.tileY)) vis.tileX = nx;
           if (this.mapSystem.isWalkable(vis.tileX, ny)) vis.tileY = ny;
           vis.facing = dx < -0.05 ? 'left' : dx > 0.05 ? 'right' : vis.facing;
           isMovingNow = true;
-          animPose = Math.floor(time / 160) % 2 === 0 ? 0 : 1;
+          // Distinct dog trot vs bounding sprint
+          animPose = isRunning
+            ? Math.floor(time / 120) % 2 === 0
+              ? 2
+              : 1
+            : Math.floor(time / 165) % 2 === 0
+            ? 0
+            : 1;
           this.networkSystem.sendSyncPetPos(
             petId,
             Number(vis.tileX.toFixed(2)),
             Number(vis.tileY.toFixed(2)),
             vis.facing,
-            dist > 2.8 ? 'run' : 'walk',
+            isRunning ? 'run' : 'walk',
             'world'
           );
         } else {
-          animPose = Math.floor(time / 1400) % 3 === 0 ? 2 : 0;
+          // Friendly attentive sit / occasional happy wag
+          animPose = st.animation === 'happy' ? 5 : Math.floor((time + vis.phase * 700) / 2000) % 3 === 0 ? 3 : 0;
         }
-      } else if (isMine && st.mode === 'home') {
+      } else if (isMine && (st.mode === 'home' || (st.mode === 'roam_outdoor' && rec.species === 'cat'))) {
         const dx = st.homeTileX - vis.tileX;
         const dy = st.homeTileY - vis.tileY;
         const dist = Math.hypot(dx, dy);
-        if (dist > 0.28) {
-          const speed = 2.4;
+        if (dist > 0.28 && st.mode === 'home') {
+          const speed = rec.species === 'cat' ? 1.85 : 2.4;
           const nx = vis.tileX + (dx / dist) * speed * dt;
           const ny = vis.tileY + (dy / dist) * speed * dt;
           if (this.mapSystem.isWalkable(nx, ny)) {
@@ -13631,20 +13642,30 @@ export class WorldScene extends Phaser.Scene {
           }
           vis.facing = dx < -0.05 ? 'left' : 'right';
           isMovingNow = true;
-          animPose = Math.floor(time / 180) % 2 === 0 ? 0 : 1;
+          animPose = Math.floor(time / (rec.species === 'cat' ? 210 : 175)) % 2 === 0 ? 0 : 1;
+        } else if (st.animation === 'happy') {
+          animPose = 5;
         } else {
-          animPose = Math.floor((time + vis.phase * 1000) / 5000) % 2 === 0 ? 2 : 3;
+          const cycle = Math.floor((time + vis.phase * 1000) / 5200) % 3;
+          animPose = cycle === 0 ? 3 : cycle === 1 ? 4 : 0; // sit / sleep / idle breathing
         }
       } else {
         const lerp = 1 - Math.exp(-8 * dt);
         vis.tileX += (st.tileX - vis.tileX) * lerp;
         vis.tileY += (st.tileY - vis.tileY) * lerp;
-        isMovingNow = Math.hypot(st.tileX - vis.tileX, st.tileY - vis.tileY) > 0.1;
+        const moveDist = Math.hypot(st.tileX - vis.tileX, st.tileY - vis.tileY);
+        isMovingNow = moveDist > 0.1;
         animPose =
           st.animation === 'sleep'
-            ? 3
+            ? 4
             : st.animation === 'sit'
-            ? 2
+            ? 3
+            : st.animation === 'happy'
+            ? 5
+            : st.animation === 'run' && isMovingNow
+            ? Math.floor(time / 120) % 2 === 0
+              ? 2
+              : 1
             : isMovingNow
             ? Math.floor(time / 170) % 2
             : 0;
@@ -13664,7 +13685,16 @@ export class WorldScene extends Phaser.Scene {
 
       if (!inView) continue;
 
-      const hop = st.animation === 'happy' && !isMovingNow ? Math.abs(Math.sin(time * 0.012)) * -4 : 0;
+      const isCat = rec.species === 'cat';
+      const hop =
+        animPose === 5 && !isMovingNow
+          ? Math.abs(Math.sin(time * (isCat ? 0.008 : 0.013))) * (isCat ? -3.2 : -4.8)
+          : animPose === 2 && isMovingNow
+          ? Math.abs(Math.sin(time * 0.018)) * -2.6
+          : 0;
+      const breathScaleY =
+        animPose === 0 || animPose === 4 ? 1 + Math.sin(time * 0.003 + vis.phase) * 0.032 : 1;
+      vis.sprite.setScale(1, breathScaleY);
       vis.sprite.setPosition(wp.x, wp.y + 16 + carriedLiftY + hop);
       vis.sprite.setFrame(animPose);
       vis.sprite.setFlipX(vis.facing === 'right');

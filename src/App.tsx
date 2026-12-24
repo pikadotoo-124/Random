@@ -3175,13 +3175,20 @@ function GamePlay() {
             b.ownerId === uid &&
             !petFurnitureAssignments[b.id]
         );
+        const hasAvailableCatHouse = gm.buildingSystem.buildings.some(
+          (b) =>
+            b.type === 'cat_house' &&
+            b.ownerId === uid &&
+            !petFurnitureAssignments[b.id]
+        );
         const ownCatBedAssigned = Object.values(petFurnitureAssignments).some(
           (a) => a.ownerId === uid && a.furnitureType === 'furn_cat_bed'
         );
-        const hasAvailableCatBed =
-          knownOwnHouseHasCatBed === null
-            ? null
-            : knownOwnHouseHasCatBed && !ownCatBedAssigned;
+        const hasAvailableCatBed = hasAvailableCatHouse
+          ? true
+          : knownOwnHouseHasCatBed === null
+          ? null
+          : knownOwnHouseHasCatBed && !ownCatBedAssigned;
         return (
           <PetShopModal
             playerPets={playerPets}

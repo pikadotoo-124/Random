@@ -1452,6 +1452,16 @@ export const ITEMS: Record<ItemId, ItemDefinition> = {
     buyPrice: 800,
     maxStack: 10,
   },
+  cat_house: {
+    id: 'cat_house',
+    name: 'သစ်သားကြောင်အိမ် (Cat House)',
+    category: 'building',
+    description: 'ကြောင်မွေးမြူရန် နှစ်ထပ်ပုံစံ ချစ်စရာသစ်သားကြောင်အိမ်။ မိမိပိုင်ခြံအတွင်း နေရာချထားနိုင်သည်။',
+    icon: '🏡',
+    sellPrice: 320,
+    buyPrice: 800,
+    maxStack: 10,
+  },
   dog_food_basic: {
     id: 'dog_food_basic',
     name: 'ခွေးစာ (အခြေခံ)',
@@ -1653,7 +1663,8 @@ export const MERCHANT_CATALOG: ShopCatalogEntry[] = [
   { id: 'decor_produce_crates', price: 25, category: 'decoration' },
   { id: 'house_sign', price: 300, category: 'decoration' },
   { id: 'wooden_mailbox', price: 150, category: 'decoration' },
-  { id: 'dog_house', price: 800, category: 'decoration' },
+  { id: 'dog_house', price: 800, category: 'building_materials' },
+  { id: 'cat_house', price: 800, category: 'building_materials' },
   { id: 'path_dirt_natural', price: 6, category: 'decoration' },
   { id: 'path_stone_rustic', price: 10, category: 'decoration' },
   { id: 'path_wood_walkway', price: 12, category: 'decoration' },
@@ -1833,6 +1844,24 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
       { item: 'wood', quantity: 40 },
       { item: 'stone', quantity: 24 },
       { item: 'fiber', quantity: 10 },
+    ],
+  },
+  {
+    id: 'craft_dog_house',
+    resultItem: 'dog_house',
+    resultCount: 1,
+    ingredients: [
+      { item: 'wood', quantity: 12 },
+      { item: 'fiber', quantity: 6 },
+    ],
+  },
+  {
+    id: 'craft_cat_house',
+    resultItem: 'cat_house',
+    resultCount: 1,
+    ingredients: [
+      { item: 'wood', quantity: 10 },
+      { item: 'fiber', quantity: 8 },
     ],
   },
   {

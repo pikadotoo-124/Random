@@ -84,6 +84,8 @@ export const VALID_BUILDING_TYPES = new Set<BuildingType>([
   'house_small',
   'house_medium',
   'house_large',
+  'dog_house',
+  'cat_house',
   'fence_wood',
   'fence_gate',
   'fence_gate_tall',

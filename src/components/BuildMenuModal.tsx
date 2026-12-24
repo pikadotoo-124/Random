@@ -121,7 +121,14 @@ export const BuildMenuModal: React.FC<BuildMenuModalProps> = ({
       } finally {
         setBusyRecipeId(null);
       }
+      return;
     }
+
+    SoundSynth.playRustle();
+    setFeedback({
+      ok: false,
+      text: `${title} ကို နေရာချရန် ပစ္စည်းမလုံလောက်သေးပါ သို့မဟုတ် ဘားနဘီဆိုင်မှ ဝယ်ယူပါ။`,
+    });
   };
 
   const starterTools: ItemId[] = ['axe_basic', 'pickaxe_basic', 'scythe_basic'];

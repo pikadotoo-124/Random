@@ -20,7 +20,6 @@ import type {
   PlayerPetRecord,
 } from '../game/types';
 import { SoundSynth } from '../game/utils/SoundSynth';
-import { UI_THEME } from './uiTheme';
 
 function countItem(slots: InventorySlot[], itemId: string): number {
   let total = 0;
@@ -70,90 +69,84 @@ export const PetInteractionModal: React.FC<PetInteractionModalProps> = ({
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    renderPetPreviewToCanvas(canvas, pet.breedId, 0);
-  }, [pet.breedId]);
+    renderPetPreviewToCanvas(canvas, pet.breedId, isHungry ? 3 : 5, 0.6);
+  }, [pet.breedId, isHungry]);
 
   return (
-    <div className={UI_THEME.backdrop} onClick={onClose}>
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#120d08]/70 backdrop-blur-[2px] p-3 select-none"
+      onClick={onClose}
+    >
+      {/* Compact Wood & Parchment Contextual Pet Card */}
       <div
-        className={`${UI_THEME.panel} max-w-sm`}
+        className="w-full max-w-[300px] rounded-2xl bg-[#221a13] border-2 border-[#6e5234] shadow-2xl shadow-black/80 overflow-hidden text-[#f3e6cf]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className={UI_THEME.header}>
-          <div className="flex items-center gap-2.5 min-w-0">
+        <div className="flex items-center justify-between px-3 py-2 bg-gradient-to-b from-[#3b2c1e] to-[#281e15] border-b border-[#5b432b] gap-2">
+          <div className="flex items-center gap-2 min-w-0">
             <canvas
               ref={canvasRef}
-              width={88}
-              height={78}
-              className="w-12 h-11 rounded-xl bg-[#181410] border border-[#3c3429] shrink-0"
+              width={92}
+              height={80}
+              className="w-11 h-10 rounded-lg bg-[#1a140e] border border-[#523d28] shrink-0"
             />
-            <div className="min-w-0">
-              <h3 className="text-sm sm:text-base font-bold text-amber-100 truncate">
-                {pet.name}
-              </h3>
-              <p className="text-[11px] text-stone-400 truncate">
-                {breed?.nameMy || pet.breedId} • {pet.ownerName}
-              </p>
+            <div className="min-w-0 leading-tight">
+              <div className="text-sm font-bold text-[#fef3c7] truncate">{pet.name}</div>
+              <div className="text-[10px] text-[#cbb694] truncate">
+                {breed?.nameEn || pet.breedId}
+              </div>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className={UI_THEME.closeBtn}
+            className="w-7 h-7 rounded-lg flex items-center justify-center bg-[#32261b] border border-[#60472e] text-[#d6c2a0] hover:text-white cursor-pointer shrink-0"
             aria-label="ပိတ်ရန်"
           >
-            <X size={16} />
+            <X size={14} />
           </button>
         </div>
 
-        <div className="p-4 space-y-3 overflow-y-auto">
-          {/* Status bars */}
-          <div className="grid grid-cols-2 gap-2.5">
-            <div className={`${UI_THEME.subCard} p-2.5`}>
-              <div className="flex items-center justify-between text-[10px] text-stone-300 mb-1">
-                <span className="flex items-center gap-1">
-                  <Utensils size={10} className="text-amber-300" />
-                  အစာပြည့်ဝ
+        <div className="p-3 space-y-2.5">
+          {/* Compact Meters */}
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <div className="flex items-center justify-between text-[9px] text-[#cbb694] mb-0.5">
+                <span className="flex items-center gap-0.5">
+                  <Utensils size={9} /> Hunger
                 </span>
                 <span className="font-bold">{Math.round(hunger)}%</span>
               </div>
-              <div className="h-2 rounded-full bg-stone-800 overflow-hidden">
+              <div className="h-1.5 rounded-full bg-[#33261a] overflow-hidden">
                 <div
-                  className={`h-full transition-all ${isHungry ? 'bg-amber-400' : 'bg-emerald-500'}`}
+                  className={isHungry ? 'h-full bg-amber-400' : 'h-full bg-emerald-500'}
                   style={{ width: `${Math.max(4, Math.min(100, hunger))}%` }}
                 />
               </div>
             </div>
-            <div className={`${UI_THEME.subCard} p-2.5`}>
-              <div className="flex items-center justify-between text-[10px] text-stone-300 mb-1">
-                <span className="flex items-center gap-1">
-                  <Heart size={10} className="text-pink-400" />
-                  ပျော်ရွှင်မှု
+            <div>
+              <div className="flex items-center justify-between text-[9px] text-[#cbb694] mb-0.5">
+                <span className="flex items-center gap-0.5">
+                  <Heart size={9} /> Happy
                 </span>
                 <span className="font-bold">{Math.round(happiness)}%</span>
               </div>
-              <div className="h-2 rounded-full bg-stone-800 overflow-hidden">
+              <div className="h-1.5 rounded-full bg-[#33261a] overflow-hidden">
                 <div
-                  className="h-full bg-pink-400 transition-all"
+                  className="h-full bg-pink-400"
                   style={{ width: `${Math.max(4, Math.min(100, happiness))}%` }}
                 />
               </div>
             </div>
           </div>
 
-          {isHungry && (
-            <div className="px-3 py-2 rounded-xl bg-amber-500/12 border border-amber-400/35 text-[11px] text-amber-200">
-              {pet.species === 'cat' ? '😿 Meow! ဆာနေပါပြီ — ကြောင်စာကျွေးပေးပါ။' : '🥺 ဆာနေပါပြီ — ခွေးစာကျွေးပေးပါ။'}
-            </div>
-          )}
-
           {!isOwner ? (
-            <div className={`${UI_THEME.subCard} p-3 text-xs text-stone-300 text-center`}>
-              ဤအိမ်မွေးတိရစ္ဆာန်သည် <strong>{pet.ownerName}</strong> ၏ ပိုင်ဆိုင်မှုဖြစ်ပါသည်။ ပိုင်ရှင်သာ ထိန်းချုပ်နိုင်ပါသည်။
+            <div className="p-2 rounded-lg bg-[#1a140e] border border-[#483624] text-[11px] text-[#d6c2a0] text-center">
+              ပိုင်ရှင်: <strong>{pet.ownerName}</strong>
             </div>
           ) : (
             <>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-2 gap-1.5">
                 {pet.species === 'dog' ? (
                   <>
                     <button
@@ -162,9 +155,9 @@ export const PetInteractionModal: React.FC<PetInteractionModalProps> = ({
                         onSetMode(pet.petId, 'follow');
                         onClose();
                       }}
-                      className="py-2.5 px-3 rounded-xl text-xs font-bold bg-[#29231b] border border-[#493e31] text-stone-100 hover:border-amber-400/60 cursor-pointer"
+                      className="py-1.5 px-2 rounded-lg text-[11px] font-bold bg-[#2c2118] border border-[#56402b] text-[#fef3c7] hover:border-[#fbbf24] cursor-pointer"
                     >
-                      🐾 အနောက်ကလိုက်ရန်
+                      🐾 လိုက်ခဲ့
                     </button>
                     <button
                       type="button"
@@ -172,32 +165,36 @@ export const PetInteractionModal: React.FC<PetInteractionModalProps> = ({
                         onSetMode(pet.petId, 'home');
                         onClose();
                       }}
-                      className="py-2.5 px-3 rounded-xl text-xs font-bold bg-[#29231b] border border-[#493e31] text-stone-100 hover:border-amber-400/60 cursor-pointer flex items-center justify-center gap-1"
+                      className="py-1.5 px-2 rounded-lg text-[11px] font-bold bg-[#2c2118] border border-[#56402b] text-[#fef3c7] hover:border-[#fbbf24] cursor-pointer flex items-center justify-center gap-1"
                     >
-                      <Home size={13} /> ခွေးအိမ်ပြန်ပို့
+                      <Home size={11} /> အိမ်ပြန်
                     </button>
                   </>
                 ) : (
                   <>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onSetMode(pet.petId, 'roam_indoor');
-                        onClose();
-                      }}
-                      className="py-2.5 px-3 rounded-xl text-xs font-bold bg-[#29231b] border border-[#493e31] text-stone-100 hover:border-amber-400/60 cursor-pointer flex items-center justify-center gap-1"
-                    >
-                      <Home size={13} /> အိမ်ထဲပြန်ပို့
-                    </button>
+                    {pet.homeHouseId && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSetMode(pet.petId, 'roam_indoor');
+                          onClose();
+                        }}
+                        className="py-1.5 px-2 rounded-lg text-[11px] font-bold bg-[#2c2118] border border-[#56402b] text-[#fef3c7] hover:border-[#fbbf24] cursor-pointer flex items-center justify-center gap-1"
+                      >
+                        <Home size={11} /> အိမ်ထဲ
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => {
                         onSetMode(pet.petId, 'roam_outdoor');
                         onClose();
                       }}
-                      className="py-2.5 px-3 rounded-xl text-xs font-bold bg-[#29231b] border border-[#493e31] text-stone-100 hover:border-amber-400/60 cursor-pointer flex items-center justify-center gap-1"
+                      className={`py-1.5 px-2 rounded-lg text-[11px] font-bold bg-[#2c2118] border border-[#56402b] text-[#fef3c7] hover:border-[#fbbf24] cursor-pointer flex items-center justify-center gap-1 ${
+                        pet.homeHouseId ? '' : 'col-span-1'
+                      }`}
                     >
-                      <Trees size={13} /> ခြံထဲထွက်ရန်
+                      <Trees size={11} /> ခြံထဲ
                     </button>
                   </>
                 )}
@@ -208,9 +205,9 @@ export const PetInteractionModal: React.FC<PetInteractionModalProps> = ({
                     onSetCarry(pet.petId, !isCarried);
                     onClose();
                   }}
-                  className="py-2.5 px-3 rounded-xl text-xs font-bold bg-[#29231b] border border-[#493e31] text-sky-200 hover:border-sky-400/60 cursor-pointer"
+                  className="py-1.5 px-2 rounded-lg text-[11px] font-bold bg-[#2c2118] border border-[#56402b] text-sky-200 hover:border-sky-400 cursor-pointer"
                 >
-                  {isCarried ? 'ပြန်ချရန်' : 'ချီယူရန်'}
+                  {isCarried ? 'ပြန်ချ' : 'ချီမည်'}
                 </button>
                 <button
                   type="button"
@@ -218,19 +215,16 @@ export const PetInteractionModal: React.FC<PetInteractionModalProps> = ({
                     SoundSynth.playSuccess();
                     onPlay(pet.petId);
                   }}
-                  className="py-2.5 px-3 rounded-xl text-xs font-bold bg-pink-500/18 border border-pink-400/40 text-pink-100 hover:bg-pink-500/28 cursor-pointer flex items-center justify-center gap-1"
+                  className="py-1.5 px-2 rounded-lg text-[11px] font-bold bg-pink-950/60 border border-pink-500/45 text-pink-100 hover:bg-pink-900/70 cursor-pointer flex items-center justify-center gap-1"
                 >
-                  <Heart size={13} /> ချစ်ခင်ကစားရန်
+                  <Heart size={11} /> ကစား
                 </button>
               </div>
 
-              {/* Feed Section */}
-              <div className={`${UI_THEME.subCard} p-3 space-y-2`}>
-                <div className="text-[11px] font-bold text-stone-200">
-                  အစာကျွေးရန် ({pet.species === 'dog' ? 'ခွေးစာသာ' : 'ကြောင်စာသာ'})
-                </div>
+              {/* Compact Feed Row */}
+              <div className="pt-1.5 border-t border-[#3f2f21]">
                 {hasAnyFood ? (
-                  <div className="grid grid-cols-1 gap-1.5">
+                  <div className="grid grid-cols-3 gap-1">
                     {compatibleFoods.map((f) => {
                       const count = countItem(inventorySlots, f.id);
                       return (
@@ -242,35 +236,29 @@ export const PetInteractionModal: React.FC<PetInteractionModalProps> = ({
                             SoundSynth.playSuccess();
                             onFeed(pet.petId, f.id);
                           }}
-                          className={`px-3 py-2 rounded-xl text-xs font-semibold border flex items-center justify-between ${
+                          className={`py-1.5 px-1 rounded-lg text-[10px] font-bold border flex flex-col items-center leading-tight ${
                             count > 0
-                              ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-100 hover:bg-emerald-500/25 cursor-pointer'
-                              : 'bg-[#1a1612] border-[#2d2720] text-stone-500 cursor-not-allowed'
+                              ? 'bg-emerald-950/70 border-emerald-500/45 text-emerald-100 cursor-pointer'
+                              : 'bg-[#1a140e] border-[#33271c] text-[#6d5c46] cursor-not-allowed'
                           }`}
                         >
-                          <span className="flex items-center gap-1.5">
-                            <span>{f.icon}</span>
-                            <span>{f.nameMy}</span>
-                          </span>
-                          <span className="font-bold">×{count}</span>
+                          <span className="text-sm leading-none">{f.icon}</span>
+                          <span>×{count}</span>
                         </button>
                       );
                     })}
                   </div>
                 ) : (
-                  <div className="space-y-2 text-[11px] text-stone-400">
-                    <div>Inventory ထဲတွင် {pet.species === 'dog' ? 'ခွေးစာ' : 'ကြောင်စာ'} မရှိသေးပါ။</div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onClose();
-                        onOpenPetShop();
-                      }}
-                      className={`w-full py-2 rounded-xl text-xs font-bold ${UI_THEME.primaryAmberBtn}`}
-                    >
-                      Pet Shop တွင် အစာဝယ်ယူရန်
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenPetShop();
+                    }}
+                    className="w-full py-1.5 rounded-lg text-[11px] font-bold bg-[#d97706] hover:bg-[#f59e0b] text-[#1a1107] cursor-pointer"
+                  >
+                    အစာမရှိပါ — Pet Shop သွားမည်
+                  </button>
                 )}
               </div>
             </>

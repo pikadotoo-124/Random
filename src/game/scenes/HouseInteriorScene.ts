@@ -132,7 +132,7 @@ export class HouseInteriorScene extends Phaser.Scene {
       targetX: number;
       targetY: number;
       nextThinkAt: number;
-      pose: 0 | 1 | 2 | 3;
+      pose: 0 | 1 | 2 | 3 | 4 | 5;
       flipX: boolean;
     }
   >();
@@ -1953,7 +1953,7 @@ export class HouseInteriorScene extends Phaser.Scene {
           vis.tileX = this.playerTileX;
           vis.tileY = this.playerTileY + 0.08;
         }
-        vis.pose = 2;
+        vis.pose = 5; // happy when carried
       } else {
         if (time >= vis.nextThinkAt) {
           vis.nextThinkAt = time + 2600 + Math.random() * 2600;
@@ -1989,16 +1989,19 @@ export class HouseInteriorScene extends Phaser.Scene {
             vis.targetY = vis.tileY;
           }
           vis.flipX = dx > 0.03;
-          vis.pose = Math.floor(time / 190) % 2 === 0 ? 0 : 1;
+          vis.pose = isHungry ? ((Math.floor(time / 145) % 2 === 0 ? 2 : 1) as 1 | 2) : ((Math.floor(time / 205) % 2) as 0 | 1);
         } else {
           const nearBed = Math.hypot(vis.tileX - st.homeTileX, vis.tileY - st.homeTileY) < 0.8;
-          vis.pose = nearBed ? 3 : 2;
+          vis.pose = st.animation === 'happy' ? 5 : nearBed ? 4 : 3;
         }
       }
 
       const wp = MapSystem.tileToWorld(vis.tileX, vis.tileY);
       const liftY = st.mode === 'carried' ? -22 : 0;
-      vis.sprite.setPosition(wp.x, wp.y + 16 + liftY);
+      const breathY = vis.pose === 0 || vis.pose === 4 ? 1 + Math.sin(time * 0.0028) * 0.032 : 1;
+      const hop = vis.pose === 5 && st.mode !== 'carried' ? Math.abs(Math.sin(time * 0.009)) * -3.0 : 0;
+      vis.sprite.setScale(1, breathY);
+      vis.sprite.setPosition(wp.x, wp.y + 16 + liftY + hop);
       vis.sprite.setFrame(vis.pose);
       vis.sprite.setFlipX(vis.flipX);
       vis.sprite.setDepth((vis.tileX + vis.tileY) * 100 + (st.mode === 'carried' ? 60 : 48));

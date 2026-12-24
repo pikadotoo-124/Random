@@ -234,13 +234,36 @@ export class PetService {
   }
 
   /**
-   * Finds an unassigned Cat Bed (`furn_cat_bed`) owned by `ownerId` inside `houseInteriors`.
+   * Finds an unassigned Cat Home — either an exterior `cat_house` building in `placedBuildings`
+   * OR an interior `furn_cat_bed` owned by `ownerId` inside `houseInteriors`.
    */
   public findAvailableCatBed(
     ownerId: string,
     houseInteriors: Record<string, HouseInteriorRecord>,
     placedBuildings: ReadonlyArray<PlacedBuilding>
-  ): { houseId: string; furnitureId: string; tileX: number; tileY: number } | null {
+  ): {
+    houseId?: string;
+    furnitureId: string;
+    furnitureType: 'cat_house' | 'furn_cat_bed';
+    locationScope: 'world' | 'interior';
+    tileX: number;
+    tileY: number;
+  } | null {
+    // 1. Exterior buildable Cat House (`cat_house`)
+    for (const b of placedBuildings) {
+      if (b.type !== 'cat_house') continue;
+      if (b.ownerId !== ownerId) continue;
+      if (this.assignments.has(b.id)) continue;
+      return {
+        furnitureId: b.id,
+        furnitureType: 'cat_house',
+        locationScope: 'world',
+        tileX: b.tileX,
+        tileY: b.tileY + 1,
+      };
+    }
+
+    // 2. Interior Cat Bed (`furn_cat_bed`) — backward compatible with Step 95
     const ownedHouseIds = new Set<string>();
     for (const b of placedBuildings) {
       if (b.ownerId === ownerId && (b.type === 'house_small' || b.type === 'house_medium' || b.type === 'house_large')) {
@@ -252,7 +275,14 @@ export class PetService {
       for (const f of interior.furniture || []) {
         if (f.type !== 'furn_cat_bed') continue;
         if (this.assignments.has(f.id)) continue;
-        return { houseId, furnitureId: f.id, tileX: f.tileX, tileY: f.tileY };
+        return {
+          houseId,
+          furnitureId: f.id,
+          furnitureType: 'furn_cat_bed',
+          locationScope: 'interior',
+          tileX: f.tileX,
+          tileY: f.tileY,
+        };
       }
     }
     return null;
@@ -329,20 +359,29 @@ export class PetService {
       homeTileX = dogHouse.tileX;
       homeTileY = dogHouse.tileY + 1; // right in front of the Dog House door
     } else {
-      const catBed = this.findAvailableCatBed(buyerUid, params.houseInteriors, params.placedBuildings);
-      if (!catBed) {
+      const catHome = this.findAvailableCatBed(buyerUid, params.houseInteriors, params.placedBuildings);
+      if (!catHome) {
         return {
           ok: false,
           code: 'CAT_BED_REQUIRED',
-          message: 'ကြောင်ဝယ်ယူရန် အိမ်ထဲတွင် Cat Bed အရင်ထားပါ။',
+          message: 'ကြောင်ဝယ်ယူရန် ခြံထဲတွင် Cat House သို့မဟုတ် အိမ်ထဲတွင် Cat Bed အရင်ထားပါ။',
           remainingGold: params.farmLedger.getPlayerGold(buyerUid),
         };
       }
-      homeFurnitureId = catBed.furnitureId;
-      homeHouseId = catBed.houseId;
-      homeTileX = catBed.tileX;
-      homeTileY = catBed.tileY;
+      homeFurnitureId = catHome.furnitureId;
+      homeHouseId = catHome.houseId;
+      homeTileX = catHome.tileX;
+      homeTileY = catHome.tileY;
     }
+
+    const catAssignment =
+      breed.species === 'cat'
+        ? this.findAvailableCatBed(buyerUid, params.houseInteriors, params.placedBuildings)
+        : null;
+    const resolvedLocationScope: 'world' | 'interior' =
+      breed.species === 'dog' ? 'world' : catAssignment?.locationScope || 'interior';
+    const resolvedFurnitureType: 'dog_house' | 'cat_house' | 'furn_cat_bed' =
+      breed.species === 'dog' ? 'dog_house' : catAssignment?.furnitureType || 'furn_cat_bed';
 
     this.inFlightUsers.add(buyerUid);
     const now = Date.now();
@@ -363,14 +402,19 @@ export class PetService {
     const petState: PetMotionState = {
       petId,
       ownerId: buyerUid,
-      locationScope: breed.species === 'dog' ? 'world' : 'interior',
+      locationScope: resolvedLocationScope,
       ...(homeHouseId ? { houseId: homeHouseId } : {}),
       tileX: homeTileX,
       tileY: homeTileY,
       homeTileX,
       homeTileY,
       facing: 'down',
-      mode: breed.species === 'dog' ? 'home' : 'roam_indoor',
+      mode:
+        breed.species === 'dog'
+          ? 'home'
+          : resolvedLocationScope === 'world'
+          ? 'roam_outdoor'
+          : 'roam_indoor',
       animation: 'happy',
       carriedByUid: null,
       updatedAt: now,
@@ -388,7 +432,7 @@ export class PetService {
     };
     const assignment: PetFurnitureAssignment = {
       furnitureId: homeFurnitureId,
-      furnitureType: breed.species === 'dog' ? 'dog_house' : 'furn_cat_bed',
+      furnitureType: resolvedFurnitureType,
       ...(homeHouseId ? { houseId: homeHouseId } : {}),
       ownerId: buyerUid,
       petId,
@@ -648,8 +692,9 @@ export class PetService {
 
     const now = Date.now();
     if (params.mode === 'home') {
-      state.mode = 'home';
-      state.locationScope = pet.species === 'dog' ? 'world' : 'interior';
+      const hasIndoorHome = Boolean(pet.homeHouseId);
+      state.mode = pet.species === 'dog' ? 'home' : hasIndoorHome ? 'roam_indoor' : 'roam_outdoor';
+      state.locationScope = pet.species === 'dog' || !hasIndoorHome ? 'world' : 'interior';
       state.houseId = pet.homeHouseId;
       state.tileX = state.homeTileX;
       state.tileY = state.homeTileY;
@@ -659,6 +704,14 @@ export class PetService {
       state.locationScope = 'world';
       state.animation = 'happy';
     } else if (params.mode === 'roam_indoor' && pet.species === 'cat') {
+      const hasIndoorHome = Boolean(pet.homeHouseId);
+      if (!hasIndoorHome) {
+        return {
+          ok: false,
+          code: 'NO_INDOOR_HOME',
+          message: 'ဤကြောင်အတွက် အိမ်တွင်း Cat Bed မရှိပါ — ခြံထဲ Cat House သို့ ပြန်ပို့ပါ။',
+        };
+      }
       state.mode = 'roam_indoor';
       state.locationScope = 'interior';
       state.houseId = pet.homeHouseId;
@@ -801,9 +854,10 @@ export class PetService {
       const state = this.states.get(petId);
       if (!state) continue;
       if (state.mode === 'carried' || state.mode === 'follow' || state.mode === 'roam_outdoor') {
+        const hasIndoorHome = Boolean(pet.homeHouseId);
         state.carriedByUid = null;
-        state.mode = pet.species === 'dog' ? 'home' : 'roam_indoor';
-        state.locationScope = pet.species === 'dog' ? 'world' : 'interior';
+        state.mode = pet.species === 'dog' ? 'home' : hasIndoorHome ? 'roam_indoor' : 'roam_outdoor';
+        state.locationScope = pet.species === 'dog' || !hasIndoorHome ? 'world' : 'interior';
         state.houseId = pet.homeHouseId;
         state.tileX = state.homeTileX;
         state.tileY = state.homeTileY;
